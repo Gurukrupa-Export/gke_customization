@@ -310,7 +310,7 @@ class ProductReturnOrder(Document):
 			serial.insert(ignore_permissions=True)
 			# serial.save()
 			self.db_set("serial_no", serial.name, update_modified=False)
-			# self.serial_no = serial.name
+			# self.serial_no = serial.name 
 			if serial.name and self.is_jewelex_tag:
 				migration_settings = frappe.get_single("Data Migration in KGGK")
 				# Send the serial to the KGGK site only once "PRF To Site" is set, the switch on_update
