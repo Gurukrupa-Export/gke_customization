@@ -1640,7 +1640,17 @@ def sync_product_return_order_to_gk(doc):
         # APPLY WORKFLOW
         # =====================================================
 
+        # if remote_workflow_state == local_old_state and workflow_action:
+        #     workflow_payload = {
+        #         "doc": json.dumps(remote_data, default=str),
+        #         "action": workflow_action,
+        #     }
+
         if remote_workflow_state == local_old_state and workflow_action:
+            fresh_resp = requests.get(remote_url, headers=headers, timeout=30)
+            fresh_resp.raise_for_status()
+            remote_data = fresh_resp.json().get("data", {})
+
             workflow_payload = {
                 "doc": json.dumps(remote_data, default=str),
                 "action": workflow_action,
