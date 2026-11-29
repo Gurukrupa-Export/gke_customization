@@ -555,7 +555,7 @@ def create_item_template_from_order(source_name, target_doc=None):
 				target.designer = frappe.db.get_value('Employee',{'user_id':frappe.session.user},'name')
 			else:
 				target.designer = frappe.db.get_value('User',frappe.session.user,'full_name')
-		target.item_group = source.subcategory + " - T",
+		target.item_group = source.subcategory + " - T"
 
 		
 	doc = get_mapped_doc(
@@ -585,7 +585,7 @@ def create_item_template_from_order(source_name, target_doc=None):
 def create_variant_of_template_from_order(item_template,source_name, target_doc=None):
 	def post_process(source, target):
 		target.order_form_type = 'Repair Order'
-		target.item_group = frappe.db.get_value('Repair Order',source_name,'subcategory') + " - V",
+		target.item_group = frappe.db.get_value('Repair Order',source_name,'subcategory') + " - V"
 		target.custom_repair_order = source_name
 		target.custom_repair_order_form = frappe.db.get_value('Repair Order',source_name,'order_form')
 		target.item_code = f'{item_template}-001'
@@ -731,12 +731,13 @@ def make_quotation(source_name, target_doc=None):
 		"po_no": snd_order.get("po_no"),
 		"custom_repair_type": snd_order.get("repair_type"),
 		"custom_product_type": snd_order.get("product_type"),
-		"custom_serial_id_bom": snd_order.get("bom"),
+		"custom_serial_id_bom": snd_order.get("product_bom"),
 		"custom_bom_weight": snd_order.get("bom_weight"),
 		"custom_customer_weight": snd_order.get("customer_weight"),
 		"custom_required_design":snd_order.get("required_design"),
 		"custom_new_item_code":snd_order.get("new_item_code"),
 		"custom_new_bom":snd_order.get("new_bom"),
+		"copy_bom":snd_order.get("new_bom"),
 
 	})
 	set_missing_values(snd_order, target_doc)
@@ -1164,11 +1165,16 @@ def genrate_serial_no(self, new_bom):
 	manufacturer='Labh'
 	errors = []
 	metal_type = new_bom.metal_detail[0].metal_type if new_bom.metal_detail else None
-	diamond_grade_data=new_bom.diamond_detail[0].diamond_grade if new_bom.metal_detail else None
+	diamond_grade_data=new_bom.diamond_detail[0].diamond_grade if new_bom.diamond_detail else None
 	m_abbr = frappe.db.get_value("Attribute Value", metal_type, "abbreviation")
 	mnf_abbr = frappe.db.get_value("Manufacturer", manufacturer, ["custom_abbreviation"])
 	posting_date = datetime.today().date()
-	dg_abbr = frappe.db.get_value("Attribute Value", diamond_grade_data, ["abbreviation"])
+	if new_bom.diamond_detail:
+		dg_abbr = frappe.db.get_value("Attribute Value", diamond_grade_data, ["abbreviation"])
+	else:
+		# Diamond-free piece (plain metal): "0" takes the grade's place, as in jewellery_erpnext's
+		# Manufacturing Operation serials. Diamond rows without a usable grade still fail below.
+		dg_abbr = "0"
 	date = f"{posting_date.year %100:02d}"
 	date_to_letter = {0: "J", 1: "A", 2: "B", 3: "C", 4: "D", 5: "E", 6: "F", 7: "G", 8: "H", 9: "I"}
 	final_date = date[0] + date_to_letter[int(date[1])]
