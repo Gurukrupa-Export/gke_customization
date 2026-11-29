@@ -1,5 +1,6 @@
 import frappe
 import json
+from frappe.model.workflow import apply_workflow
 
 
 # /home/frappe/frappe-bench/apps/gke_customization/gke_customization/gke_survey/page/questionnaire_runner/questionnaire_runner.py.get_questionnaire
@@ -35,7 +36,7 @@ def get_questionnaire(template):
             "field_type",
             "options",
             "required",
-            "sequence","require_rating","require_remark"
+            "sequence","require_rating","require_remark","amount","attach_img","depends_on"
         ],
         order_by="section asc, sequence asc"
     )
@@ -45,9 +46,19 @@ def get_questionnaire(template):
         "sections": sections,
         "questions": questions
     }
+DT = "Questionnaire Response"
 
+@frappe.whitelist()
+def get_my_response(questionnaire, audit_month):
+    return frappe.db.get_value(
+        DT,
+        {"owner": frappe.session.user, "questionnaire": questionnaire, "audit_month": audit_month},
+        "name",
+        order_by="creation desc",
+    )
+    
 @frappe.whitelist(allow_guest=True)
-def save_response(questionnaire,answers,branch=None,
+def save_response(questionnaire, answers, response=None, submit=0, branch=None,
     auditor_name=None,
     audit_month=None,
     audit_dates=None,
@@ -61,58 +72,99 @@ def save_response(questionnaire,answers,branch=None,
     matter_requiring_immediate_attention=None,
     employee_id=None,
     employee_name=None,
-    department=None,designation=None,language=None):
+    department=None, designation=None, language=None,
+    admin_edit=0):
 
     if isinstance(answers, str):
         answers = json.loads(answers)
 
-    response = frappe.new_doc("Questionnaire Response")
+    admin_edit = int(admin_edit or 0)
 
-    response.questionnaire = questionnaire
-    response.branch = branch
-    response.auditor_name = auditor_name
-    response.audit_month = audit_month
-    response.audit_dates = audit_dates
-    response.unit_audited = unit_audited
-    response.gstin_of_unit = gstin_of_unit
-    response.nature_of_operations = nature_of_operations
-    response.persons_met_during_audit = persons_met_during_audit
-    response.previous_audit_pending_points = previous_audit_pending_points
-    response.serious_irregularities_found = serious_irregularities_found
-    response.fraud_suspected = fraud_suspected
-    response.matter_requiring_immediate_attention = matter_requiring_immediate_attention
-    response.submitted_by = frappe.session.user
-    response.employee_id = employee_id
-    response.employee_name = employee_name
-    response.department = department
-    response.designation = designation
-    response.language = language
+    # normal flow only: look up my own response for this month
+    if not response and not admin_edit:
+        response = frappe.db.get_value(
+            "Questionnaire Response",
+            {"owner": frappe.session.user, "questionnaire": questionnaire, "audit_month": audit_month},
+            "name",
+            order_by="creation desc",
+        )
+
+    if response:
+        doc = frappe.get_doc("Questionnaire Response", response)
+
+        if not admin_edit:
+            if doc.owner != frappe.session.user:
+                frappe.throw("Not permitted")
+            if doc.workflow_state != "Update":
+                frappe.throw("This response is already submitted")
+
+        doc.set("questionnaire_answer", [])
+        doc.set("questionnaire_table_response", [])
+    else:
+        if admin_edit:
+            frappe.throw("Response not found")
+        doc = frappe.new_doc("Questionnaire Response")
+        doc.submitted_by = frappe.session.user
+
+    doc.questionnaire = questionnaire
+    doc.branch = branch
+    doc.auditor_name = auditor_name
+    doc.audit_month = audit_month
+    doc.audit_dates = audit_dates
+    doc.unit_audited = unit_audited
+    doc.gstin_of_unit = gstin_of_unit
+    doc.nature_of_operations = nature_of_operations
+    doc.persons_met_during_audit = persons_met_during_audit
+    doc.previous_audit_pending_points = previous_audit_pending_points
+    doc.serious_irregularities_found = serious_irregularities_found
+    doc.fraud_suspected = fraud_suspected
+    doc.matter_requiring_immediate_attention = matter_requiring_immediate_attention
+
+    # on admin edit keep the original submitter / employee details untouched
+    if not admin_edit:
+        doc.submitted_by = frappe.session.user
+        doc.employee_id = employee_id
+        doc.employee_name = employee_name
+        doc.department = department
+        doc.designation = designation
+        doc.language = language
 
     for row in answers:
         if row.get("field_type") == "Table":
-
             for idx, table_row in enumerate(row.get("table", []), start=1):
-
-                response.append("questionnaire_table_response",{
+                doc.append("questionnaire_table_response", {
                     "question": row["question"],
                     "row_no": idx,
-                    "row_data": json.dumps(table_row)
+                    "row_data": json.dumps(table_row),
+                    "amount": (row.get("amount") or 0) if idx == 1 else 0,
+                    "remark": row.get("remark") if idx == 1 else "",
+                    "attach_img": row.get("attach_img") if idx == 1 else ""
                 })
-
         else:
-            response.append("questionnaire_answer", {
+            doc.append("questionnaire_answer", {
                 "question": row["question"],
                 "answer": row["answer"],
                 "rating": row.get("rating") or 0,
-                "remark": row.get("remark")
+                "remark": row.get("remark"),
+                "amount": row.get("amount") or 0,
+                "attach_img": row.get("attach_img")
             })
 
-        # frappe.throw(f"answers: {row}") 
-    response.insert(ignore_permissions=True)
+    if doc.is_new():
+        doc.insert(ignore_permissions=True)
+    else:
+        doc.save(ignore_permissions=True)
+
+    # workflow transitions only in the normal flow; admin edit keeps the current state
+    if not admin_edit:
+        if doc.workflow_state == "Draft":
+            doc = apply_workflow(doc, "Update")
+        if int(submit or 0):
+            doc = apply_workflow(doc, "Submit")
 
     frappe.db.commit()
 
-    return response.name
+    return doc.name
 
 @frappe.whitelist(allow_guest=True)
 def get_child_table_fields(doctype):
@@ -162,13 +214,11 @@ def get_responses(questionnaire):
             "branch",
             "audit_dates",
             "audit_month",
-            "employee_name","designation"
+            "employee_name","designation","workflow_state"
         ],
         order_by="creation desc"
     )
 
-import frappe
-import json
 
 @frappe.whitelist(allow_guest=True)
 def get_response(response):
@@ -208,29 +258,32 @@ def get_response(response):
     )
 
     answers = {}
-
     for d in response_doc.questionnaire_answer:
         answers[d.question] = {
             "answer": d.answer,
             "remark": d.remark,
-            "rating": d.rating
+            "rating": d.rating,
+            "amount": d.amount,
+            "attach_img": d.attach_img
         }
 
     tables = {}
-
     for d in response_doc.questionnaire_table_response:
+        tables.setdefault(d.question, []).append(json.loads(d.row_data))
 
-        if d.question not in tables:
-            tables[d.question] = []
-
-        tables[d.question].append(json.loads(d.row_data))
+        # remark / amount / attachment of a table question are on row 1
+        if d.row_no == 1:
+            answers[d.question] = {
+                "answer": "",
+                "remark": d.remark,
+                "amount": d.amount,
+                "attach_img": d.get("attach_img") or d.get("attach")
+            }
 
     return {
-
         "response": response_doc,
         "sections": sections,
         "questions": questions,
         "answers": answers,
         "tables": tables
-
     }

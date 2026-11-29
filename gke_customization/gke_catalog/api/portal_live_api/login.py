@@ -12,14 +12,13 @@ from frappe.integrations.oauth2 import get_oauth_server
 import requests
 import json
 from frappe.utils import validate_email_address
+from gke_customization.gke_catalog.api.encryption_response import SecureJSON
 
 
-@frappe.whitelist()
 def get_user_secret(username):
-    MASTER_SECRET = b'super-secret-key-you-keep-safe'
-    # derive a secret for the user without storing it
-    h = hmac.new(MASTER_SECRET, msg=username.encode(), digestmod=hashlib.sha1)
-    return base64.b32encode(h.digest()).decode('utf-8')
+    # Not an API. The master key is in site config, see otp_secret.py.
+    from gke_customization.gke_catalog.api.otp_secret import otp_user_secret
+    return otp_user_secret(username)
 
 
 # @frappe.whitelist(allow_guest=True)
@@ -481,7 +480,11 @@ def get_address_by_link_name(user_type, link_name):
 
             merged_data = {**emp_info, "customer_representatives": customer_info}
 
-            return merged_data
+            # return merged_data
+            secure = SecureJSON()
+            enc_data = secure.encrypt(merged_data)
+            return enc_data
+        
     except Exception as e:
         frappe.log_error(frappe.get_traceback(), "get_address_by_link_name")
         return {"success": False, "message": str(e)}
