@@ -308,7 +308,7 @@ class ProductReturnOrder(Document):
             new_bom.total_diamond_weight_in_gms = self.total_diamond_weight_in_gram
             new_bom.bom_type = "Finish Goods"
             new_bom.item = self.item_code
-            new_bom.setting_type = "Nova Glow"
+            new_bom.setting_type = self.setting_type
             new_bom.custom_kggk_source_name = self.name
             new_bom.gross_weight = self.gross_weight
             new_bom.metal_touch = self.metal_touch
