@@ -11,6 +11,7 @@ import requests
 from pypika import Order
 from frappe.query_builder import DocType
 from frappe.model.document import Document
+from gke_customization.gke_price_list.kggk_push import push_after_commit
 from frappe.utils import flt
 from gke_customization.gke_price_list.doctype.product_return_order_form.e_invoice_logic import validate_e_invoice_items
 from gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form_api import trigger_pricing_calculation
@@ -1118,7 +1119,13 @@ class ProductReturnOrderForm(Document):
 			migration_settings = frappe.get_single("Data Migration in KGGK")
 			site_url = (migration_settings.prf_to_site or "").rstrip("/")
 			if site_url:
-				sync_product_return_form_to_remote(self)
+				# Created on the remote site only after this submit commits, so the remote round-trips
+				# no longer hold the submit's locks, and a submit that fails later no longer leaves an
+				# orphan form on the remote site.
+				push_after_commit(self.doctype, self.name, [(
+					"gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form.sync_product_return_form_to_remote",
+					self.doctype, self.name, {},
+				)])
 
 		# if self.yu: return
 
@@ -3172,6 +3179,12 @@ def get_sales_bom_nd_invoice(serial_no, customer, sales_type):
 	if not serial_doc:
 		frappe.throw(f"Serial No {serial_no} does not exist")
 
+
+	item_group = frappe.db.get_value("Item", serial_doc.item_code, "item_group") if serial_doc else None
+
+	if "repair" in (item_group or "").lower():
+		return {"item_code": serial_doc.item_code}
+
 	if serial_doc.status != "Delivered":
 		frappe.throw(
 			f"Serial No <b>{serial_no}</b> status is <b>{serial_doc.status}</b>. "
@@ -3441,12 +3454,30 @@ def get_kggk_serial_no(tag_no):
     # ============================================================
 
     bom_details = {}
+    local_bom = None
 
     if remote_bom:
 
+        local_bom = frappe.db.get_value(
+            "BOM",
+            {
+                "custom_kggk_source_name": remote_bom,
+                "custom_kggk_source_doctype": "BOM",
+            },
+            "name",
+        )
+
+        if not local_bom:
+
+            frappe.throw(
+                f"BOM with source name <b>{remote_bom}</b> linked with "
+                f"Serial No <b>{remote_serial_no}</b> "
+                f"was not found on the current site."
+            )
+
         bom_details = frappe.db.get_value(
             "BOM",
-            remote_bom,
+            local_bom,
             [
                 "metal_and_finding_weight",
                 "gross_weight",
@@ -3466,14 +3497,6 @@ def get_kggk_serial_no(tag_no):
             ],
             as_dict=True,
         ) or {}
-
-        if not bom_details:
-
-            frappe.throw(
-                f"BOM <b>{remote_bom}</b> linked with "
-                f"Serial No <b>{remote_serial_no}</b> "
-                f"was not found on the current site."
-            )
 
     # ============================================================
     # 7. PREPARE LOCAL SERIAL NO CHILD TABLE
@@ -3587,13 +3610,13 @@ def get_kggk_serial_no(tag_no):
             # Location / Employee
             # ----------------------------------------------------
 
-            "location": serial_data.get(
-                "location"
-            ),
+            # "location": serial_data.get(
+            #     "location"
+            # ),
 
-            "employee": serial_data.get(
-                "employee"
-            ),
+            # "employee": serial_data.get(
+            #     "employee"
+            # ),
 
             # ----------------------------------------------------
             # Warranty
@@ -3627,17 +3650,17 @@ def get_kggk_serial_no(tag_no):
             # Reference information
             # ----------------------------------------------------
 
-            "work_order": serial_data.get(
-                "work_order"
-            ),
+            # "work_order": serial_data.get(
+            #     "work_order"
+            # ),
 
             "reference_doctype": serial_data.get(
                 "reference_doctype"
             ),
 
-            "reference_name": serial_data.get(
-                "reference_name"
-            ),
+            # "reference_name": serial_data.get(
+            #     "reference_name"
+            # ),
 
             "posting_date": serial_data.get(
                 "posting_date"
@@ -3655,13 +3678,13 @@ def get_kggk_serial_no(tag_no):
                 "custom_order_type"
             ),
 
-            "custom_bom_no": remote_bom,
+            "custom_bom_no": local_bom,
 
             "custom_gross_wt": (
                 bom_details.get("gross_weight")
             ),
 
-            "custom_is_auto_created": 1,
+            # "custom_is_auto_created": 1,
 
             # IMPORTANT:
             # Copy the tag number to local Serial No
@@ -3671,7 +3694,7 @@ def get_kggk_serial_no(tag_no):
             # Child table
             # ----------------------------------------------------
 
-            "custom_serial_no_table": child_rows,
+            # "custom_serial_no_table": child_rows,
         }
 
         try:
@@ -3694,7 +3717,7 @@ def get_kggk_serial_no(tag_no):
                     f"Item Code: {item_code}\n"
                     f"Company: "
                     f"Gurukrupa Export Private Limited\n"
-                    f"BOM: {remote_bom}\n"
+                    f"BOM: {local_bom}\n"
                     f"Child Rows: {len(child_rows)}"
                 )
             )
@@ -3740,7 +3763,7 @@ def get_kggk_serial_no(tag_no):
         # BOM
         # --------------------------------------------------------
 
-        "bom": remote_bom,
+        "bom": local_bom,
 
         "net_weight": bom_details.get(
             "metal_and_finding_weight"
@@ -3824,8 +3847,6 @@ def get_kggk_serial_no(tag_no):
 
         "custom_serial_no_table": child_rows,
     }
-
-
 
 
 
@@ -5037,7 +5058,7 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"item_group": row.item_group,
 			"is_jewelex_tag": row.is_jewelex_tag,
 			"item_name": row.item_name,
-			"bom": row.bom,
+			# "bom": row.bom,
 			"is_sale": row.is_sale,
 			"jewelex_tag": row.jewelex_tag,
 			"net_weight": row.net_weight,
@@ -5158,7 +5179,7 @@ def sync_product_return_form_to_remote(doc, method=None):
 
 		"credit_note_type": doc.credit_note_type,
 		"credit_note_subtype": "Yes",
-		"return_subtype": "",
+		"return_subtype": doc.return_subtype,
 
 		"credit_note_rate_type": "",
 		"diamond_rate_type": "",
@@ -5251,7 +5272,8 @@ def sync_product_return_form_to_remote(doc, method=None):
 		resp = requests.post(
 			url,
 			headers=headers,
-			data=json.dumps(payload, default=str)
+			data=json.dumps(payload, default=str),
+			timeout=30
 		)
 		resp.raise_for_status()
 		response = resp.json()
@@ -5300,7 +5322,8 @@ def sync_product_return_form_to_remote(doc, method=None):
 
 		remote_resp = requests.get(
 			get_url,
-			headers=headers
+			headers=headers,
+			timeout=30
 		)
 		remote_resp.raise_for_status()
 		remote_response = remote_resp.json()
@@ -5338,7 +5361,8 @@ def sync_product_return_form_to_remote(doc, method=None):
 			submit_resp = requests.put(
 				submit_url,
 				headers=headers,
-				data=json.dumps(submit_payload)
+				data=json.dumps(submit_payload),
+				timeout=30
 			)
 			submit_resp.raise_for_status()
 			submit_response = submit_resp.json()
