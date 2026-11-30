@@ -14,6 +14,13 @@ def execute(filters=None):
 def get_columns():
     return [
         {
+            "label": _("PMO"),
+            "fieldname": "pmo",
+            "fieldtype": "Link",
+            "options": "Parent Manufacturing Order",
+            "width": 150
+        },
+        {
             "label": _("Manufacturing Work Order"),
             "fieldname": "manufacturing_work_order",
             "fieldtype": "Link",
@@ -272,7 +279,8 @@ def get_main_data(filters):
     conditions = get_conditions(filters)
     
     query = f"""
-        SELECT 
+        SELECT
+            mwo.manufacturing_order as pmo,
             mo.manufacturing_work_order,
             mo.name as manufacturing_operation,
             mo.status,

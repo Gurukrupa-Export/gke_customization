@@ -96,6 +96,30 @@ frappe.query_reports["Employee Work Order Issue Receive"] = {
 
     ],
 
+    "get_datatable_options": function(options) {
+        // Frappe also calls this with {} while formatting total cells - leave that untouched
+        if (!options.hooks) {
+            return options;
+        }
+
+        // Total row: show unique PMO count instead of the standard sum
+        options.hooks.columnTotal = function(values, column, type) {
+            if (column.column.fieldname === "pmo") {
+                return new Set(values.filter(Boolean)).size;
+            }
+            return frappe.utils.report_column_total(values, column, type);
+        };
+        return options;
+    },
+
+    "formatter": function(value, row, column, data, default_formatter) {
+        // Total row has no data - render the PMO count as plain text, not a link
+        if (column.fieldname === "pmo" && !data) {
+            return `<b>${value ?? ""}</b>`;
+        }
+        return default_formatter(value, row, column, data);
+    },
+
     "onload": function(report) {
         // Pre-select the Department from the user's Employee record
         frappe.call({
