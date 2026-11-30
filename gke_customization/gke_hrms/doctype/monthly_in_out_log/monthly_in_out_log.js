@@ -232,12 +232,24 @@ function submit_resolution(frm, dialog, args) {
 		freeze: true,
 	}).then((r) => {
 		const new_attendance = r.message && r.message.new_attendance;
-		frappe.show_alert({
-			message: new_attendance
-				? __("Punches excluded and Full Day granted. New attendance: {0}", [new_attendance])
-				: __("Error punch resolved and attendance updated"),
-			indicator: "green",
-		});
+		const ot_log = r.message && r.message.ot_log;
+		if (ot_log) {
+			frappe.msgprint({
+				title: __("OT Log Created"),
+				message: __("OT Log {0} created for {1} OT hours.", [
+					frappe.utils.get_form_link("OT Log", ot_log, true),
+					r.message.ot_hours,
+				]),
+				indicator: "green",
+			});
+		} else {
+			frappe.show_alert({
+				message: new_attendance
+					? __("Punches excluded and Full Day granted. New attendance: {0}", [new_attendance])
+					: __("Error punch resolved and attendance updated"),
+				indicator: "green",
+			});
+		}
 		dialog.hide();
 		frm.reload_doc();
 	});
