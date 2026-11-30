@@ -530,3 +530,67 @@ def cancel_cart_item(order_name, item_code, row_name=None, user=None):
         "order_cancelled": doc.status == "Cancel Order",
         "remaining_active_items": len(active_items),
     }
+
+@frappe.whitelist()
+def update_order_item_qty(order_name, item_code, quantity, row_name=None, user=None):
+    qty = float(quantity or 0)
+    if qty < 1:
+        frappe.throw(_("Quantity must be at least 1"))
+
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            doc = frappe.get_doc("Portal Order", order_name)
+
+            if doc.status == "Cancel Order":
+                frappe.throw(_("Cannot modify a cancelled order"))
+
+            found   = False
+            old_qty = None
+
+            for row in doc.items:
+                if row.item_code != item_code:
+                    continue
+
+                row_status = getattr(row, "status", "Draft")
+                if row_status == "Cancel Order":
+                    continue
+
+                # row_name se exact row match
+                if row_name and row.name != row_name:
+                    continue
+
+                old_qty      = row.quantity
+                row.quantity = qty
+                row.amount   = qty * (row.rate or 0)
+                found        = True
+                break
+
+            if not found:
+                frappe.throw(_("Item not found in order"))
+
+            _recalculate_totals_draft_only(doc)
+            doc.save(ignore_permissions=True)
+
+            changed_by = user or frappe.session.user
+            if old_qty is not None and old_qty != qty and doc.status == "Ordered":
+                doc.add_comment(
+                    comment_type="Info",
+                    text=f"<b>{changed_by}</b> changed quantity of <b>{item_code}</b> from <b>{int(old_qty)}</b> to <b>{int(qty)}</b>"
+                )
+
+            frappe.db.commit()
+
+            return {
+                "success":        True,
+                "order":          doc.name,
+                "total_quantity": doc.total_quantity,
+                "total_amount":   doc.total_amount,
+            }
+
+        except frappe.exceptions.TimestampMismatchError:
+            if attempt == max_retries - 1:
+                frappe.throw(_("Too many simultaneous updates. Please try again."))
+            import time
+            time.sleep(0.1 * (attempt + 1))
+            continue
