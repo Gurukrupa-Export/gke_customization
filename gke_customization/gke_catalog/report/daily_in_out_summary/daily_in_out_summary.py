@@ -107,6 +107,8 @@ def get_summary(company=None):
 		summary[key]["from_date"] = from_date
 		summary[key]["to_date"] = to_date
 
+	summary["today"].update(get_billing_summary(company))
+
 	return summary
 
 
@@ -136,12 +138,124 @@ def get_period_summary(company, from_date, to_date):
 	}
 
 
+def get_status_stock(company=None):
+	"""Snapshot of stock on hand today, bucketed by status (not by posting date).
+
+	Buckets are mutually exclusive and add up to the closing stock:
+	- sales_return: latest movement is a sales return
+	- dn_issue: latest movement is a (non-return) Delivery Note
+	- billed: remaining stock with a submitted Purchase Invoice
+	- to_bill: remaining stock with no Purchase Invoice
+	Returns {bucket: {"qty", "value", "batches": [..]}}.
+	"""
+	company_sle = "AND sle.company = %(company)s" if company else ""
+	item_cond = ITEM_LIKE_CONDITIONS.replace("item_code", "sle.item_code")
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			u.batch_no, u.warehouse,
+			SUM(u.qty) AS qty, SUM(u.val) AS val,
+			SUBSTRING_INDEX(GROUP_CONCAT(u.voucher_type ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_type,
+			SUBSTRING_INDEX(GROUP_CONCAT(u.voucher_no ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_no
+		FROM (
+			SELECT sle.batch_no, sle.warehouse, sle.actual_qty AS qty, sle.stock_value_difference AS val,
+				sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation
+			FROM `tabStock Ledger Entry` sle
+			WHERE sle.is_cancelled = 0 AND sle.batch_no IS NOT NULL AND sle.batch_no != ''
+				AND {item_cond} {company_sle}
+			UNION ALL
+			SELECT e.batch_no, e.warehouse, e.qty, e.stock_value_difference,
+				sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation
+			FROM `tabStock Ledger Entry` sle
+			INNER JOIN `tabSerial and Batch Entry` e ON e.parent = sle.serial_and_batch_bundle
+			WHERE sle.is_cancelled = 0 AND sle.docstatus = 1 AND e.batch_no IS NOT NULL AND e.batch_no != ''
+				AND {item_cond} {company_sle}
+		) u
+		GROUP BY u.batch_no, u.warehouse
+		HAVING SUM(u.qty) > 0.0001
+		""",
+		{"company": company},
+		as_dict=True,
+	)
+
+	def returns_of(doctype):
+		names = {r.last_no for r in rows if r.last_type == doctype}
+		if not names:
+			return set()
+		return set(frappe.get_all(doctype, filters={"name": ["in", list(names)], "is_return": 1}, pluck="name"))
+
+	dn_returns = returns_of("Delivery Note")
+	si_returns = returns_of("Sales Invoice")
+
+	invoiced = set()
+	batch_nos = list({r.batch_no for r in rows})
+	for i in range(0, len(batch_nos), 5000):
+		invoiced |= set(
+			frappe.db.sql_list(
+				"""
+				SELECT DISTINCT pii.batch_no FROM `tabPurchase Invoice Item` pii
+				INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+				WHERE pi.docstatus = 1 AND pii.batch_no IN %(b)s
+				""",
+				{"b": batch_nos[i : i + 5000]},
+			)
+		)
+
+	out = {k: {"qty": 0.0, "value": 0.0, "batches": set()} for k in ("billed", "to_bill", "dn_issue", "sales_return")}
+
+	def add(bucket, r):
+		out[bucket]["qty"] += flt(r.qty)
+		out[bucket]["value"] += flt(r.val)
+		out[bucket]["batches"].add(r.batch_no)
+
+	# Mutually exclusive flow per batch/warehouse still on hand:
+	# returned by customer -> sales return; sent on Delivery Note -> on delivery;
+	# else billed if a Purchase Invoice exists, otherwise not billed.
+	# Stock that was sold again no longer has on-hand qty, so it drops out automatically.
+	for r in rows:
+		is_return = (r.last_type == "Delivery Note" and r.last_no in dn_returns) or (
+			r.last_type == "Sales Invoice" and r.last_no in si_returns
+		)
+		if is_return:
+			add("sales_return", r)
+		elif r.last_type == "Delivery Note":
+			add("dn_issue", r)
+		elif r.batch_no in invoiced:
+			add("billed", r)
+		else:
+			add("to_bill", r)
+
+	return out
+
+
+def get_billing_summary(company=None):
+	snap = get_status_stock(company)
+	result = {}
+	for bucket, (qty_key, val_key) in BILLING_KEYS.items():
+		result[qty_key] = flt(snap[bucket]["qty"])
+		result[val_key] = flt(snap[bucket]["value"])
+	return result
+
+
+BILLING_KEYS = {
+	"billed": ("billed_qty", "billed_value"),
+	"to_bill": ("to_bill_qty", "to_bill_value"),
+	"dn_issue": ("dn_issue_qty", "dn_issue_value"),
+	"sales_return": ("sales_return_stock_qty", "sales_return_stock_value"),
+}
+
+
 @frappe.whitelist()
 def get_detail_vouchers(company=None, from_date=None, to_date=None, key=None):
 	from_date = getdate(from_date)
 	to_date = getdate(to_date)
 
 	params = {"from_date": from_date, "to_date": to_date, "company": company}
+
+	billing_bucket = {k: b for b, ks in BILLING_KEYS.items() for k in ks}.get(key)
+	if billing_bucket:
+		snap = get_status_stock(company)
+		return {"doctype": "Batch", "names": sorted(snap[billing_bucket]["batches"])}
 
 	if key in ("inward_qty", "return_qty"):
 		doctype = "Purchase Receipt"
@@ -161,7 +275,7 @@ def get_detail_vouchers(company=None, from_date=None, to_date=None, key=None):
 			params,
 			as_list=True,
 		)
-	elif key == "supply_qty":
+	elif key in ("supply_qty", "dn_issue_qty", "dn_issue_value"):
 		doctype = "Delivery Note"
 		company_condition = "AND dn.company = %(company)s" if company else ""
 		rows = frappe.db.sql(
@@ -177,7 +291,7 @@ def get_detail_vouchers(company=None, from_date=None, to_date=None, key=None):
 			params,
 			as_list=True,
 		)
-	elif key == "sales_return_qty":
+	elif key in ("sales_return_qty", "sales_return_stock_qty", "sales_return_stock_value"):
 		doctype = "Sales Invoice"
 		company_condition = "AND si.company = %(company)s" if company else ""
 		rows = frappe.db.sql(
@@ -348,6 +462,35 @@ SUMMARY_COLUMNS = [
 ]
 
 
+BILLING_TABLES = [
+	("Purchase Invoiced (Billed)", "billed_qty", "billed_value"),
+	("To Be Billed (Invoice Pending)", "to_bill_qty", "to_bill_value"),
+	("Stock Issued on Delivery Note", "dn_issue_qty", "dn_issue_value"),
+	("Sales Return Stock", "sales_return_stock_qty", "sales_return_stock_value"),
+]
+
+
+def build_billing_tables_html(summary):
+	row = summary.get("today") or {}
+	rows = ""
+	for title, qty_key, val_key in BILLING_TABLES:
+		rows += f"""<tr>
+			<td class="col-period"><div class="period-title">{title}</div></td>
+			<td>{flt(row.get(qty_key)):,.3f}</td>
+			<td>{flt(row.get(val_key)):,.2f}</td></tr>"""
+	total_qty = sum(flt(row.get(q)) for _t, q, _v in BILLING_TABLES)
+	total_val = sum(flt(row.get(v)) for _t, _q, v in BILLING_TABLES)
+	rows += f"""<tr class="total-row">
+		<td class="col-period"><div class="period-title">Total (= Closing Stock)</div></td>
+		<td>{total_qty:,.3f}</td><td>{total_val:,.2f}</td></tr>"""
+	return f"""
+	<div class="section-title">Current Stock Status – {formatdate(row.get("from_date"))}</div>
+	<table class="data">
+		<thead><tr><th class="col-period" style="text-align:left">Status</th><th>Cts</th><th>Value</th></tr></thead>
+		<tbody>{rows}</tbody>
+	</table>"""
+
+
 def build_summary_html(summary, as_on_date):
 	rows = ""
 	for key, title in SUMMARY_SECTIONS:
@@ -389,6 +532,8 @@ def build_summary_html(summary, as_on_date):
 			.period-range {{ font-size: 10px; color: #9c6b7e; }}
 			.subtotal {{ background: #eef2f7; font-weight: bold; }}
 			.closing {{ font-weight: bold; color: #9c2c5c; background: #fbe7ef; }}
+			.total-row td {{ font-weight: bold; background: #fbe7ef; color: #9c2c5c; }}
+			.section-title {{ margin: 24px 0 8px; font-size: 13px; font-weight: bold; color: #b23a6b; }}
 			.footer {{ margin-top: 18px; font-size: 10px; color: #b08a9a; text-align: right; font-style: italic; }}
 		</style>
 	</head>
@@ -407,6 +552,7 @@ def build_summary_html(summary, as_on_date):
 			<thead><tr><th class="col-period" style="text-align:left">Period</th>{headers}</tr></thead>
 			<tbody>{rows}</tbody>
 		</table>
+		{build_billing_tables_html(summary)}
 		<div class="footer">Generated automatically</div>
 	</body>
 	</html>"""
@@ -438,22 +584,27 @@ def get_mail_summary(company, as_on_date):
 		summary[key]["from_date"] = from_date
 		summary[key]["to_date"] = to_date
 
+	summary["today"].update(get_billing_summary(company))
+
 	return summary
 
+MAIL_COMPANY = "Sadguru Diamond"
+
+
 def send_summary_mail(recipients, as_on_date=None, company=None):
+	company = company or MAIL_COMPANY
 	as_on_date = as_on_date or add_days(nowdate(), -1)
 
 	summary = get_mail_summary(company, as_on_date)
-	pdf = get_pdf(build_summary_html(summary, as_on_date), {"orientation": "Landscape"})
 
 	sender_id = frappe.db.get_value("Biometric Settings", "Biometric Settings", "auto_mail_id") or "alerts@gkexport.com"
-	cc = ["ishika_r@sgdiam.com","bhavesh_j@sgdiam.com","mohit_s@gkexport.com"]
-	
+	cc = ["ishika_r@sgdiam.com", "bhavesh_j@sgdiam.com"]
+
 	frappe.sendmail(
 		recipients=recipients,
 		sender=sender_id,
 		cc=cc,
-		subject=f"Sadguru Stock Statement",
+		subject="Sadguru Stock Statement",
 		message=build_summary_html(summary, as_on_date),
 		now=True,
 	)
