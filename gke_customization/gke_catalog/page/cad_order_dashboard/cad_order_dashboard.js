@@ -155,87 +155,62 @@ class CadDashboard {
 
 		this.company_field.set_value('Gurukrupa Export Private Limited');
 
-		this.designer_field = frappe.ui.form.make_control({
-			df: {
-				fieldname: 'designer',
-				fieldtype: 'Link',
-				options: 'Employee',
-				placeholder: __('All Designers'),
-				onchange: () => this.refresh(),
-			},
-			parent: this.page.main.find('[data-field="designer-field"]'),
-			render_input: true,
-		});
-		this.designer_field.refresh();
+		const make_multi = (fieldname, doctype, placeholder, wrapper, extra = {}) => {
+			const control = frappe.ui.form.make_control({
+				df: {
+					fieldname,
+					fieldtype: 'MultiSelectList',
+					placeholder: __(placeholder),
+					get_data: (txt) =>
+						frappe
+							.xcall('frappe.desk.search.search_link', {
+								doctype,
+								txt: txt || '',
+								page_length: 50,
+								...extra,
+							})
+							.then((rows) =>
+								(rows || []).map((r) => ({
+									value: r.value,
+									label: r.value,
+									description: r.description || '',
+								}))
+							),
+					onchange: () => this.refresh(),
+				},
+				parent: this.page.main.find(`[data-field="${wrapper}"]`),
+				render_input: true,
+			});
+			control.refresh();
+			return control;
+		};
 
-		this.category_field = frappe.ui.form.make_control({
-			df: {
-				fieldname: 'category',
-				fieldtype: 'Link',
-				options: 'Attribute Value',
-				placeholder: __('All Categories'),
-				get_query: () => ({
-					query: 'jewellery_erpnext.query.item_attribute_query',
-					filters: { item_attribute: 'Item Category' },
-				}),
-				onchange: () => this.refresh(),
-			},
-			parent: this.page.main.find('[data-field="category-field"]'),
-			render_input: true,
+		this.designer_field = make_multi('designer', 'Employee', 'All Designers', 'designer-field');
+		this.category_field = make_multi('category', 'Attribute Value', 'All Categories', 'category-field', {
+			query: 'jewellery_erpnext.query.item_attribute_query',
+			filters: { item_attribute: 'Item Category' },
 		});
-		this.category_field.refresh();
-
-		this.customer_field = frappe.ui.form.make_control({
-			df: {
-				fieldname: 'customer',
-				fieldtype: 'Link',
-				options: 'Customer',
-				placeholder: __('All Customers'),
-				onchange: () => this.refresh(),
-			},
-			parent: this.page.main.find('[data-field="customer-field"]'),
-			render_input: true,
-		});
-		this.customer_field.refresh();
-
+		this.customer_field = make_multi('customer', 'Customer', 'All Customers', 'customer-field');
 		this.branch_field = frappe.ui.form.make_control({
 			df: {
 				fieldname: 'branch',
-				fieldtype: 'Link',
-				options: 'Branch',
+				fieldtype: 'MultiSelectList',
 				placeholder: __('All Branches'),
+				get_data: (txt) =>
+					frappe
+						.xcall(
+							'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_branches',
+							{ txt: txt || '' }
+						)
+						.then((rows) => (rows || []).map((b) => ({ value: b, label: b, description: '' }))),
 				onchange: () => this.refresh(),
 			},
 			parent: this.page.main.find('[data-field="branch-field"]'),
 			render_input: true,
 		});
 		this.branch_field.refresh();
-
-		this.department_field = frappe.ui.form.make_control({
-			df: {
-				fieldname: 'department',
-				fieldtype: 'Link',
-				options: 'Department',
-				placeholder: __('All Departments'),
-				onchange: () => this.refresh(),
-			},
-			parent: this.page.main.find('[data-field="department-field"]'),
-			render_input: true,
-		});
-		this.department_field.refresh();
-
-		this.assigned_to_field = frappe.ui.form.make_control({
-			df: {
-				fieldname: 'assigned_to',
-				fieldtype: 'Link',
-				options: 'User',
-				placeholder: __('Assigned To'),
-				onchange: () => this.refresh(),
-			},
-			parent: this.page.main.find('[data-field="assigned-to-field"]'),
-			render_input: true,
-		});
-		this.assigned_to_field.refresh();
+		this.department_field = make_multi('department', 'Department', 'All Departments', 'department-field');
+		this.assigned_to_field = make_multi('assigned_to', 'User', 'Assigned To', 'assigned-to-field');
 
 		this.daterange_field = frappe.ui.form.make_control({
 			df: {
@@ -249,20 +224,52 @@ class CadDashboard {
 		});
 		this.daterange_field.refresh();
 
+		this.page.main.find('[data-field="date-basis-select"]').on('change', () => this.refresh());
+
 		this.page.main.find('[data-field="period-select"]').on('change', (e) => {
 			this.apply_period(e.target.value);
 		});
 
-		frappe
-			.call({
-				method:
-					'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_workflow_states',
-			})
-			.then((r) => {
-				const $sel = this.page.main.find('[data-field="workflow-state-select"]');
-				(r.message || []).forEach((state) => $sel.append($('<option>').val(state).text(state)));
-			});
-		this.page.main.find('[data-field="workflow-state-select"]').on('change', () => this.refresh());
+		this.setting_field = frappe.ui.form.make_control({
+			df: {
+				fieldname: 'setting',
+				fieldtype: 'MultiSelectList',
+				placeholder: __('All Settings'),
+				// Same tabs as the tab strip, limited to the ones this user can see.
+				get_data: () => {
+					const flags = this.tab_flags || {};
+					return [
+						{ value: 'open_setting', label: __('Open Setting'), flag: 'allow_open_setting' },
+						{ value: 'nova_glow', label: __('Nova Glow'), flag: 'allow_nova_glow' },
+						{ value: 'close_open_setting', label: __('Close-Open Setting'), flag: 'allow_close_open_setting' },
+					]
+						.filter((o) => flags.allow_all || flags[o.flag])
+						.map((o) => ({ value: o.value, label: o.label, description: '' }));
+				},
+				onchange: () => this.refresh(),
+			},
+			parent: this.page.main.find('[data-field="setting-field"]'),
+			render_input: true,
+		});
+		this.setting_field.refresh();
+
+		this.workflow_state_field = frappe.ui.form.make_control({
+			df: {
+				fieldname: 'workflow_state',
+				fieldtype: 'MultiSelectList',
+				placeholder: __('All Status'),
+				get_data: () =>
+					frappe
+						.xcall(
+							'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_workflow_states'
+						)
+						.then((states) => (states || []).map((st) => ({ value: st, label: st, description: '' }))),
+				onchange: () => this.refresh(),
+			},
+			parent: this.page.main.find('[data-field="workflow-state-field"]'),
+			render_input: true,
+		});
+		this.workflow_state_field.refresh();
 
 		this.page.main.find('[data-field="matrix-filter"]').on('change', (e) => {
 			this.matrix_filter = e.target.value;
@@ -333,10 +340,26 @@ class CadDashboard {
 		} else if (period === 'last_month') {
 			from = moment().subtract(1, 'months').startOf('month');
 			to = moment().subtract(1, 'months').endOf('month');
+		} else if (period === 'current_fiscal_year') {
+			const defaults = (frappe.boot && frappe.boot.sysdefaults) || {};
+			if (defaults.year_start_date && defaults.year_end_date) {
+				from = moment(defaults.year_start_date);
+				to = moment(defaults.year_end_date);
+			} else {
+				// Fallback: April-March fiscal year
+				const start_year = moment().month() >= 3 ? moment().year() : moment().year() - 1;
+				from = moment({ year: start_year, month: 3, day: 1 });
+				to = moment({ year: start_year + 1, month: 2, day: 31 });
+			}
 		} else {
 			return;
 		}
 		this.daterange_field.set_value([from.format('YYYY-MM-DD'), to.format('YYYY-MM-DD')]);
+	}
+
+	get_multi(control) {
+		const values = control.get_value() || [];
+		return values.length ? JSON.stringify(values) : undefined;
 	}
 
 	get_date_range() {
@@ -346,15 +369,17 @@ class CadDashboard {
 	}
 
 	clear_filters() {
-		this.designer_field.set_value('');
-		this.category_field.set_value('');
-		this.customer_field.set_value('');
-		this.branch_field.set_value('');
-		this.department_field.set_value('');
-		this.assigned_to_field.set_value('');
+		this.designer_field.clear_all_selections();
+		this.category_field.clear_all_selections();
+		this.customer_field.clear_all_selections();
+		this.branch_field.clear_all_selections();
+		this.department_field.clear_all_selections();
+		this.assigned_to_field.clear_all_selections();
 		this.daterange_field.set_value('');
 		this.page.main.find('[data-field="period-select"]').val('');
-		this.page.main.find('[data-field="workflow-state-select"]').val('');
+		this.workflow_state_field.clear_all_selections();
+		this.setting_field.clear_all_selections();
+		this.page.main.find('[data-field="date-basis-select"]').val('order');
 		this.page.main.find('[data-field="matrix-filter"]').val('');
 		this.page.main.find('[data-field="matrix-status-filter"]').val('');
 		this.matrix_filter = '';
@@ -414,13 +439,116 @@ class CadDashboard {
 		});
 	}
 
+	// Shows a popup with the order list first; "Open List" (bottom-right
+	// primary button) is what actually navigates to the ERP Order list.
 	open_orders(names) {
 		if (!names || !names.length) {
 			frappe.show_alert({ message: __('No orders in this segment'), indicator: 'orange' });
 			return;
 		}
-		frappe.route_options = { name: ['in', names] };
-		frappe.set_route('List', 'Order');
+
+		const LIST_LIMIT = 500;
+		const shown = names.slice(0, LIST_LIMIT);
+		const esc = frappe.utils.escape_html;
+
+		const dialog = new frappe.ui.Dialog({
+			title: __('Orders ({0})', [names.length]),
+			size: 'extra-large',
+			primary_action_label: __('Open List'),
+			primary_action: () => {
+				dialog.hide();
+				frappe.route_options = { name: ['in', names] };
+				frappe.set_route('List', 'Order');
+			},
+		});
+		dialog.$body.html(`<div class="caddash__loading">${__('Loading\u2026')}</div>`);
+		dialog.show();
+
+		// "Designing Time" = CAD Designing hours from the Timesheets linked to each
+		// order. One day is taken as 24 hours.
+		const HOURS_PER_DAY = 24;
+		const fmt_time = (h) => {
+			if (!h) return '';
+			const hours = Math.round(h * 100) / 100;
+			const days = Math.round((h / HOURS_PER_DAY) * 100) / 100;
+			return `${hours} ${__('hrs')}<br>(${days} ${__('days')})`;
+		};
+		const hours_call = frappe.call({
+			method: 'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_cad_hours',
+			args: { order_names: shown },
+		});
+
+		// "Order to QC Time" = order_date -> first QC Activity time log's to_time
+		// (elapsed calendar time, so days are 24 hours).
+		const fmt_elapsed = (h) => {
+			if (h === undefined || h === null) return '';
+			const hours = Math.round(h * 100) / 100;
+			const days = Math.round((h / 24) * 100) / 100;
+			return `${hours} ${__('hrs')}<br>(${days} ${__('days')})`;
+		};
+		const qc_call = frappe.call({
+			method: 'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_qc_hours',
+			args: { order_names: shown },
+		});
+
+		frappe.call({
+			method: 'frappe.client.get_list',
+			args: {
+				doctype: 'Order',
+				filters: { name: ['in', shown] },
+				fields: ['name', 'order_date', 'workflow_state', 'customer_code', 'branch', 'department'],
+				order_by: 'order_date desc',
+				limit_page_length: LIST_LIMIT,
+			},
+			callback: async (r) => {
+				const rows = r.message || [];
+				let hours_by_order = {};
+				let qc_by_order = {};
+				try {
+					qc_by_order = ((await qc_call) || {}).message || {};
+				} catch (e) {
+					qc_by_order = {};
+				}
+				try {
+					hours_by_order = ((await hours_call) || {}).message || {};
+				} catch (e) {
+					hours_by_order = {};
+				}
+				const body = rows
+					.map(
+						(row) => `
+						<tr class="cad-orders-popup__row" data-order="${esc(row.name)}" style="cursor:pointer">
+							<td>${esc(row.name)}</td>
+							<td>${row.order_date ? frappe.datetime.str_to_user(row.order_date) : ''}</td>
+							<td>${esc(row.workflow_state || '')}</td>
+							<td>${esc(row.customer_code || '')}</td>
+							<td>${esc(row.branch || '')}</td>
+							<td>${esc(row.department || '')}</td>
+							<td>${fmt_time(hours_by_order[row.name])}</td>
+							<td>${fmt_elapsed(qc_by_order[row.name])}</td>
+						</tr>`
+					)
+					.join('');
+				const more = names.length > shown.length
+					? `<div class="text-muted" style="margin-top:8px">${__('Showing first {0} of {1}. Use Open List to see all.', [shown.length, names.length])}</div>`
+					: '';
+				dialog.$body.html(`
+					<div style="max-height:60vh;overflow:auto">
+						<table class="table table-bordered table-hover" style="margin:0">
+							<thead><tr style="white-space:nowrap">
+								<th>${__('Order')}</th><th>${__('Date')}</th><th>${__('Status')}</th>
+								<th>${__('Customer')}</th><th>${__('Branch')}</th><th>${__('Department')}</th>
+								<th>${__('Designing Time')}</th><th>${__('Order to QC Time')}</th>
+							</tr></thead>
+							<tbody>${body}</tbody>
+						</table>
+					</div>${more}`);
+				dialog.$body.find('.cad-orders-popup__row').on('click', (e) => {
+					dialog.hide();
+					frappe.set_route('Form', 'Order', $(e.currentTarget).attr('data-order'));
+				});
+			},
+		});
 	}
 
 	// ---- designer "in progress" status breakdown popup ----
@@ -576,59 +704,75 @@ class CadDashboard {
 			return;
 		}
 
-		const THUMB_LIMIT = 60;
-		const shown = names.slice(0, THUMB_LIMIT);
-		const remaining = names.length - shown.length;
+		const PAGE_SIZE = 60;
+		const total_pages = Math.ceil(names.length / PAGE_SIZE);
+		const cache = {}; // page index -> rows (so revisiting a page is instant)
+		let page = 0;
 
 		const dialog = new frappe.ui.Dialog({
 			title: __('Orders ({0})', [names.length]),
 			size: 'large',
 		});
-		dialog.$body.html(`<div class="caddash__loading">${__('Loading…')}</div>`);
 		dialog.show();
 
-		frappe.call({
-			method:
-				'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_thumbnails',
-			args: { order_names: shown },
-			callback: (r) => {
-				const order_rows = r.message || [];
-				const go_to_order = (order_name) => {
-					dialog.hide();
-					frappe.set_route('Form', 'Order', order_name);
-				};
+		const esc_html = frappe.utils.escape_html;
 
-				const thumbs = order_rows
-					.map((row) => {
-						const img = row.design_image_1
-							? `<img src="${frappe.utils.escape_html(row.design_image_1)}">`
-							: `<div class="cad-thumb__placeholder">${__('No Image')}</div>`;
-						return `
-							<div class="cad-thumb" data-order="${frappe.utils.escape_html(row.name)}">
-								<div class="cad-thumb__img">${img}</div>
-								<div class="cad-thumb__name">${frappe.utils.escape_html(row.name)}</div>
-							</div>`;
-					})
-					.join('');
+		const render = (order_rows) => {
+			const thumbs = order_rows
+				.map((row) => {
+					// loading="lazy": the browser only fetches an image once its
+					// tile scrolls into view, so a page never loads all 60 upfront.
+					const img = row.design_image_1
+						? `<img loading="lazy" decoding="async" src="${esc_html(row.design_image_1)}">`
+						: `<div class="cad-thumb__placeholder">${__('No Image')}</div>`;
+					return `
+						<div class="cad-thumb" data-order="${esc_html(row.name)}">
+							<div class="cad-thumb__img">${img}</div>
+							<div class="cad-thumb__name">${esc_html(row.name)}</div>
+						</div>`;
+				})
+				.join('');
 
-				const more_footer = remaining
-					? `<div class="cad-thumb-more">
-							${__('+ {0} more orders not shown here.', [remaining])}
-							<button type="button" class="btn btn-xs btn-default" data-action="view-all">${__('View all in list')}</button>
+			const start = page * PAGE_SIZE + 1;
+			const end = Math.min((page + 1) * PAGE_SIZE, names.length);
+			const pager =
+				total_pages > 1
+					? `<div class="cad-thumb-pager">
+							<button type="button" class="btn btn-xs btn-default" data-action="prev" ${page === 0 ? 'disabled' : ''}>${__('Previous')}</button>
+							<span>${__('{0}\u2013{1} of {2}', [start, end, names.length])} &middot; ${__('Page {0} of {1}', [page + 1, total_pages])}</span>
+							<button type="button" class="btn btn-xs btn-default" data-action="next" ${page >= total_pages - 1 ? 'disabled' : ''}>${__('Next')}</button>
 						</div>`
 					: '';
 
-				dialog.$body.html(`<div class="cad-thumb-grid">${thumbs}</div>${more_footer}`);
+			dialog.$body.html(`<div class="cad-thumb-grid">${thumbs}</div>${pager}`);
 
-				dialog.$body.find('.cad-thumb').on('click', (e) => {
-					go_to_order($(e.currentTarget).attr('data-order'));
-				});
-				dialog.$body.find('[data-action="view-all"]').on('click', () => {
-					dialog.hide();
-					this.open_orders(names);
-				});
-			},
-		});
+			dialog.$body.find('.cad-thumb').on('click', (e) => {
+				dialog.hide();
+				frappe.set_route('Form', 'Order', $(e.currentTarget).attr('data-order'));
+			});
+			dialog.$body.find('[data-action="prev"]').on('click', () => load_page(page - 1));
+			dialog.$body.find('[data-action="next"]').on('click', () => load_page(page + 1));
+		};
+
+		const load_page = (idx) => {
+			page = idx;
+			if (cache[idx]) {
+				render(cache[idx]);
+				return;
+			}
+			dialog.$body.html(`<div class="caddash__loading">${__('Loading…')}</div>`);
+			frappe.call({
+				method:
+					'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_thumbnails',
+				args: { order_names: names.slice(idx * PAGE_SIZE, (idx + 1) * PAGE_SIZE) },
+				callback: (r) => {
+					cache[idx] = r.message || [];
+					if (page === idx) render(cache[idx]);
+				},
+			});
+		};
+
+		load_page(0);
 	}
 
 	build_call_args() {
@@ -636,19 +780,21 @@ class CadDashboard {
 		return {
 			company: this.company_field.get_value(),
 			due_soon_days: this.due_soon_days,
-			designer: this.designer_field.get_value() || undefined,
-			category: this.category_field.get_value() || undefined,
-			customer: this.customer_field.get_value() || undefined,
-			branch: this.branch_field.get_value() || undefined,
-			department: this.department_field.get_value() || undefined,
-			assigned_to: this.assigned_to_field.get_value() || undefined,
+			designer: this.get_multi(this.designer_field),
+			category: this.get_multi(this.category_field),
+			customer: this.get_multi(this.customer_field),
+			branch: this.get_multi(this.branch_field),
+			department: this.get_multi(this.department_field),
+			assigned_to: this.get_multi(this.assigned_to_field),
 			from_date: from_date || undefined,
 			to_date: to_date || undefined,
 			setting_type: this.setting_type || undefined,
 			sub_setting_type1: this.sub_setting_type1 || undefined,
 			matrix_filter: this.matrix_filter || undefined,
 			status_filter: this.status_filter || undefined,
-			workflow_state: this.page.main.find('[data-field="workflow-state-select"]').val() || undefined,
+			workflow_state: this.get_multi(this.workflow_state_field),
+			setting: this.get_multi(this.setting_field),
+			date_basis: this.page.main.find('[data-field="date-basis-select"]').val() || undefined,
 		};
 	}
 

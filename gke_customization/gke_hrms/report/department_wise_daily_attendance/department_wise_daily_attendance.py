@@ -168,7 +168,7 @@ def get_data(filters):
 
 			if shift_start is not None:
 				late_delta = in_time_delta - shift_start
-				if late_delta >= timedelta(minutes=5):
+				if late_delta > timedelta(minutes=5):
 					row["late_entry"] = format_timedelta_label(late_delta)
 					summary["late_entry"] += 1
 
