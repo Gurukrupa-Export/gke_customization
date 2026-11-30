@@ -18,6 +18,17 @@ import frappe
 DEFAULT_COMPANY = "Gurukrupa Export Private Limited"
 MAX_ROWS = 48
 
+# Request parameter -> (table alias, column). Same list as FILTER_MAP in portals_api/products_page.py.
+EXTRA_FILTERS = {
+	"metal_color": ("bom", "metal_colour"),
+	"metal_touch": ("bom", "metal_touch"),
+	"diamond_quality": ("bom", "diamond_quality"),
+	"design_style": ("bom", "design_style"),
+	"rhodium": ("bom", "rhodium"),
+	"sub_setting_type": ("bom", "sub_setting_type1"),
+	"setting_type": ("item", "setting_type"),
+}
+
 STAFF_SORT = {
 	"creation_ntl": "item.creation DESC, item.item_code ASC",
 	"creation_otn": "item.creation ASC, item.item_code ASC",
@@ -53,6 +64,16 @@ def _staff_conditions(selectedSubcategory, itemCategory, itemCode, metalType, co
 		sub_where += " AND b.metal_type = %(metalType)s"
 		where += " AND bom.metal_type = %(metalType)s"
 		values["metalType"] = metalType
+	# Extra list filters sent by the portal (same as FILTER_MAP in
+	# portals_api/products_page.py): comma-separated values, any of them matches.
+	for param, (tbl, col) in EXTRA_FILTERS.items():
+		raw = frappe.form_dict.get(param)
+		vals = tuple(v.strip() for v in (raw or "").split(",") if v.strip())
+		if not vals:
+			continue
+		values[param] = vals
+		sub_where += f" AND {'i' if tbl == 'item' else 'b'}.{col} IN %({param})s"
+		where += f" AND {tbl}.{col} IN %({param})s"
 	if selectedSubcategory:
 		sub_where += " AND i.item_subcategory = %(selectedSubcategory)s"
 		where += " AND item.item_subcategory = %(selectedSubcategory)s"
