@@ -108,7 +108,29 @@ class PdtpDashboard {
 		this.render_shell();
 		this.setup_controls();
 		this.load_setting_type_options();
+		this.setup_export_toggle();
 		this.load();
+	}
+
+	// Export is off by default; Administrator / System Manager flip it for everyone.
+	setup_export_toggle() {
+		this.export_enabled = false;
+		this.call('get_export_setting').then((s) => {
+			this.export_enabled = !!(s && s.enabled);
+			if (!s || !s.can_manage) return;
+			const label = () => (this.export_enabled ? __('Disable Export') : __('Enable Export'));
+			const $btn = this.page.add_button(label(), () => {
+				const target = this.export_enabled ? 0 : 1;
+				this.call('set_export_setting', { enabled: target }).then((r) => {
+					this.export_enabled = !!(r && r.enabled);
+					$btn.text(label());
+					frappe.show_alert({
+						message: this.export_enabled ? __('Export enabled for all users') : __('Export disabled'),
+						indicator: this.export_enabled ? 'green' : 'orange',
+					});
+				});
+			});
+		});
 	}
 
 	call(method, args = {}) {
@@ -394,7 +416,7 @@ class PdtpDashboard {
 				stage: 'has_stylebio',
 				pct: ratio.stylebio_coverage_pct,
 				color: 'var(--pdtp-amber)',
-				label: `StyleBio Found (${ratio.with_stylebio}/${ratio.total_designs})`,
+				label: `Design ID Found (${ratio.with_stylebio}/${ratio.total_designs})`,
 			},
 			{
 				stage: 'tagged',
@@ -406,7 +428,7 @@ class PdtpDashboard {
 				stage: 'tagged',
 				pct: ratio.tag_vs_stylebio_pct,
 				color: 'var(--pdtp-green)',
-				label: `StyleBio to Tag Ratio (${ratio.tagged}/${ratio.with_stylebio})`,
+				label: `Design ID to Tag Ratio (${ratio.tagged}/${ratio.with_stylebio})`,
 			},
 		];
 
@@ -537,7 +559,7 @@ class PdtpDashboard {
 					<tr>
 						<th>Category</th>
 						<th>Total</th>
-						<th>StyleBio</th>
+						<th>Design ID</th>
 						<th>Tagged</th>
 						<th>Sold Qty</th>
 					</tr>
@@ -665,7 +687,13 @@ class PdtpDashboard {
 				.join('');
 
 			let visible_rows = rows;
-			dialog.add_custom_action(__('Export'), () => this.export_segment_rows(visible_rows), 'btn-default');
+			// Re-check the live setting so a toggle made elsewhere applies on next open.
+			this.call('get_export_setting').then((s) => {
+				this.export_enabled = !!(s && s.enabled);
+				if (this.export_enabled) {
+					dialog.add_custom_action(__('Export'), () => this.export_segment_rows(visible_rows), 'btn-default');
+				}
+			});
 
 			// Per-column filter text (matched case-insensitively, "contains").
 			// Dates are matched on their displayed (user-format) value.
@@ -689,7 +717,7 @@ class PdtpDashboard {
 								<th>CAD Order</th>
 								<th>CAD Status</th>
 								<th>Item</th>
-								<th>StyleBio</th>
+								<th>Design ID</th>
 								<th>Customer</th>
 								<th>Category</th>
 								<th>Setting</th>
@@ -767,7 +795,7 @@ class PdtpDashboard {
 			'CAD Order',
 			'CAD Status',
 			'Item',
-			'StyleBio',
+			'Design ID',
 			'Customer',
 			'Category',
 			'Setting',

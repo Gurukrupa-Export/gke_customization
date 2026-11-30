@@ -32,10 +32,9 @@
 
 .caddash__topbar {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: 12px;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 10px;
 	padding-bottom: 12px;
 	margin-bottom: 16px;
 	border-bottom: 1px solid var(--border-color);
@@ -58,42 +57,42 @@
 	color: var(--text-muted);
 }
 
-/* ---------- filter bar ---------- */
+/* ---------- filter bar: 6-column grid -> two rows ---------- */
 
 .caddash__filters {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	row-gap: 8px;
-	column-gap: 12px;
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	align-items: start;
+	gap: 10px 14px;
 }
 
 .caddash__filter {
 	display: flex;
-	align-items: center;
-	gap: 6px;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 3px;
+	min-width: 0;
+}
+
+.caddash__filter[style*="display:none"] {
+	display: none !important;
 }
 
 .caddash__filter label {
 	margin: 0;
-	font-size: 12px;
+	font-size: 11px;
 	font-weight: 500;
 	color: var(--text-muted);
 	white-space: nowrap;
 }
 
-.caddash__filter [data-field="company-field"],
-.caddash__filter [data-field="designer-field"],
-.caddash__filter [data-field="category-field"],
-.caddash__filter [data-field="customer-field"],
-.caddash__filter [data-field="branch-field"],
-.caddash__filter [data-field="department-field"],
-.caddash__filter [data-field="assigned-to-field"] {
-	width: 150px;
+.caddash__filter [data-field] {
+	width: 100%;
 }
 
-.caddash__filter--daterange [data-field="daterange-field"] {
-	width: 200px;
+.caddash__filter .frappe-control,
+.caddash__filter .form-group {
+	margin-bottom: 0;
 }
 
 .caddash__filter .control-input-wrapper,
@@ -102,9 +101,44 @@
 }
 
 .caddash__filter input.form-control,
-.caddash__filter input.input-with-feedback {
+.caddash__filter input.input-with-feedback,
+.caddash__filter .multiselect-list > .form-control {
 	height: 28px;
 	font-size: 12.5px;
+	line-height: 18px;
+}
+
+.caddash__filter .multiselect-list .dropdown-menu {
+	min-width: 220px;
+}
+
+.caddash__filter .caddash__period-select {
+	display: block;
+	width: 100%;
+	height: 28px;
+	margin: 0;
+	padding: 0 8px;
+	line-height: 26px;
+}
+
+.caddash__filter .help-box,
+.caddash__filter .control-label {
+	display: none;
+}
+
+.caddash__filter .frappe-control {
+	margin: 0;
+}
+
+.caddash__filter .control-input-wrapper,
+.caddash__filter .control-input,
+.caddash__filter .multiselect-list > .form-control {
+	min-height: 28px;
+}
+
+.caddash__clear-filters {
+	margin-top: 17px;
+	justify-self: start;
 }
 
 .caddash__period-select {
@@ -846,6 +880,18 @@
 	padding-top: 12px;
 	border-top: 1px solid var(--border-color);
 	text-align: center;
+	font-size: 12px;
+	color: var(--text-muted);
+}
+
+.cad-thumb-pager {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	margin-top: 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--border-color);
 	font-size: 12px;
 	color: var(--text-muted);
 }

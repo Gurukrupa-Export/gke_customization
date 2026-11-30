@@ -463,7 +463,7 @@ def get_dashboard_data(filters=None):
 		},
 		{"key": "total_designs", "stage": "sketch_approved", "label": "Total Designs", "count": total},
 		{"key": "total_cad_orders", "stage": "cad_order_raised", "label": "Total CAD Orders", "count": unique_cad_orders},
-		{"key": "total_stylebio", "stage": "has_stylebio", "label": "Unique StyleBio", "count": unique_stylebio},
+		{"key": "total_stylebio", "stage": "has_stylebio", "label": "Unique Design ID", "count": unique_stylebio},
 		{"key": "total_tags", "stage": "tagged", "label": "Total Tags", "count": tagged_designs},
 		{"key": "total_pcs_sold", "stage": "sold", "label": "Total Pcs Sold", "count": total_pcs_sold},
 		{
@@ -498,7 +498,7 @@ def get_dashboard_data(filters=None):
 		},
 		{
 			"stage": "has_stylebio",
-			"label": "StyleBio (Designs)",
+			"label": "Design ID (Designs)",
 			"count": sum(1 for r in rows if _matches_stage(r, "has_stylebio")),
 		},
 		{
@@ -506,13 +506,6 @@ def get_dashboard_data(filters=None):
 			"label": "First Tag",
 			"count": sum(1 for r in rows if _matches_stage(r, "tagged")),
 		},
-	]
-
-	# Third row of KPI cards: the former "Pipeline Funnel" values.
-	summary_kpis += [
-		{"key": f"pipeline_{f['stage']}", "stage": f["stage"], "label": f["label"], "count": f["count"]}
-		for f in funnel
-		if f["stage"] != "tagged"  # "First Tag" is intentionally not shown as a card
 	]
 
 	cad_buckets = _cad_order_buckets(rows_incl_cancelled)
@@ -561,7 +554,7 @@ def get_dashboard_data(filters=None):
 		},
 		{
 			"stage": "no_stylebio",
-			"label": "No StyleBio Designs",
+			"label": "No Design ID Designs",
 			"count": sum(1 for r in rows if _matches_stage(r, "no_stylebio")),
 		},
 		{
@@ -677,6 +670,32 @@ def get_dashboard_data(filters=None):
 		"total_sold_qty": sum(cint(r.get("total_sold")) for r in rows),
 		"generated_at": frappe.utils.now(),
 	}
+
+
+EXPORT_SETTING_KEY = "pdtp_export_enabled"
+EXPORT_ADMIN_ROLES = {"Administrator", "System Manager"}
+
+
+def _can_manage_export():
+	return bool(EXPORT_ADMIN_ROLES & set(frappe.get_roles()))
+
+
+@frappe.whitelist()
+def get_export_setting():
+	"""Global on/off switch for Export (stored as a system default - no
+	DocType needed). Off unless explicitly enabled."""
+	return {
+		"enabled": cint(frappe.db.get_default(EXPORT_SETTING_KEY)) == 1,
+		"can_manage": _can_manage_export(),
+	}
+
+
+@frappe.whitelist()
+def set_export_setting(enabled):
+	if not _can_manage_export():
+		frappe.throw("Only Administrator or System Manager can change this setting.", frappe.PermissionError)
+	frappe.db.set_default(EXPORT_SETTING_KEY, "1" if cint(enabled) else "0")
+	return get_export_setting()
 
 
 @frappe.whitelist()
