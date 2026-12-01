@@ -654,7 +654,10 @@ def create_bom_kggk(doc, pro_name, method=None):
         "Authorization": f"token {api_key}:{api_secret}",  # from dummy site to uat kggk  uat kgkg user
         "Content-Type": "application/json",
     }
-    if doc.setting_type == "Nova Glow":
+    # Only Template BOMs sync. FG serial BOMs (made by Serial Number Creator) carry the
+    # production findings, whose sizes may not exist on the target site, and a failed
+    # post here blocks the whole submit.
+    if doc.setting_type == "Nova Glow" and doc.bom_type == "Template":
         bom = doc.name
         if from_site and to_site:
             payload = {
