@@ -49,6 +49,8 @@ class CrossCompanyEmployeeTransfer(Document):
 				"creation",
 				"modified",
 				"modified_by",
+				"job_applicant",
+				"reference_employee_code",
 				"owner",
 				"user_id",
 				"reports_to",
