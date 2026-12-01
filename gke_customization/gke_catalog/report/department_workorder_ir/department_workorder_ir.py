@@ -3,6 +3,7 @@
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 
 def execute(filters=None):
@@ -10,7 +11,8 @@ def execute(filters=None):
 
     columns = get_columns()
     data = get_data(filters)
-    data = apply_grouping(data)
+    data = add_jangad_totals(data)   # 1st: needs jangad_no intact
+    # data = apply_grouping(data)      # 2nd: blank repeated header fields
 
     return columns, data
 
@@ -19,18 +21,29 @@ def get_columns():
     return [
         {"label": _("Trans Date"), "fieldname": "trans_date", "fieldtype": "Date", "width": 100},
         {"label": _("Trans Time"), "fieldname": "trans_time", "fieldtype": "Data", "width": 90},
-        {"label": _("Department IR"), "fieldname": "department_ir", "fieldtype": "Link", "options": "Department IR", "width": 180},
+        {"label": _("Department IR"), "fieldname": "jangad_no", "fieldtype": "Data", "width": 100},
         {"label": _("Manufacturing Work Order"), "fieldname": "manufacturing_work_order", "fieldtype": "Link", "options": "Manufacturing Work Order", "width": 180},
+        {"label": _("Parent Manufacturing Order"), "fieldname": "parent_manufacturing_order", "fieldtype": "Link", "options": "Parent Manufacturing Order", "width": 180},
+        {"label": _("Ref Customer"), "fieldname": "ref_customer_code", "fieldtype": "Link", "options": "Customer", "width": 130},
+        {"label": _("Is Finding MWO"), "fieldname": "mwo_is_finding", "fieldtype": "Data"},
         {"label": _("From Dept"), "fieldname": "from_department", "fieldtype": "Link", "options": "Department", "width": 130},
         {"label": _("From Mgr"), "fieldname": "from_manager", "fieldtype": "Data", "width": 110},
         {"label": _("To Dept"), "fieldname": "to_department", "fieldtype": "Link", "options": "Department", "width": 130},
         {"label": _("To Mgr"), "fieldname": "to_manager", "fieldtype": "Data", "width": 110},
         # {"label": _("Transporter"), "fieldname": "transporter", "fieldtype": "Data", "width": 100},
-        # {"label": _("Issue Confirm"), "fieldname": "issue_confirm", "fieldtype": "Data", "width": 100},
-        # {"label": _("Receive Confirm"), "fieldname": "receive_confirm", "fieldtype": "Data", "width": 110},
+        {"label": _("Issue Confirm"), "fieldname": "issue_confirm", "fieldtype": "Data", "width": 100},
+        {"label": _("Receive Confirm"), "fieldname": "receive_confirm", "fieldtype": "Data", "width": 110},
+        # {"label": _("Jangad Lock Date"), "fieldname": "jangad_lock_date", "fieldtype": "Data", "width": 130},
+        # {"label": _("Jangad Lock Time"), "fieldname": "jangad_lock_time", "fieldtype": "Data", "width": 130},
+        # {"label": _("Jangad Lock"), "fieldname": "jangad_lock", "fieldtype": "Data", "width": 100},
         {"label": _("Item Code"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 130},
         # {"label": _("Sample No"), "fieldname": "sample_no", "fieldtype": "Data", "width": 120},
         {"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 120},
+        {"label": _("Gold Wt"), "fieldname": "metal_wt", "fieldtype": "Float", "width": 100},
+        {"label": _("Finding Wt"), "fieldname": "finding_wt", "fieldtype": "Float", "width": 120},
+        {"label": _("Dia Wt"), "fieldname": "dia_wt", "fieldtype": "Float", "width": 100},
+        {"label": _("Gemstone Wt"), "fieldname": "gemstone_wt", "fieldtype": "Float", "width": 120},
+        {"label": _("Other Wt"), "fieldname": "other_wt", "fieldtype": "Float", "width": 100},
         {"label": _("Gross Wt"), "fieldname": "gross_wt", "fieldtype": "Float", "width": 100},
         {"label": _("Pcs"), "fieldname": "pcs", "fieldtype": "Int", "width": 80},
         {"label": _("Status"), "fieldname": "status", "fieldtype": "Data", "width": 110},
@@ -54,9 +67,9 @@ def get_data(filters):
         conditions.append("dir.branch = %(branch)s")
         query_filters["branch"] = filters.get("branch")
 
-    if filters.get("department_ir"):
-        conditions.append("dir.name = %(department_ir)s")
-        query_filters["department_ir"] = filters.get("department_ir")
+    if filters.get("jangad_no"):
+        conditions.append("dir.name LIKE %(jangad_no)s")
+        query_filters["jangad_no"] = f"%{filters.get('jangad_no')}%"
 
     if filters.get("from_dept"):
         conditions.append("""
@@ -136,7 +149,7 @@ def get_data(filters):
         SELECT
             DATE(dir.date_time) AS trans_date,
             DATE_FORMAT(dir.date_time, '%%h:%%i %%p') AS trans_time,
-            dir.name AS department_ir,
+            REPLACE(dir.name, 'Department-IR-', '') AS jangad_no,
             /* From Department */
             CASE
                 WHEN dir.type = 'Issue' THEN dir.current_department
@@ -190,11 +203,20 @@ def get_data(filters):
                 WHEN dir.type = 'Receive' THEN 'Yes'
                 ELSE ''
             END AS receive_confirm,
+            '' AS jangad_lock_date,
+            '' AS jangad_lock_time,
+            '' AS jangad_lock,
             mwo.item_code AS item_code,
             item.variant_of AS sample_no,
             mwo.item_category AS category,
+            mwo.metal_weight as metal_wt,
+            mo.finding_wt AS finding_wt,
+            diro.diamond_wt AS dia_wt,
+            diro.gemstone_wt AS gemstone_wt,
+            diro.other_wt AS other_wt,
             diro.gross_wt,
             diro.diamond_pcs AS pcs,
+            (CASE WHEN mwo.is_finding_mwo=1 THEN 'Yes' ELSE 'No' END) AS mwo_is_finding,
             CASE
                 WHEN dir.type = 'Issue' THEN 'Issued'
                 WHEN dir.type = 'Receive' THEN 'Received'
@@ -202,12 +224,26 @@ def get_data(filters):
             /* Issue Employee */
             CASE
                 WHEN dir.type = 'Issue' THEN issue_user.full_name
-                ELSE ''
+                ELSE (
+                    SELECT u.full_name
+                    FROM `tabDepartment IR` p
+                    JOIN `tabUser` u ON u.name = p.owner
+                    WHERE p.name = dir.receive_against
+                    LIMIT 1
+                )
             END AS issue_employee,
+
             /* Receive Employee */
             CASE
                 WHEN dir.type = 'Receive' THEN receive_user.full_name
-                ELSE ''
+                ELSE (
+                    SELECT GROUP_CONCAT(DISTINCT u.full_name SEPARATOR ', ')
+                    FROM `tabDepartment IR` p
+                    JOIN `tabUser` u ON u.name = p.owner
+                    WHERE p.receive_against = dir.name
+                      AND p.type = 'Receive'
+                      AND p.docstatus < 2
+                )
             END AS receive_employee,
             /* Issue Date */
             CASE
@@ -220,12 +256,19 @@ def get_data(filters):
                 ELSE NULL
             END AS receive_date,
             dir.type,
-            diro.manufacturing_work_order
+            diro.manufacturing_work_order,
+            pmo.ref_customer AS ref_customer_code,
+            pmo.name AS parent_manufacturing_order
+
         FROM `tabDepartment IR` dir
         LEFT JOIN `tabDepartment IR Operation` diro
             ON diro.parent = dir.name
         LEFT JOIN `tabManufacturing Work Order` mwo
             ON mwo.name = diro.manufacturing_work_order
+        LEFT JOIN `tabManufacturing Operation` mo 
+            ON mwo.manufacturing_operation = mo.name
+        LEFT JOIN `tabParent Manufacturing Order` pmo 
+            ON mwo.manufacturing_order = pmo.name
         LEFT JOIN `tabItem` item
             ON item.name = mwo.item_code
         LEFT JOIN `tabUser` issue_user
@@ -238,44 +281,68 @@ def get_data(filters):
                                    END
         WHERE dir.docstatus < 2
         {condition_sql}
-        ORDER BY dir.date_time DESC, dir.name
+        ORDER BY dir.date_time DESC, dir.name, diro.idx
     """.format(condition_sql=condition_sql), query_filters, as_dict=True)
 
     return data
 
 
-def apply_grouping(data):
-    """
-    Blank out Department IR-level fields on repeated rows belonging to the
-    same Department IR, so each Department IR group displays its
-    parent-level info only once (on the first row), while
-    item/operation-level fields (Manufacturing Work Order, Item Code,
-    Gross Wt, Pcs, etc.) still display on every row.
-    """
-    # Fields to blank out on repeat rows within the same Department IR group
-    group_fields = [
-        "trans_date",
-        "trans_time",
-        "department_ir",
-        "from_department",
-        "from_manager",
-        "to_department",
-        "to_manager",
-        "issue_confirm",
-        "receive_confirm",
-    ]
+#Jangad-level totals are inserted after each Jangad's detail rows, so that the report can display a total row for each Jangad No group.
+def add_jangad_totals(data):
+    num_fields = ["metal_wt", "dia_wt", "gemstone_wt", "other_wt", "gross_wt", "pcs"]
+    result = []
+    current, rows = None, []
+    all_rows = []
 
-    last_department_ir = None
+    def make_total(rows_, label=""):
+        mwo_count = len({r.get("manufacturing_work_order") for r in rows_ if r.get("manufacturing_work_order")})
+        pmo_count = len({r.get("parent_manufacturing_order") for r in rows_ if r.get("parent_manufacturing_order")})
+
+        total = {
+            "jangad_no": label,
+            "manufacturing_work_order": f"MWO: {mwo_count}",
+            "parent_manufacturing_order": f"PMO: {pmo_count}",
+            "jangad_total": 1,
+            "bold": 1,
+        }
+        for f in num_fields:
+            total[f] = flt(sum(flt(r.get(f)) for r in rows_), 3)
+        return total
+
+    def flush():
+        if rows:
+            result.extend(rows)
+            ir_count = len({r.get("jangad_no") for r in rows})
+            result.append(make_total(rows, ))
 
     for row in data:
-        current_department_ir = row.get("department_ir")
+        if row["jangad_no"] != current:
+            flush()
+            current, rows = row["jangad_no"], []
+        rows.append(row)
+        all_rows.append(row)
+    flush()
+    
+    return result
 
-        if current_department_ir == last_department_ir:
-            # Same Department IR as previous row -> blank the group-level fields
-            for field in group_fields:
-                row[field] = ""
-        else:
-            # New Department IR group starts here
-            last_department_ir = current_department_ir
 
-    return data
+# def apply_grouping(data):
+#     group_fields = [
+#         "trans_date", "trans_time", "jangad_no",
+#         "from_department", "from_manager",
+#         "to_department", "to_manager",
+#         "issue_confirm", "receive_confirm",
+#         "issue_employee", "receive_employee",
+#     ]
+#     last_jangad_no = None
+
+#     for row in data:
+#         if row.get("jangad_total"):
+#             last_jangad_no = None
+#             continue
+#         if row.get("jangad_no") == last_jangad_no:
+#             for field in group_fields:
+#                 row[field] = ""
+#         else:
+#             last_jangad_no = row.get("jangad_no")
+#     return data
