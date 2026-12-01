@@ -1,9 +1,8 @@
 import frappe
-
 import requests
 
 
-def before_validate(self,method):
+def before_validate(self, method):
     if self.custom_is_similar_item:
         create_group_for_similar(self)
 
@@ -13,39 +12,53 @@ def before_validate(self,method):
     if self.custom_is_set_item:
         create_group_for_set(self)
 
+
 def create_group_for_similar(self):
-    old_len = frappe.db.sql(f"""select count(*) from `tabSimilar Item Table` where parent = '{self.name}'""",as_dict=1)[0]['count(*)']
-    
+    old_len = frappe.db.sql(
+        f"""select count(*) from `tabSimilar Item Table` where parent = '{self.name}'""",
+        as_dict=1,
+    )[0]["count(*)"]
+
     if old_len != len(self.custom_similar_item_table):
-        #item from similar item table
-        lastSimilar_itemcode = self.custom_similar_item_table[-1].get('item_code')
-     
-        item_ref_doc = get_item_ref_doc(self,lastSimilar_itemcode, "tabSimilar Item Table", type='Similar')    
+        # item from similar item table
+        lastSimilar_itemcode = self.custom_similar_item_table[-1].get("item_code")
+
+        item_ref_doc = get_item_ref_doc(
+            self, lastSimilar_itemcode, "tabSimilar Item Table", type="Similar"
+        )
 
         # same similar item code as parent item code - add into exiting item code
-        nameitem_ref_doc = get_nameitem_ref_doc(self,"tabSimilar Item Table", type='Similar')    
-        
-        #item from reference group when add item in same child table 
-        same_ref_doc = get_same_ref_doc(self,"tabSimilar Item Table", type='Similar')
-        
+        nameitem_ref_doc = get_nameitem_ref_doc(
+            self, "tabSimilar Item Table", type="Similar"
+        )
+
+        # item from reference group when add item in same child table
+        same_ref_doc = get_same_ref_doc(self, "tabSimilar Item Table", type="Similar")
+
         # add item in exiting group
-        if item_ref_doc: 
+        if item_ref_doc:
             for ref in item_ref_doc:
                 name = ref.get("name")
 
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Similar"
-                })       
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group",
+                    {"name": name, "item_reference_type": "Similar"},
+                )
 
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.similar_item_table]
-                
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.similar_item_table
+                ]
+
                 for i in self.custom_similar_item_table:
                     if i.item_code not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("similar_item_table", {})
+                        item_similar_log = new_item_ref_doc.append(
+                            "similar_item_table", {}
+                        )
                         item_similar_log.item_code = i.item_code
                     elif self.name not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("similar_item_table", {})
+                        item_similar_log = new_item_ref_doc.append(
+                            "similar_item_table", {}
+                        )
                         item_similar_log.item_code = self.name
 
                 new_item_ref_doc.save()
@@ -58,13 +71,14 @@ def create_group_for_similar(self):
             for ref in same_ref_doc:
                 name = ref.get("name")
 
-            new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                "name": name,
-                "item_reference_type": "Similar"
-            })       
+            new_item_ref_doc = frappe.get_doc(
+                "Item Reference Group", {"name": name, "item_reference_type": "Similar"}
+            )
 
-            existing_item_codes = [d.item_code for d in new_item_ref_doc.similar_item_table]
-            
+            existing_item_codes = [
+                d.item_code for d in new_item_ref_doc.similar_item_table
+            ]
+
             for i in self.custom_similar_item_table:
                 if i.item_code not in existing_item_codes:
                     item_similar_log = new_item_ref_doc.append("similar_item_table", {})
@@ -76,36 +90,42 @@ def create_group_for_similar(self):
             new_item_ref_doc.save()
 
             # frappe.throw(f"heloo0000001 {existing_item_codes} || {name} ")
-            
+
         elif nameitem_ref_doc:
             for ref in nameitem_ref_doc:
                 name = ref.get("name")
 
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Similar"
-                })       
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group",
+                    {"name": name, "item_reference_type": "Similar"},
+                )
 
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.similar_item_table]
-                
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.similar_item_table
+                ]
+
                 for i in self.custom_similar_item_table:
                     if i.item_code not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("similar_item_table", {})
+                        item_similar_log = new_item_ref_doc.append(
+                            "similar_item_table", {}
+                        )
                         item_similar_log.item_code = i.item_code
                     elif self.name not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("similar_item_table", {})
+                        item_similar_log = new_item_ref_doc.append(
+                            "similar_item_table", {}
+                        )
                         item_similar_log.item_code = self.name
 
                 new_item_ref_doc.save()
 
                 # frappe.throw(f"heloo0000002 {existing_item_codes} || {name} || {nameitem_ref_doc}")
-    
+
         # create new group
         else:
             # frappe.throw(f"hi ")
             new_item_ref_doc = frappe.new_doc("Item Reference Group")
             new_item_ref_doc.item_code = self.name
-            new_item_ref_doc.item_reference_type = 'Similar'
+            new_item_ref_doc.item_reference_type = "Similar"
             for i in self.custom_similar_item_table:
                 item_similar_log = new_item_ref_doc.append("similar_item_table", {})
                 item_similar_log.item_code = i.item_code
@@ -115,79 +135,39 @@ def create_group_for_similar(self):
 
             new_item_ref_doc.save()
 
-def create_group_for_set(self):
-    old_len = frappe.db.sql(f"""select count(*) from `tabSet Item Table` where parent = '{self.name}'""",as_dict=1)[0]['count(*)']
-    
-    if old_len != len(self.custom_set_item_table):
 
-        #item from set item table
-        lastSet_itemcode = self.custom_set_item_table[-1].get('item_code')
-        item_ref_doc = get_item_ref_doc(self,lastSet_itemcode,"tabSet Item Table", type='Set')    
+def create_group_for_set(self):
+    old_len = frappe.db.sql(
+        f"""select count(*) from `tabSet Item Table` where parent = '{self.name}'""",
+        as_dict=1,
+    )[0]["count(*)"]
+
+    if old_len != len(self.custom_set_item_table):
+        # item from set item table
+        lastSet_itemcode = self.custom_set_item_table[-1].get("item_code")
+        item_ref_doc = get_item_ref_doc(
+            self, lastSet_itemcode, "tabSet Item Table", type="Set"
+        )
 
         # same Set item code as parent item code - add into exiting item code
-        nameitem_ref_doc = get_nameitem_ref_doc(self,"tabSet Item Table", type='Set')    
-        
-        #item from reference group when add item in same child table 
-        same_ref_doc = get_same_ref_doc(self,"tabSet Item Table", type='Set')
+        nameitem_ref_doc = get_nameitem_ref_doc(self, "tabSet Item Table", type="Set")
+
+        # item from reference group when add item in same child table
+        same_ref_doc = get_same_ref_doc(self, "tabSet Item Table", type="Set")
 
         # add item in exiting group
-        if item_ref_doc: 
+        if item_ref_doc:
             for ref in item_ref_doc:
                 name = ref.get("name")
 
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Set"
-                })       
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group", {"name": name, "item_reference_type": "Set"}
+                )
 
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.set_item_table]
-                
-                for i in self.custom_set_item_table:
-                    if i.item_code not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("set_item_table", {})
-                        item_similar_log.item_code = i.item_code
-                    elif self.name not in existing_item_codes:
-                        item_similar_log = new_item_ref_doc.append("set_item_table", {})
-                        item_similar_log.item_code = self.name
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.set_item_table
+                ]
 
-                new_item_ref_doc.save() 
-
-                # if same_ref_doc:
-                #     frappe.delete_doc("Item Reference Group", same_ref_doc[-1].get('name'))    
-
-        # add item in exiting main item code
-        elif same_ref_doc:
-            for ref in same_ref_doc:
-                name = ref.get("name")
-
-            new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                "name": name,
-                "item_reference_type": "Set"
-            })       
-
-            existing_item_codes = [d.item_code for d in new_item_ref_doc.set_item_table]
-            
-            for i in self.custom_set_item_table:
-                if i.item_code not in existing_item_codes:
-                    item_similar_log = new_item_ref_doc.append("set_item_table", {})
-                    item_similar_log.item_code = i.item_code
-                elif self.name not in existing_item_codes:
-                    item_similar_log = new_item_ref_doc.append("set_item_table", {})
-                    item_similar_log.item_code = self.name
-
-            new_item_ref_doc.save() 
-            
-        elif nameitem_ref_doc:
-            for ref in nameitem_ref_doc:
-                name = ref.get("name")
-
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Set"
-                })       
-
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.set_item_table]
-                
                 for i in self.custom_set_item_table:
                     if i.item_code not in existing_item_codes:
                         item_similar_log = new_item_ref_doc.append("set_item_table", {})
@@ -197,12 +177,58 @@ def create_group_for_set(self):
                         item_similar_log.item_code = self.name
 
                 new_item_ref_doc.save()
-    
+
+                # if same_ref_doc:
+                #     frappe.delete_doc("Item Reference Group", same_ref_doc[-1].get('name'))
+
+        # add item in exiting main item code
+        elif same_ref_doc:
+            for ref in same_ref_doc:
+                name = ref.get("name")
+
+            new_item_ref_doc = frappe.get_doc(
+                "Item Reference Group", {"name": name, "item_reference_type": "Set"}
+            )
+
+            existing_item_codes = [d.item_code for d in new_item_ref_doc.set_item_table]
+
+            for i in self.custom_set_item_table:
+                if i.item_code not in existing_item_codes:
+                    item_similar_log = new_item_ref_doc.append("set_item_table", {})
+                    item_similar_log.item_code = i.item_code
+                elif self.name not in existing_item_codes:
+                    item_similar_log = new_item_ref_doc.append("set_item_table", {})
+                    item_similar_log.item_code = self.name
+
+            new_item_ref_doc.save()
+
+        elif nameitem_ref_doc:
+            for ref in nameitem_ref_doc:
+                name = ref.get("name")
+
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group", {"name": name, "item_reference_type": "Set"}
+                )
+
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.set_item_table
+                ]
+
+                for i in self.custom_set_item_table:
+                    if i.item_code not in existing_item_codes:
+                        item_similar_log = new_item_ref_doc.append("set_item_table", {})
+                        item_similar_log.item_code = i.item_code
+                    elif self.name not in existing_item_codes:
+                        item_similar_log = new_item_ref_doc.append("set_item_table", {})
+                        item_similar_log.item_code = self.name
+
+                new_item_ref_doc.save()
+
         # create new group
-        else: 
+        else:
             new_item_ref_doc = frappe.new_doc("Item Reference Group")
             new_item_ref_doc.item_code = self.name
-            new_item_ref_doc.item_reference_type = 'Set'
+            new_item_ref_doc.item_reference_type = "Set"
             for i in self.custom_set_item_table:
                 item_similar_log = new_item_ref_doc.append("set_item_table", {})
                 item_similar_log.item_code = i.item_code
@@ -212,32 +238,42 @@ def create_group_for_set(self):
 
             new_item_ref_doc.save()
 
+
 def create_group_for_sufix(self):
-    old_len = frappe.db.sql(f"""select count(*) from `tabSufix Item Table` where parent = '{self.name}'""",as_dict=1)[0]['count(*)']
+    old_len = frappe.db.sql(
+        f"""select count(*) from `tabSufix Item Table` where parent = '{self.name}'""",
+        as_dict=1,
+    )[0]["count(*)"]
     if old_len != len(self.custom_sufix_item_table):
         # frappe.throw("IF Sufix")
-        #item from Sufix item table
-        lastSufix_itemcode = self.custom_sufix_item_table[-1].get('item_code')
-        item_ref_doc = get_item_ref_doc(self, lastSufix_itemcode ,"tabSufix Item Table", type='Sufix')    
+        # item from Sufix item table
+        lastSufix_itemcode = self.custom_sufix_item_table[-1].get("item_code")
+        item_ref_doc = get_item_ref_doc(
+            self, lastSufix_itemcode, "tabSufix Item Table", type="Sufix"
+        )
 
         # same Sufix item code as parent item code - add into exiting item code
-        nameitem_ref_doc = get_nameitem_ref_doc(self,"tabSufix Item Table", type='Sufix')    
-        
-        #item from reference group when add item in same child table 
-        same_ref_doc = get_same_ref_doc(self,"tabSufix Item Table", type='Sufix')
-        
+        nameitem_ref_doc = get_nameitem_ref_doc(
+            self, "tabSufix Item Table", type="Sufix"
+        )
+
+        # item from reference group when add item in same child table
+        same_ref_doc = get_same_ref_doc(self, "tabSufix Item Table", type="Sufix")
+
         # add item in exiting group
-        if item_ref_doc: 
+        if item_ref_doc:
             for ref in item_ref_doc:
                 name = ref.get("name")
 
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Sufix"
-                })       
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group",
+                    {"name": name, "item_reference_type": "Sufix"},
+                )
 
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.sufix_item_table]
-                
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.sufix_item_table
+                ]
+
                 for i in self.custom_sufix_item_table:
                     if i.item_code not in existing_item_codes:
                         item_sufix_log = new_item_ref_doc.append("sufix_item_table", {})
@@ -255,13 +291,14 @@ def create_group_for_sufix(self):
             for ref in same_ref_doc:
                 name = ref.get("name")
 
-            new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                "name": name,
-                "item_reference_type": "Sufix"
-            })       
+            new_item_ref_doc = frappe.get_doc(
+                "Item Reference Group", {"name": name, "item_reference_type": "Sufix"}
+            )
 
-            existing_item_codes = [d.item_code for d in new_item_ref_doc.sufix_item_table]
-            
+            existing_item_codes = [
+                d.item_code for d in new_item_ref_doc.sufix_item_table
+            ]
+
             for i in self.custom_sufix_item_table:
                 if i.item_code not in existing_item_codes:
                     item_sufix_log = new_item_ref_doc.append("sufix_item_table", {})
@@ -271,18 +308,20 @@ def create_group_for_sufix(self):
                     item_sufix_log.item_code = self.name
 
             new_item_ref_doc.save()
-            
+
         elif nameitem_ref_doc:
             for ref in nameitem_ref_doc:
                 name = ref.get("name")
 
-                new_item_ref_doc = frappe.get_doc("Item Reference Group", {
-                    "name": name,
-                    "item_reference_type": "Sufix"
-                })       
+                new_item_ref_doc = frappe.get_doc(
+                    "Item Reference Group",
+                    {"name": name, "item_reference_type": "Sufix"},
+                )
 
-                existing_item_codes = [d.item_code for d in new_item_ref_doc.sufix_item_table]
-                
+                existing_item_codes = [
+                    d.item_code for d in new_item_ref_doc.sufix_item_table
+                ]
+
                 for i in self.custom_sufix_item_table:
                     if i.item_code not in existing_item_codes:
                         item_sufix_log = new_item_ref_doc.append("sufix_item_table", {})
@@ -297,7 +336,7 @@ def create_group_for_sufix(self):
         else:
             new_item_ref_doc = frappe.new_doc("Item Reference Group")
             new_item_ref_doc.item_code = self.name
-            new_item_ref_doc.item_reference_type = 'Sufix'
+            new_item_ref_doc.item_reference_type = "Sufix"
             for i in self.custom_sufix_item_table:
                 item_sufix_log = new_item_ref_doc.append("sufix_item_table", {})
                 item_sufix_log.item_code = i.item_code
@@ -308,43 +347,43 @@ def create_group_for_sufix(self):
             new_item_ref_doc.save()
 
 
-def get_item_ref_doc(self,last_itemCode,table_name, type):
-    return frappe.db.sql(f"""
-        select tsit.item_code,trg.name 
+def get_item_ref_doc(self, last_itemCode, table_name, type):
+    return frappe.db.sql(
+        f"""
+        select tsit.item_code,trg.name
             from `tabItem Reference Group` as trg
-        left join `{table_name}` as tsit 
-            on tsit.parent = trg.name 
+        left join `{table_name}` as tsit
+            on tsit.parent = trg.name
         where tsit.item_code = '{last_itemCode}' and trg.item_reference_type = '{type}'
-    """, as_dict=1) 
+    """,
+        as_dict=1,
+    )
 
-def get_nameitem_ref_doc(self,table_name, type):
-    return frappe.db.sql(f"""
-        select tsit.item_code,trg.name 
+
+def get_nameitem_ref_doc(self, table_name, type):
+    return frappe.db.sql(
+        f"""
+        select tsit.item_code,trg.name
             from `tabItem Reference Group` as trg
-        left join `{table_name}` as tsit 
+        left join `{table_name}` as tsit
             on tsit.parent = trg.name and trg.item_code = tsit.item_code
         where tsit.item_code = '{self.name}' and trg.item_reference_type = '{type}'
-    """, as_dict=1)
+    """,
+        as_dict=1,
+    )
 
-def get_same_ref_doc(self,table_name, type):
-    return frappe.db.sql(f"""
+
+def get_same_ref_doc(self, table_name, type):
+    return frappe.db.sql(
+        f"""
         select DISTINCT (trg.name) ,tsit.item_code
             from `tabItem Reference Group` as trg
-        left join `{table_name}` as tsit 
+        left join `{table_name}` as tsit
             on tsit.parent = trg.name and trg.item_code = tsit.item_code
         where trg.item_code = '{self.name}' and trg.item_reference_type = '{type}'
-    """, as_dict=1)
-
-
-
-
-
-
-
-
-
-
-
+    """,
+        as_dict=1,
+    )
 
 
 # import frappe
@@ -371,7 +410,7 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
     except Exception:
         frappe.log_error(
             title="KGGK Image Sync Error",
-            message=f"Could not read local file for {local_file_url}\n\n{frappe.get_traceback()}"
+            message=f"Could not read local file for {local_file_url}\n\n{frappe.get_traceback()}",
         )
         return None
 
@@ -386,9 +425,9 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
             params={
                 "filters": frappe.as_json([["content_hash", "=", content_hash]]),
                 "fields": frappe.as_json(["file_url"]),
-                "limit_page_length": 1
+                "limit_page_length": 1,
             },
-            timeout=15
+            timeout=15,
         )
         if existing.status_code == 200:
             data = existing.json().get("data") or []
@@ -396,8 +435,7 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
                 return data[0]["file_url"]
     except Exception:
         frappe.log_error(
-            title="KGGK Image Lookup Error",
-            message=frappe.get_traceback()
+            title="KGGK Image Lookup Error", message=frappe.get_traceback()
         )
 
     try:
@@ -406,7 +444,7 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
             headers={"Authorization": f"token {api_key}:{api_secret}"},
             files={"file": (file_doc.file_name, file_content)},
             data={"is_private": file_doc.is_private},
-            timeout=30
+            timeout=30,
         )
         if response.status_code == 200:
             return response.json().get("message", {}).get("file_url")
@@ -422,12 +460,11 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
             {response.text}
 
             File: {local_file_url}
-            """
+            """,
         )
     except Exception:
         frappe.log_error(
-            title="KGGK Image Upload Error",
-            message=frappe.get_traceback()
+            title="KGGK Image Upload Error", message=frappe.get_traceback()
         )
 
     return None
@@ -435,25 +472,30 @@ def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
 
 def create_item_kggk(doc, method=None):
     import requests
-    from_site = frappe.db.get_single_value("Data Migration in KGGK","from_site")
-    to_site= frappe.db.get_single_value("Data Migration in KGGK","to_site")
+
+    from_site = frappe.db.get_single_value("Data Migration in KGGK", "from_site")
+    to_site = frappe.db.get_single_value("Data Migration in KGGK", "to_site")
     api_key = frappe.db.get_single_value("Data Migration in KGGK", "api_key")
     # api_secret = frappe.db.get_single_value("Data Migration in KGGK", "api_secret")
     migration_settings = frappe.get_single("Data Migration in KGGK")
-    api_secret = migration_settings.get_password("api_secret")
+    # raise_exception=False: a site without a stored secret (CI, dummy sites) must still
+    # save Items; nothing is synced unless from_site and to_site are configured.
+    api_secret = migration_settings.get_password("api_secret", raise_exception=False)
     # base_url = "https://kggk-uat.m.frappe.cloud"
     # base_url = "https://gkexport-dummy-v16.m.frappe.cloud"
 
     headers = {
-        "Authorization": f"token {api_key}:{api_secret}", #from dummy site to uat kggk
-        "Content-Type": "application/json"
+        "Authorization": f"token {api_key}:{api_secret}",  # from dummy site to uat kggk
+        "Content-Type": "application/json",
     }
     if doc.setting_type == "Nova Glow":
         if from_site and to_site:
             item_code = doc.name
 
             numeric_attributes = set(
-                frappe.get_all("Item Attribute", filters={"numeric_values": 1}, pluck="name")
+                frappe.get_all(
+                    "Item Attribute", filters={"numeric_values": 1}, pluck="name"
+                )
             )
 
             payload = {
@@ -463,7 +505,7 @@ def create_item_kggk(doc, method=None):
                 "stock_uom": doc.stock_uom,
                 "description": doc.description,
                 # "master_bom": doc.master_bom,
-                "has_variants":doc.has_variants,
+                "has_variants": doc.has_variants,
                 "disabled": doc.disabled,
                 "is_stock_item": doc.is_stock_item,
                 "gst_hsn_code": doc.gst_hsn_code,
@@ -490,7 +532,9 @@ def create_item_kggk(doc, method=None):
                 "attributes": [
                     {
                         "attribute": row.attribute,
-                        "attribute_value": flt(row.attribute_value) if row.attribute in numeric_attributes else row.attribute_value,
+                        "attribute_value": flt(row.attribute_value)
+                        if row.attribute in numeric_attributes
+                        else row.attribute_value,
                         # KGGK checks a variant against its template's row, so a template needs
                         # these too - without them it is created there with numeric_values = 0.
                         # Templates only: a variant's own row is never checked.
@@ -511,15 +555,25 @@ def create_item_kggk(doc, method=None):
                 "asset_category": doc.asset_category,
                 "is_grouped_asset": doc.is_grouped_asset,
                 "auto_create_assets": doc.auto_create_assets,
-                "custom_catalogue_image": sync_attached_file_to_remote(doc.get("custom_catalogue_image"), to_site, api_key, api_secret),
-                "sketch_image": sync_attached_file_to_remote(doc.sketch_image, to_site, api_key, api_secret),
-                "front_view": sync_attached_file_to_remote(doc.front_view, to_site, api_key, api_secret),
-                "top_view": sync_attached_file_to_remote(doc.top_view, to_site, api_key, api_secret),
-                "finish_front_view": sync_attached_file_to_remote(doc.finish_front_view, to_site, api_key, api_secret),
-                "image": sync_attached_file_to_remote(doc.image, to_site, api_key, api_secret),
-
+                "custom_catalogue_image": sync_attached_file_to_remote(
+                    doc.get("custom_catalogue_image"), to_site, api_key, api_secret
+                ),
+                "sketch_image": sync_attached_file_to_remote(
+                    doc.sketch_image, to_site, api_key, api_secret
+                ),
+                "front_view": sync_attached_file_to_remote(
+                    doc.front_view, to_site, api_key, api_secret
+                ),
+                "top_view": sync_attached_file_to_remote(
+                    doc.top_view, to_site, api_key, api_secret
+                ),
+                "finish_front_view": sync_attached_file_to_remote(
+                    doc.finish_front_view, to_site, api_key, api_secret
+                ),
+                "image": sync_attached_file_to_remote(
+                    doc.image, to_site, api_key, api_secret
+                ),
             }
-            
 
             try:
                 # Try update first
@@ -527,12 +581,16 @@ def create_item_kggk(doc, method=None):
                 # creation. Once stock exists on the remote item, ERPNext blocks
                 # any change to the attributes table (even spurious formatting
                 # diffs from flt()), so never resend it on update.
-                update_payload = {k: v for k, v in payload.items() if k not in ("variant_of", "attributes")}
+                update_payload = {
+                    k: v
+                    for k, v in payload.items()
+                    if k not in ("variant_of", "attributes")
+                }
                 response = requests.put(
                     f"{to_site}/api/resource/Item/{item_code}",
                     headers=headers,
                     json=update_payload,
-                    timeout=15
+                    timeout=15,
                 )
 
                 # If item doesn't exist, create it
@@ -541,7 +599,7 @@ def create_item_kggk(doc, method=None):
                         f"{to_site}/api/resource/Item",
                         headers=headers,
                         json=payload,
-                        timeout=15
+                        timeout=15,
                     )
 
                 # Log full response for debugging
@@ -563,47 +621,49 @@ def create_item_kggk(doc, method=None):
 
                         Payload:
                         {frappe.as_json(payload)}
-                        """
+                        """,
                     )
 
                     frappe.throw(
                         f"API Error ({response.status_code})<br><br>{response.text}"
                     )
                 else:
-                    frappe.logger().info(
-                        f"Item {item_code} synced successfully."
-                    )
+                    frappe.logger().info(f"Item {item_code} synced successfully.")
 
             except Exception:
                 frappe.log_error(
-                    title="Item Sync Error",
-                    message=frappe.get_traceback()
+                    title="Item Sync Error", message=frappe.get_traceback()
                 )
                 raise
 
 
 @frappe.whitelist()
-def create_bom_kggk(doc,pro_name, method=None):
+def create_bom_kggk(doc, pro_name, method=None):
     # base_url = "https://kggk-uat.m.frappe.cloud"
     # base_url = "https://gkexport-dummy-v16.m.frappe.cloud"
-    from_site = frappe.db.get_single_value("Data Migration in KGGK","from_site")
-    to_site= frappe.db.get_single_value("Data Migration in KGGK","to_site")
+    from_site = frappe.db.get_single_value("Data Migration in KGGK", "from_site")
+    to_site = frappe.db.get_single_value("Data Migration in KGGK", "to_site")
     api_key = frappe.db.get_single_value("Data Migration in KGGK", "api_key")
     # api_secret = frappe.db.get_single_value("Data Migration in KGGK", "api_secret")
     migration_settings = frappe.get_single("Data Migration in KGGK")
-    api_secret = migration_settings.get_password("api_secret")
+    # raise_exception=False: a site without a stored secret (CI, dummy sites) must not
+    # fail here; nothing is synced unless from_site and to_site are configured.
+    api_secret = migration_settings.get_password("api_secret", raise_exception=False)
 
     headers = {
-        "Authorization": f"token {api_key}:{api_secret}", #from dummy site to uat kggk  uat kgkg user
-        "Content-Type": "application/json"
+        "Authorization": f"token {api_key}:{api_secret}",  # from dummy site to uat kggk  uat kgkg user
+        "Content-Type": "application/json",
     }
-    if doc.setting_type == "Nova Glow":
+    # Only Template BOMs sync. FG serial BOMs (made by Serial Number Creator) carry the
+    # production findings, whose sizes may not exist on the target site, and a failed
+    # post here blocks the whole submit.
+    if doc.setting_type == "Nova Glow" and doc.bom_type == "Template":
         bom = doc.name
         if from_site and to_site:
             payload = {
                 "item": doc.item,
-                "custom_kggk_source_name":pro_name,
-                "custom_kggk_source_doctype":"BOM",
+                "custom_kggk_source_name": pro_name,
+                "custom_kggk_source_doctype": "BOM",
                 "bom_type": doc.bom_type,
                 "is_default": doc.is_default,
                 "is_active": doc.is_active,
@@ -646,117 +706,117 @@ def create_bom_kggk(doc,pro_name, method=None):
                     for row in (doc.metal_detail or [])
                 ],
                 "finding_detail": [
-                {
-                    "amount": row.amount,
-                    "customer_metal_purity": row.customer_metal_purity,
-                    "difference": row.difference,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "finding_category": row.finding_category,
-                    "finding_size": row.finding_size or 0,
-                    "finding_type": row.finding_type,
-                    "ignore_work_order": row.ignore_work_order,
-                    "is_customer_item": row.is_customer_item,
-                    "is_manufacturing_item": row.is_manufacturing_item,
-                    "item": row.item,
-                    "making_amount": row.making_amount,
-                    "making_rate": row.making_rate,
-                    "metal_colour": row.metal_colour,
-                    "metal_purity": row.metal_purity,
-                    "metal_touch": row.metal_touch,
-                    "metal_type": row.metal_type,
-                    "not_finding_rate": row.not_finding_rate,
-                    "purity_percentage": row.purity_percentage,
-                    "qty": row.qty,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "rate": row.rate,
-                    "stock_uom": row.stock_uom,
-                    "wastage_amount": row.wastage_amount,
-                    "wastage_rate": row.wastage_rate
-                }
+                    {
+                        "amount": row.amount,
+                        "customer_metal_purity": row.customer_metal_purity,
+                        "difference": row.difference,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "finding_category": row.finding_category,
+                        "finding_size": row.finding_size or 0,
+                        "finding_type": row.finding_type,
+                        "ignore_work_order": row.ignore_work_order,
+                        "is_customer_item": row.is_customer_item,
+                        "is_manufacturing_item": row.is_manufacturing_item,
+                        "item": row.item,
+                        "making_amount": row.making_amount,
+                        "making_rate": row.making_rate,
+                        "metal_colour": row.metal_colour,
+                        "metal_purity": row.metal_purity,
+                        "metal_touch": row.metal_touch,
+                        "metal_type": row.metal_type,
+                        "not_finding_rate": row.not_finding_rate,
+                        "purity_percentage": row.purity_percentage,
+                        "qty": row.qty,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "rate": row.rate,
+                        "stock_uom": row.stock_uom,
+                        "wastage_amount": row.wastage_amount,
+                        "wastage_rate": row.wastage_rate,
+                    }
                     for row in (doc.finding_detail or [])
                 ],
                 "diamond_detail": [
-                {
-                    "diamond_cut": row.diamond_cut,
-                    "diamond_grade": row.diamond_grade,
-                    "diamond_rate_for_specified_quantity": row.diamond_rate_for_specified_quantity,
-                    "diamond_sieve_size": row.diamond_sieve_size,
-                    "diamond_size_in_mm": row.diamond_size_in_mm,
-                    "diamond_type": row.diamond_type,
-                    "fg_purchase_amount": row.fg_purchase_amount,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "handling_rate": row.handling_rate,
-                    "is_customer_item": row.is_customer_item,
-                    "item": row.item,
-                    "pcs": row.pcs,
-                    "quality": row.quality,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "sieve_size_color": row.sieve_size_color,
-                    "sieve_size_range": row.sieve_size_range,
-                    "size_in_mm": row.size_in_mm,
-                    "size_type": row.size_type,
-                    "stock_uom": row.stock_uom,
-                    "stone_shape": row.stone_shape,
-                    "sub_setting_type": row.sub_setting_type,
-                    "total_diamond_rate": row.total_diamond_rate,
-                    "weight_per_pcs": row.weight_per_pcs
-                }
+                    {
+                        "diamond_cut": row.diamond_cut,
+                        "diamond_grade": row.diamond_grade,
+                        "diamond_rate_for_specified_quantity": row.diamond_rate_for_specified_quantity,
+                        "diamond_sieve_size": row.diamond_sieve_size,
+                        "diamond_size_in_mm": row.diamond_size_in_mm,
+                        "diamond_type": row.diamond_type,
+                        "fg_purchase_amount": row.fg_purchase_amount,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "handling_rate": row.handling_rate,
+                        "is_customer_item": row.is_customer_item,
+                        "item": row.item,
+                        "pcs": row.pcs,
+                        "quality": row.quality,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "sieve_size_color": row.sieve_size_color,
+                        "sieve_size_range": row.sieve_size_range,
+                        "size_in_mm": row.size_in_mm,
+                        "size_type": row.size_type,
+                        "stock_uom": row.stock_uom,
+                        "stone_shape": row.stone_shape,
+                        "sub_setting_type": row.sub_setting_type,
+                        "total_diamond_rate": row.total_diamond_rate,
+                        "weight_per_pcs": row.weight_per_pcs,
+                    }
                     for row in (doc.diamond_detail or [])
                 ],
                 "gemstone_detail": [
-                {
-                    "cut_or_cab": row.cut_or_cab,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "gemstone_code": row.gemstone_code,
-                    "gemstone_grade": row.gemstone_grade,
-                    "gemstone_pr": row.gemstone_pr,
-                    "gemstone_quality": row.gemstone_quality,
-                    "gemstone_rate_for_specified_quantity": row.gemstone_rate_for_specified_quantity,
-                    "gemstone_size": row.gemstone_size,
-                    "gemstone_type": row.gemstone_type,
-                    "is_customer_item": row.is_customer_item,
-                    "item": row.item,
-                    "item_category": row.item_category,
-                    "pcs": row.pcs,
-                    "per_pc_or_per_carat": row.per_pc_or_per_carat,
-                    "price_list_type": row.price_list_type,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "size_height": row.size_height,
-                    "size_weight": row.size_weight,
-                    "stock_uom": row.stock_uom,
-                    "stone_shape": row.stone_shape,
-                    "sub_setting_type": row.sub_setting_type,
-                    "total_gemstone_rate": row.total_gemstone_rate
-                }
+                    {
+                        "cut_or_cab": row.cut_or_cab,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "gemstone_code": row.gemstone_code,
+                        "gemstone_grade": row.gemstone_grade,
+                        "gemstone_pr": row.gemstone_pr,
+                        "gemstone_quality": row.gemstone_quality,
+                        "gemstone_rate_for_specified_quantity": row.gemstone_rate_for_specified_quantity,
+                        "gemstone_size": row.gemstone_size,
+                        "gemstone_type": row.gemstone_type,
+                        "is_customer_item": row.is_customer_item,
+                        "item": row.item,
+                        "item_category": row.item_category,
+                        "pcs": row.pcs,
+                        "per_pc_or_per_carat": row.per_pc_or_per_carat,
+                        "price_list_type": row.price_list_type,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "size_height": row.size_height,
+                        "size_weight": row.size_weight,
+                        "stock_uom": row.stock_uom,
+                        "stone_shape": row.stone_shape,
+                        "sub_setting_type": row.sub_setting_type,
+                        "total_gemstone_rate": row.total_gemstone_rate,
+                    }
                     for row in (doc.gemstone_detail or [])
                 ],
                 "other_detail": [
-                {
-                    "amount": row.amount,
-                    # "rate": row.rate,
-                    # "bom_no": row.bom_no,
-                    # "child_docname": row.child_docname,
-                    # "conversion_factor": row.conversion_factor,
-                    # "description": row.description,
-                    # "discount_percentage": row.discount_percentage,
-                    # "has_margin": row.has_margin,
-                    # "image": row.image,
-                    # "include_item_in_manufacturing": row.include_item_in_manufacturing,
-                    "item_code": row.item_code,
-                    # "item_name": row.item_name,
-                    # "price_list_rate": row.price_list_rate,
-                    # "pricing_rules": row.pricing_rules,
-                    "qty": row.qty,
-                    "quantity": row.quantity,
-                    "rate": row.rate,
-                    # "sourced_by_supplier": row.sourced_by_supplier,
-                    # "stock_qty": row.stock_qty,
-                    # "stock_uom": row.stock_uom,
-                    "uom": row.uom
-                }
+                    {
+                        "amount": row.amount,
+                        # "rate": row.rate,
+                        # "bom_no": row.bom_no,
+                        # "child_docname": row.child_docname,
+                        # "conversion_factor": row.conversion_factor,
+                        # "description": row.description,
+                        # "discount_percentage": row.discount_percentage,
+                        # "has_margin": row.has_margin,
+                        # "image": row.image,
+                        # "include_item_in_manufacturing": row.include_item_in_manufacturing,
+                        "item_code": row.item_code,
+                        # "item_name": row.item_name,
+                        # "price_list_rate": row.price_list_rate,
+                        # "pricing_rules": row.pricing_rules,
+                        "qty": row.qty,
+                        "quantity": row.quantity,
+                        "rate": row.rate,
+                        # "sourced_by_supplier": row.sourced_by_supplier,
+                        # "stock_qty": row.stock_qty,
+                        # "stock_uom": row.stock_uom,
+                        "uom": row.uom,
+                    }
                     for row in (doc.other_detail or [])
                 ],
                 "metal_weight": doc.metal_weight,
@@ -775,128 +835,128 @@ def create_bom_kggk(doc,pro_name, method=None):
                 "diamond_inclusive": doc.diamond_inclusive,
                 "net_wt": doc.net_wt,
                 "items": [
-                {
-                    "allow_alternative_item": row.allow_alternative_item,
-                    "amount": row.amount,
-                    "base_amount": row.base_amount,
-                    "base_rate": row.base_rate,
-                    "bom_no": row.bom_no,
-                    "conversion_factor": row.conversion_factor,
-                    "description": row.description,
-                    "do_not_explode": row.do_not_explode,
-                    "has_variants": row.has_variants,
-                    "image": row.image,
-                    "include_item_in_manufacturing": row.include_item_in_manufacturing,
-                    "is_stock_item": row.is_stock_item,
-                    "item_code": row.item_code,
-                    "item_name": row.item_name,
-                    "qty": row.qty,
-                    "qty_consumed_per_unit": row.qty_consumed_per_unit,
-                    "rate": row.rate,
-                    "source_warehouse": row.source_warehouse,
-                    "sourced_by_supplier": row.sourced_by_supplier,
-                    "stock_qty": row.stock_qty,
-                    "stock_uom": row.stock_uom,
-                    "uom": row.uom
-                }
+                    {
+                        "allow_alternative_item": row.allow_alternative_item,
+                        "amount": row.amount,
+                        "base_amount": row.base_amount,
+                        "base_rate": row.base_rate,
+                        "bom_no": row.bom_no,
+                        "conversion_factor": row.conversion_factor,
+                        "description": row.description,
+                        "do_not_explode": row.do_not_explode,
+                        "has_variants": row.has_variants,
+                        "image": row.image,
+                        "include_item_in_manufacturing": row.include_item_in_manufacturing,
+                        "is_stock_item": row.is_stock_item,
+                        "item_code": row.item_code,
+                        "item_name": row.item_name,
+                        "qty": row.qty,
+                        "qty_consumed_per_unit": row.qty_consumed_per_unit,
+                        "rate": row.rate,
+                        "source_warehouse": row.source_warehouse,
+                        "sourced_by_supplier": row.sourced_by_supplier,
+                        "stock_qty": row.stock_qty,
+                        "stock_uom": row.stock_uom,
+                        "uom": row.uom,
+                    }
                     for row in (doc.items or [])
                 ],
-                "custom_order_form_type":doc.custom_order_form_type,
-                "custom_cad_order_form_id":doc.custom_cad_order_form_id,
-                "custom_order_id":doc.custom_order_id,
-                "product_size":doc.product_size,
-                "changeable":doc.changeable,
-                "detachable":doc.detachable,
-                "total_length":doc.total_length,
-                "sizer_type":doc.sizer_type,
-                "nakshi_from":doc.nakshi_from,
-                "two_in_one":doc.two_in_one,
-                "back_side_size":doc.back_side_size,
-                "charm":doc.charm,
-                "metal_target":doc.metal_target,
-                "diamond_target":float(doc.diamond_target or 0),
-                "metal_purity":doc.metal_purity,
-                "metal_colour":doc.metal_colour,
-                "metal_touch":doc.metal_touch,
-                "metal_type":doc.metal_type,
-                "sub_setting_type2":doc.sub_setting_type2,
-                "sub_setting_type1":doc.sub_setting_type1,
-                "setting_type":doc.setting_type,
-                "diamond_quality":doc.diamond_quality,
-                "qty":doc.qty,
-                "stone_changeable":doc.stone_changeable,
-                "gemstone_quality":doc.gemstone_quality,
-                "gemstone_type1":doc.gemstone_type1,
-                "lock_type":doc.lock_type,
-                "chain_length":doc.chain_length,
-                "chain_type":doc.chain_type,
-                "finding_metal_type":doc.finding_metal_type,
-                "finding_category":doc.finding_category,
-                "custom_finding_amount":doc.custom_finding_amount,
-                "chain_weight":doc.chain_weight,
-                "chain_thickness":doc.chain_thickness,
-                "chain":doc.chain,
-                "feature":doc.feature,
-                "capganthan":doc.capganthan,
-                "back_chain":doc.back_chain,
-                "back_belt_length":doc.back_belt_length,
-                "back_belt":doc.back_belt,
-                "back_chain_size":doc.back_chain_size,
-                "kadi_to_mugappu":doc.kadi_to_mugappu,
-                "number_of_ant":doc.number_of_ant,
-                "distance_between_kadi_to_mugappu":doc.distance_between_kadi_to_mugappu,
-                "back_belt_patti":doc.back_belt_patti,
-                "space_between_mugappu":doc.space_between_mugappu,
-                "count_of_spiral_turns":doc.count_of_spiral_turns,
-                "rhodium":doc.rhodium,
+                "custom_order_form_type": doc.custom_order_form_type,
+                "custom_cad_order_form_id": doc.custom_cad_order_form_id,
+                "custom_order_id": doc.custom_order_id,
+                "product_size": doc.product_size,
+                "changeable": doc.changeable,
+                "detachable": doc.detachable,
+                "total_length": doc.total_length,
+                "sizer_type": doc.sizer_type,
+                "nakshi_from": doc.nakshi_from,
+                "two_in_one": doc.two_in_one,
+                "back_side_size": doc.back_side_size,
+                "charm": doc.charm,
+                "metal_target": doc.metal_target,
+                "diamond_target": float(doc.diamond_target or 0),
+                "metal_purity": doc.metal_purity,
+                "metal_colour": doc.metal_colour,
+                "metal_touch": doc.metal_touch,
+                "metal_type": doc.metal_type,
+                "sub_setting_type2": doc.sub_setting_type2,
+                "sub_setting_type1": doc.sub_setting_type1,
+                "setting_type": doc.setting_type,
+                "diamond_quality": doc.diamond_quality,
+                "qty": doc.qty,
+                "stone_changeable": doc.stone_changeable,
+                "gemstone_quality": doc.gemstone_quality,
+                "gemstone_type1": doc.gemstone_type1,
+                "lock_type": doc.lock_type,
+                "chain_length": doc.chain_length,
+                "chain_type": doc.chain_type,
+                "finding_metal_type": doc.finding_metal_type,
+                "finding_category": doc.finding_category,
+                "custom_finding_amount": doc.custom_finding_amount,
+                "chain_weight": doc.chain_weight,
+                "chain_thickness": doc.chain_thickness,
+                "chain": doc.chain,
+                "feature": doc.feature,
+                "capganthan": doc.capganthan,
+                "back_chain": doc.back_chain,
+                "back_belt_length": doc.back_belt_length,
+                "back_belt": doc.back_belt,
+                "back_chain_size": doc.back_chain_size,
+                "kadi_to_mugappu": doc.kadi_to_mugappu,
+                "number_of_ant": doc.number_of_ant,
+                "distance_between_kadi_to_mugappu": doc.distance_between_kadi_to_mugappu,
+                "back_belt_patti": doc.back_belt_patti,
+                "space_between_mugappu": doc.space_between_mugappu,
+                "count_of_spiral_turns": doc.count_of_spiral_turns,
+                "rhodium": doc.rhodium,
                 # "black_bead":doc.black_bead,
-                "custom_other_item_2":doc.custom_other_item_2,
-                "custom_other_item_1":doc.custom_other_item_1,
-                "enamal":doc.enamal,
+                "custom_other_item_2": doc.custom_other_item_2,
+                "custom_other_item_1": doc.custom_other_item_1,
+                "enamal": doc.enamal,
                 # "black_bead_line":doc.black_bead_line,
-                "custom_other_wt_2":doc.custom_other_wt_2,
-                "custom_other_wt_1":doc.custom_other_wt_1,
-                "customer_voucher_no":doc.customer_voucher_no,
-                "customer_chain":doc.customer_chain,
-                "customer_stone":doc.customer_stone,
-                "customer_diamond":doc.customer_diamond,
+                "custom_other_wt_2": doc.custom_other_wt_2,
+                "custom_other_wt_1": doc.custom_other_wt_1,
+                "customer_voucher_no": doc.customer_voucher_no,
+                "customer_chain": doc.customer_chain,
+                "customer_stone": doc.customer_stone,
+                "customer_diamond": doc.customer_diamond,
                 # "custom_total_metal_weight2_digits":doc.custom_total_metal_weight2_digits,
-                "total_metal_weight":doc.total_metal_weight,
-                "total_wastage_amount":doc.total_wastage_amount,
-                "total_making_amount":doc.total_making_amount,
-                "total_metal_amount":doc.total_metal_amount,
+                "total_metal_weight": doc.total_metal_weight,
+                "total_wastage_amount": doc.total_wastage_amount,
+                "total_making_amount": doc.total_making_amount,
+                "total_metal_amount": doc.total_metal_amount,
                 # "custom_finding_weight2_digits":doc.custom_finding_weight2_digits,
-                "total_finding_amount":doc.total_finding_amount,
-                "total_finding_weight_per_gram":doc.total_finding_weight_per_gram,
-                "finding_weight":doc.finding_weight,
-                "finding_pcs":doc.finding_pcs,
-                "total_diamond_amount":doc.total_diamond_amount,
-                "total_diamond_pcs":doc.total_diamond_pcs,
-                "total_gemstone_amount":doc.total_gemstone_amount,
-                "total_gemstone_weight_per_gram":doc.total_gemstone_weight_per_gram,
+                "total_finding_amount": doc.total_finding_amount,
+                "total_finding_weight_per_gram": doc.total_finding_weight_per_gram,
+                "finding_weight": doc.finding_weight,
+                "finding_pcs": doc.finding_pcs,
+                "total_diamond_amount": doc.total_diamond_amount,
+                "total_diamond_pcs": doc.total_diamond_pcs,
+                "total_gemstone_amount": doc.total_gemstone_amount,
+                "total_gemstone_weight_per_gram": doc.total_gemstone_weight_per_gram,
                 # "custom_total_gemstone_weight2_digits":doc.custom_total_gemstone_weight2_digits,
-                "total_gemstone_weight":doc.total_gemstone_weight,
-                "total_gemstone_pcs":doc.total_gemstone_pcs,
-                "total_other_weight":doc.total_other_weight,
-                "total_other_pcs":doc.total_other_pcs,
-                "gemstone_bom_amount":doc.gemstone_bom_amount,
-                "diamond_bom_amount":doc.diamond_bom_amount,
-                "gold_bom_amount":doc.gold_bom_amount,
-                "gold_rate_with_gst":doc.gold_rate_with_gst,
-                "total_bom_amount":doc.total_bom_amount,
-                "making_charge":doc.making_charge,
-                "other_bom_amount":doc.other_bom_amount,
-                "finding_bom_amount":doc.finding_bom_amount,
-                "sale_amount":doc.sale_amount,
-                "hallmarking_amount":doc.hallmarking_amount,
-                "certification_amount":doc.certification_amount,
-                "freight_amount":doc.freight_amount,
-                "custom_duty_amount":doc.custom_duty_amount,
-                "gemstone_fg_purchase":doc.gemstone_fg_purchase,
-                "diamond_fg_purchase":doc.diamond_fg_purchase,
-                "making_fg_purchase":doc.making_fg_purchase,
-                "description":doc.description,
-                "item_name":doc.item_name,
+                "total_gemstone_weight": doc.total_gemstone_weight,
+                "total_gemstone_pcs": doc.total_gemstone_pcs,
+                "total_other_weight": doc.total_other_weight,
+                "total_other_pcs": doc.total_other_pcs,
+                "gemstone_bom_amount": doc.gemstone_bom_amount,
+                "diamond_bom_amount": doc.diamond_bom_amount,
+                "gold_bom_amount": doc.gold_bom_amount,
+                "gold_rate_with_gst": doc.gold_rate_with_gst,
+                "total_bom_amount": doc.total_bom_amount,
+                "making_charge": doc.making_charge,
+                "other_bom_amount": doc.other_bom_amount,
+                "finding_bom_amount": doc.finding_bom_amount,
+                "sale_amount": doc.sale_amount,
+                "hallmarking_amount": doc.hallmarking_amount,
+                "certification_amount": doc.certification_amount,
+                "freight_amount": doc.freight_amount,
+                "custom_duty_amount": doc.custom_duty_amount,
+                "gemstone_fg_purchase": doc.gemstone_fg_purchase,
+                "diamond_fg_purchase": doc.diamond_fg_purchase,
+                "making_fg_purchase": doc.making_fg_purchase,
+                "description": doc.description,
+                "item_name": doc.item_name,
             }
 
             try:
@@ -914,7 +974,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                     f"{to_site}/api/resource/BOM",
                     headers=headers,
                     json=payload,
-                    timeout=15
+                    timeout=15,
                 )
 
                 # Log full response for debugging
@@ -936,42 +996,26 @@ def create_bom_kggk(doc,pro_name, method=None):
 
                         Payload:
                         {frappe.as_json(payload)}
-                        """
+                        """,
                     )
 
                     frappe.throw(
                         f"API Error ({response.status_code})<br><br>{response.text}"
                     )
 
-                frappe.logger().info(
-                    f"Item {bom} synced successfully."
-                )
+                frappe.logger().info(f"Item {bom} synced successfully.")
 
             except Exception:
-                frappe.log_error(
-                    title="BOM Sync Error",
-                    message=frappe.get_traceback()
-                )
+                frappe.log_error(title="BOM Sync Error", message=frappe.get_traceback())
                 raise
 
-        
-            
-        
-        
 
-
-
-        
 import frappe
+
 
 @frappe.whitelist()
 def get_making_charge(
-    customer,
-    metal_type,
-    setting_type,
-    gold_rate,
-    metal_touch,
-    subcategory
+    customer, metal_type, setting_type, gold_rate, metal_touch, subcategory
 ):
     filters = {
         "customer": customer,
@@ -1022,13 +1066,8 @@ def get_making_charge(
     return sub_rows[0]
 
 
-
 @frappe.whitelist()
-def get_finding_charge(
-    parent,
-    subcategory
-):
-   
+def get_finding_charge(parent, subcategory):
     sub_rows = frappe.get_all(
         "Making Charge Price Finding Subcategory",
         filters={
@@ -1051,12 +1090,10 @@ def get_finding_charge(
         return {}
 
     return sub_rows[0]
+
+
 @frappe.whitelist()
-def get_making_charge_price(
-    parent,
-    subcategory
-):
-   
+def get_making_charge_price(parent, subcategory):
     sub_rows = frappe.get_all(
         "Making Charge Price Item Subcategory",
         filters={
@@ -1084,10 +1121,8 @@ def get_making_charge_price(
         return {}
 
     return sub_rows[0]
- 
 
 
- 
 @frappe.whitelist()
 def get_diamond_rate(
     customer,
@@ -1169,12 +1204,9 @@ def get_diamond_rate(
     return {}
 
 
-
-
-
-
 import frappe
-from frappe.utils import flt, cint
+from frappe.utils import cint, flt
+
 
 @frappe.whitelist()
 def get_fixed_retail_rate(
@@ -1192,16 +1224,21 @@ def get_fixed_retail_rate(
         row = frappe.get_all(
             "Gemstone Price List",
             filters={
-                "customer":            customer,
-                "price_list_type":     price_list_type,
+                "customer": customer,
+                "price_list_type": price_list_type,
                 "per_pc_or_per_carat": per_pc_or_per_carat,
-                "cut_or_cab":          cut_or_cab,
-                "gemstone_type":       gemstone_type,
-                "stone_shape":         stone_shape,
-                "gemstone_grade":      gemstone_grade,
+                "cut_or_cab": cut_or_cab,
+                "gemstone_type": gemstone_type,
+                "stone_shape": stone_shape,
+                "gemstone_grade": gemstone_grade,
             },
-            fields=["name", "price_list_type", "rate", "handling_rate",
-                    "outwork_handling_charges_rate"],
+            fields=[
+                "name",
+                "price_list_type",
+                "rate",
+                "handling_rate",
+                "outwork_handling_charges_rate",
+            ],
             limit=1,
         )
         return row[0] if row else {}
@@ -1211,15 +1248,20 @@ def get_fixed_retail_rate(
         row = frappe.get_all(
             "Gemstone Price List",
             filters={
-                "is_retail_customer":  1,
-                "price_list_type":     price_list_type,
+                "is_retail_customer": 1,
+                "price_list_type": price_list_type,
                 "per_pc_or_per_carat": per_pc_or_per_carat,
-                "cut_or_cab":          cut_or_cab,
-                "gemstone_type":       gemstone_type,
-                "stone_shape":         stone_shape,
+                "cut_or_cab": cut_or_cab,
+                "gemstone_type": gemstone_type,
+                "stone_shape": stone_shape,
             },
-            fields=["name", "price_list_type", "rate", "handling_rate",
-                    "outwork_handling_charges_rate"],
+            fields=[
+                "name",
+                "price_list_type",
+                "rate",
+                "handling_rate",
+                "outwork_handling_charges_rate",
+            ],
             limit=1,
         )
         return row[0] if row else {}
@@ -1236,10 +1278,10 @@ def get_diamond_range_rate(
     gpc = frappe.get_all(
         "Gemstone Price List",
         filters={
-            "customer":        customer,
+            "customer": customer,
             "price_list_type": "Diamond Range",
-            "cut_or_cab":      cut_or_cab,
-            "gemstone_grade":  gemstone_grade,
+            "cut_or_cab": cut_or_cab,
+            "gemstone_grade": gemstone_grade,
         },
         fields=["name"],
         limit=1,
@@ -1252,7 +1294,7 @@ def get_diamond_range_rate(
 
     return {
         "name": gpc[0].name,
-        "doc":  doc.as_dict(),
+        "doc": doc.as_dict(),
     }
 
 

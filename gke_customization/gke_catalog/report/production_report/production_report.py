@@ -10,24 +10,8 @@ from gke_customization.gke_catalog.report.mfg_dashboard_script.mfg_dashboard_scr
     DEPARTMENT_SEQUENCE,
 )
 
-# Departments shown as Gross Wt pivot columns on this report only.
-INCLUDED_DEPARTMENTS = ["Tagging"]
-
-# Only jewellery items - those whose Item Group sits anywhere under this group in the tree.
-JEWELLERY_ITEM_GROUP = "Designs"
-
-
-
-def get_jewellery_item_group_condition(item_alias):
-    """SQL condition (one %s param: JEWELLERY_ITEM_GROUP) keeping only items whose
-    item group is a descendant of the jewellery root group (nested set lft/rgt)."""
-    return """{item_alias}.item_group IN (
-        SELECT child_ig.name
-        FROM `tabItem Group` child_ig
-        INNER JOIN `tabItem Group` root_ig
-            ON child_ig.lft >= root_ig.lft AND child_ig.rgt <= root_ig.rgt
-        WHERE root_ig.name = %s
-    )""".format(item_alias=item_alias)
+# Departments excluded from the Gross Wt pivot columns on this report only.
+EXCLUDED_DEPARTMENTS = ["Manufacturing Plan & Management", "Computer Aided Designing", "Sales"]
 
 
 
@@ -49,7 +33,7 @@ def execute(filters=None):
 def get_department_name_map():
     """Map each actual Department record (name, which may carry a ' - <company abbr>' suffix)
     to its base department_name, so departments from different companies collapse into one column."""
-    included_departments = [d for d in DEPARTMENT_SEQUENCE if d in INCLUDED_DEPARTMENTS]
+    included_departments = [d for d in DEPARTMENT_SEQUENCE if d not in EXCLUDED_DEPARTMENTS]
 
     department_records = frappe.get_all(
         "Department",
@@ -132,14 +116,13 @@ def get_columns(departments=None):
         {"fieldname": "view_details", "label": _("View"), "fieldtype": "HTML", "width": 80},
         {"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 100},
         {"fieldname": "item_subcategory", "label": _("Sub Category"), "fieldtype": "Data", "width": 100},
-        {"fieldname": "with_chain", "label": _("With Chain"), "fieldtype": "Data", "width": 100},
         {"fieldname": "customer", "label": _("Customer"), "fieldtype": "Link", "options": "Customer", "width": 120},
         {"fieldname": "order_type", "label": _("Order Type"), "fieldtype": "Data", "width": 100},
         {"fieldname": "customer_po_no", "label": _("Customer PO No."), "fieldtype": "Data", "width": 120},
         {"fieldname": "warehouse", "label": _("Warehouse"), "fieldtype": "Link", "options": "Warehouse", "width": 120},
-        # {"fieldname": "manufacturer", "label": _("Manufacturer"), "fieldtype": "Link", "options": "Manufacturer", "width": 120},
-        {"fieldname": "metal_touch", "label": _("Metal Purity"), "fieldtype": "Data", "width": 100},
-        {"fieldname": "finding_touch", "label": _("Finding Purity"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "manufacturer", "label": _("Manufacturer"), "fieldtype": "Link", "options": "Manufacturer", "width": 120},
+        {"fieldname": "metal_touch", "label": _("Metal Touch"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "finding_touch", "label": _("Finding Touch"), "fieldtype": "Data", "width": 100},
     ]
 
     for department in (departments or []):
@@ -220,10 +203,11 @@ def get_data(filters, departments=None, department_name_map=None):
     ) pmo3 ON pmo3.serial_no = sn.name
     LEFT JOIN `tabOrder` ord3 ON pmo3.order_form_id = ord3.name
     WHERE sn.item_code NOT LIKE %s
-    AND {jewellery_condition}
-    """.format(jewellery_condition=get_jewellery_item_group_condition("item"))
-
-    base_params = ['SN%', JEWELLERY_ITEM_GROUP]
+    AND (item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)
+    AND (item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)
+    """
+    
+    base_params = ['SN%', '%sample%', '%consumable%']
     
     if conditions:
         base_query = base_query + " AND " + conditions
@@ -307,8 +291,7 @@ def get_data(filters, departments=None, department_name_map=None):
                         'metal_touch': metal_touch_display,
                         'finding_touch': finding_touch_display,
                         'category': bom_data.get('item_category', row.get('category', '')),
-                        'item_subcategory': bom_data.get('item_subcategory', ''),
-                        'with_chain': 'No' if (bom_data.get('chain_type') or '').strip().lower() == 'no' else 'Yes'
+                        'item_subcategory': bom_data.get('item_subcategory', '')
                     })
                 else:
                     row.update({
@@ -316,7 +299,7 @@ def get_data(filters, departments=None, department_name_map=None):
                         'gemstone_wt': 0, 'gemstone_pcs': 0, 'other_wt': 0,
                         'metal_wt': 0, 'finding_wt': 0, 'net_wt': 0,
                         'metal_touch': '', 'finding_touch': '', 'pure_wt': 0, 'alloy_wt': 0,
-                        'item_subcategory': '', 'with_chain': ''
+                        'item_subcategory': ''
                     })
 
                 if pmo_data:
@@ -338,7 +321,7 @@ def get_data(filters, departments=None, department_name_map=None):
                     'metal_wt': 0, 'finding_wt': 0, 'net_wt': 0,
                     'metal_touch': '', 'finding_touch': '', 'pure_wt': 0, 'alloy_wt': 0,
                     'order_type': order_type, 'customer_po_no': '', 'parent_manufacturing_order': '',
-                    'item_subcategory': '', 'with_chain': ''
+                    'item_subcategory': ''
                 })
             
             final_data.append(row)
@@ -391,9 +374,10 @@ def get_wip_mwo_rows(filters, departments=None, department_name_map=None):
 
     exclusion_conditions = [
         "mwo.item_code NOT LIKE %s",
-        get_jewellery_item_group_condition("item")
+        "(item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)",
+        "(item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)"
     ]
-    params.extend(['SN%', JEWELLERY_ITEM_GROUP])
+    params.extend(['SN%', '%sample%', '%consumable%'])
 
     order_type_conditions = []
     if filters.get("order_type"):
@@ -454,7 +438,6 @@ def get_wip_mwo_rows(filters, departments=None, department_name_map=None):
             'view_details': '',
             'category': m.get('category', ''),
             'item_subcategory': '',
-            'with_chain': '',
             'customer': '',
             'order_type': m.get('order_type', ''),
             'customer_po_no': '',
@@ -553,7 +536,7 @@ def calculate_multi_purity_weights(purity_details):
             touch_list.append(touch)
         
         total_weight += weight
-
+        
         touch_percent = convert_metal_touch_to_percent(touch)
         if touch_percent > 0:
             pure_weight = (weight * touch_percent) / 100
@@ -661,8 +644,7 @@ def get_serial_specific_bom_data(serial_no, custom_bom_no):
                 bom.finding_metal_touch,
                 bom.item_category,
                 bom.item_subcategory,
-                bom.setting_type,
-                bom.chain_type
+                bom.setting_type
             FROM `tabBOM` bom
             WHERE bom.name = %s
             LIMIT 1
@@ -1113,7 +1095,7 @@ def convert_metal_touch_to_percent(metal_touch):
     """Convert metal touch values like 10KT, 14KT, 18KT, 22KT to percentage"""
     if not metal_touch:
         return 0
-
+    
     kt_to_percent = {
         '10KT': 41.7,
         '14KT': 58.6,
@@ -1121,12 +1103,12 @@ def convert_metal_touch_to_percent(metal_touch):
         '20KT': 83.3,
         '22KT': 91.75
     }
-
+    
     metal_touch_str = str(metal_touch).upper().strip()
-
+    
     if metal_touch_str in kt_to_percent:
         return kt_to_percent[metal_touch_str]
-
+    
     try:
         numeric_val = flt(metal_touch_str)
         if 0 < numeric_val <= 100:
@@ -1135,7 +1117,7 @@ def convert_metal_touch_to_percent(metal_touch):
             return numeric_val / 10 if numeric_val < 1000 else numeric_val / 1000 * 100
     except:
         pass
-
+    
     return 0
 
 
