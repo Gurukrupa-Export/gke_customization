@@ -85,5 +85,6 @@ def create_cad_mwo(data):
 
 	doc.for_cad_cam = 1
 	doc.auto_created = 1
+	doc.flags.ignore_links = True
 	doc.insert()
 	return {"name": doc.name, "already_exists": 0}
