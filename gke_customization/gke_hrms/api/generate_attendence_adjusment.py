@@ -1704,8 +1704,8 @@ def update_proceed_check_in_modify(docname):
 
             # frappe.throw(f"{holiday_list}")
 
-            holiday_dates = set()
-            sandwich_dates = set()
+            holiday_dates = set()   #<--- WO holidays
+            sandwich_dates = set()   #<--- paid holidays
 
             if holiday_list:
                 holiday_dates = {
@@ -1788,6 +1788,8 @@ def update_proceed_check_in_modify(docname):
                 else 0
             )
 
+            # frappe.throw(f"{adjusted_days}")
+
             keep_days = round(adjusted_days)
 
             # --------------------------------------------------
@@ -1801,11 +1803,18 @@ def update_proceed_check_in_modify(docname):
             current_date = from_date_obj
 
             while current_date <= to_date_obj:
-                if current_date not in holiday_dates:
+                # if current_date not in holiday_dates: 
+                if current_date not in holiday_dates and current_date not in sandwich_dates:
                     working_dates.append(current_date)
                 current_date = add_days(current_date, 1)
 
-            # frappe.throw(f"holiday{holiday_dates}, workig{working_dates}")
+            total_working_dates = len(working_dates) - len(sandwich_dates)
+
+            # frappe.throw(
+            #     f"Working Dates: {len(working_dates)}\n"
+            #     f"Sandwich Dates: {len(sandwich_dates)}\n"
+            #     f"Total Paid Working Dates: {total_working_dates}"
+            # )
             # --------------------------------------------------
             # 8. Additional Salary (existing logic)
             # --------------------------------------------------
@@ -1855,10 +1864,6 @@ def update_proceed_check_in_modify(docname):
                         "Additional Salary", record.name
                     )
 
-                # frappe.throw(
-                #     f"{flt(monthly_salary)}, {flt(per_day_wage)}, "
-                #     f"{(flt(row.payable_days) - len(working_dates)) * flt(per_day_wage)}"
-                # )
 
                 additional_salary = frappe.get_doc({
                     "doctype": "Additional Salary",
@@ -1879,7 +1884,7 @@ def update_proceed_check_in_modify(docname):
                 additional_salary.insert(ignore_permissions=True)
                 additional_salary.submit()
 
-                keep_days = len(working_dates)
+            keep_days = total_working_dates
             
             # Existing full-day adjustment
             if (
@@ -1887,6 +1892,7 @@ def update_proceed_check_in_modify(docname):
                 and keep_days != 0
             ):
                 keep_days += 1
+            # frappe.throw(f"keep_days{keep_days} adjusted_days{adjusted_days} {total_working_dates}")
             # frappe.throw(f"{adjusted_days, keep_days, working_dates}")
             # --------------------------------------------------
             # 9. Generate IN/OUT check-ins on eligible dates only
@@ -1895,10 +1901,13 @@ def update_proceed_check_in_modify(docname):
             created_days = 0
             apply_fractional_trim = row.action != "Incentive"
 
-            checkin_days = max(keep_days - len(sandwich_dates), 0)
-          
+            # checkin_days = max(keep_days - len(sandwich_dates), 0)
+
+            # frappe.throw(f"keep_days{keep_days}, adjusted_days{adjusted_days}")
+            
+
             for current_date in working_dates[:keep_days]:
-    
+            
                 if created_days >= keep_days:
                     break
 
@@ -1933,23 +1942,11 @@ def update_proceed_check_in_modify(docname):
                 create_employee_checkin(employee, shift_end, "OUT")
 
                 created_days += 1
-            # frappe.throw(f"{keep_days, created_days}")
-            # --------------------------------------------------
-            # 10. Log dates for verification
-            # --------------------------------------------------
-
-            # frappe.logger().info(
-            #     f"Attendance Adjustment: {employee} | "
-            #     f"Holidays: {sorted(holiday_dates)} | "
-            #     f"Absent dates: {sorted(absent_dates)} | "
-            #     f"Sandwich dates: {sorted(sandwich_dates)} | "
-            #     f"Eligible dates: {working_dates[:keep_days]}"
-            # )
-
-            # 11 sandwich attendance creation as lwp
-            # frappe.throw(f"{holiday_status}")
+           
 
             holiday_list_dates = sorted(sandwich_dates)          # dates ko array me lo
+
+            # frappe.throw(f"{holiday_list_dates}")
 
             # frappe.throw(f"{holiday_list_dates}")
 
@@ -1965,8 +1962,10 @@ def update_proceed_check_in_modify(docname):
                 fields=["time", "log_type"]
             )
 
-            checkin_map = {}                                    # {date: {"IN", "OUT"}}
+            # frappe.throw(f"{checkin_rows}")
 
+            checkin_map = {}                                    # {date: {"IN", "OUT"}}
+            
             for r in checkin_rows:
                 checkin_map.setdefault(getdate(r.time), set()).add(r.log_type)
 
@@ -1974,24 +1973,31 @@ def update_proceed_check_in_modify(docname):
                 return {"IN", "OUT"} <= checkin_map.get(d, set())
 
             holiday_status = {}
-            for h in holiday_list_dates:
-                both = has_in_out(add_days(h, -1)) and has_in_out(add_days(h, 1))
-                holiday_status[str(h)] = 1 if both else 0
-            # all_off_dates = holiday_dates | sandwich_dates
-
+            # holiday_status_kkkkk = []
             # for h in holiday_list_dates:
-            #     prev_d = add_days(h, -1)
-            #     while prev_d in all_off_dates:
-            #         prev_d = add_days(prev_d, -1)
-
-            #     next_d = add_days(h, 1)
-            #     while next_d in all_off_dates:
-            #         next_d = add_days(next_d, 1)
-
-            #     both = has_in_out(prev_d) and has_in_out(next_d)
+            #     both = has_in_out(add_days(h, -1)) and has_in_out(add_days(h, 1))
             #     holiday_status[str(h)] = 1 if both else 0
+            for h in holiday_list_dates:
 
-            # frappe.throw(f"{holiday_status} checkin_rows{checkin_rows}")
+                # Previous normal date find karo
+                prev_date = add_days(h, -1)
+
+                while prev_date in holiday_dates:
+                    prev_date = add_days(prev_date, -1)
+
+                # Next normal date find karo
+                next_date = add_days(h, 1)
+
+                while next_date in holiday_dates:
+                    next_date = add_days(next_date, 1)
+
+                # Dono dates par IN / OUT check karo
+                both = has_in_out(prev_date) and has_in_out(next_date)
+
+                holiday_status[str(h)] = 1 if both else 0
+
+            
+            # frappe.throw(f"{holiday_status} holiday_dates")
 
             for date, flag in holiday_status.items():
                 if flag != 0:          # 1 wali date skip
@@ -2037,7 +2043,6 @@ def update_proceed_check_in_modify(docname):
         )
 
         frappe.db.commit()
-
 
 
 
