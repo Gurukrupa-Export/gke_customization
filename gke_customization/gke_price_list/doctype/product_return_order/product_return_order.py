@@ -512,6 +512,8 @@ class ProductReturnOrder(Document):
         series_start = frappe.db.get_value(
             "Manufacturing Setting", {"manufacturer": manufacturer}, ["series_start"]
         )
+        if manufacturer == "Labh":
+            series_start =  "K"
         # metal_type, manufacturer, posting_date = frappe.db.get_value(
         # 	"Manufacturing Work Order",
         # 	mwo_no,

@@ -3438,6 +3438,7 @@ def get_kggk_serial_no(tag_no):
             f"<b>{remote_serial_no}</b> on KGGK site."
         )
 
+    remote_bom =  invoice_result.get("bom")
     sales_invoice_name = invoice_result.get(
         "sales_invoice"
     )
