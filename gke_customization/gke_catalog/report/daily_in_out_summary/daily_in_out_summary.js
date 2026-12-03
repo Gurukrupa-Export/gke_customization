@@ -109,7 +109,11 @@ const BILLING_TABLES = [
 	{ title: __("Sales Return Stock"), qty: "sales_return_stock_qty", value: "sales_return_stock_value" }
 ];
 
+// Billing-wise summary is hidden for now. Set to true to show it again.
+const SHOW_BILLING_SUMMARY = false;
+
 function build_billing_tables(summary, prefix, linkable) {
+	if (!SHOW_BILLING_SUMMARY) return "";
 	const p = (c) => `${prefix}${c}`;
 	const row = summary.today || {};
 	const cell = (key, fmt) => {
