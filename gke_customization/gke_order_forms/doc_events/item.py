@@ -1683,29 +1683,30 @@ def create_bom_gurukrupa(doc,pro_name, method=None):
                 # )
 
                 # Handle API errors
-                # if response.status_code >= 400:
-                #     frappe.log_error(
-                #         title="KGGK API Error",
-                #         message=f"""
-                #         URL: {response.url}
+                if response.status_code >= 400:
+                    frappe.log_error(
+                        title="Gurukrupa BOM API Error",
+                        message=f"""
+                        URL: {response.url}
 
-                #         Status Code: {response.status_code}
+                        Status Code: {response.status_code}
 
-                #         Response:
-                #         {response.text}
+                        Response:
+                        {response.text}
 
-                #         Payload:
-                #         {frappe.as_json(payload)}
-                #         """
-                #     )
+                        Payload:
+                        {frappe.as_json(payload)}
+                        """
+                    )
 
-                #     frappe.throw(
-                #         f"API Error ({response.status_code})<br><br>{response.text}"
-                #     )
+                    frappe.throw(
+                        f"BOM API Error ({response.status_code})<br><br>{response.text}"
+                    )
 
                 # frappe.logger().info(
                 #     f"Item {bom} synced successfully."
                 # )
 
             except Exception:
-               pass
+                frappe.log_error(title="BOM Sync Error", message=frappe.get_traceback())
+                raise
