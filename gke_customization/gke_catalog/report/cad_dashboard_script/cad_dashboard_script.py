@@ -1417,6 +1417,7 @@ def get_order_thumbnails(order_names):
 # Notifications tile - Assignment/Share/Energy Point/Alert notifications on
 # an Order still go to the navbar bell as usual, just not counted/listed here.
 ORDER_NOTIFICATION_TYPES = ["Mention"]
+ORDER_NOTIFICATIONS_LIMIT = 200
 
 
 @frappe.whitelist()
@@ -1439,6 +1440,8 @@ def get_order_notifications():
 	flat list.
 	"""
 	user = frappe.session.user
+	# The popup lists the latest unread notifications; "Mark all as read" works on the table,
+	# not on this list, so a user with a large backlog no longer pulls every row.
 	rows = frappe.get_all(
 		"Notification Log",
 		filters={
@@ -1449,7 +1452,7 @@ def get_order_notifications():
 		},
 		fields=["name", "subject", "type", "document_name", "from_user", "creation"],
 		order_by="creation desc",
-		limit_page_length=0,
+		limit_page_length=ORDER_NOTIFICATIONS_LIMIT,
 	)
 
 	groups = {}
@@ -1462,7 +1465,7 @@ def get_order_notifications():
 		groups[key].append(row)
 
 	return {
-		"count": len(rows),
+		"count": len(rows) if len(rows) < ORDER_NOTIFICATIONS_LIMIT else get_order_notification_count(),
 		"categories": [{"type": key, "items": groups[key]} for key in order],
 	}
 
