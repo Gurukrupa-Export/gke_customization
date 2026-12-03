@@ -17,27 +17,109 @@ frappe.ui.form.on("Monthly In-Out Log", {
 	refresh(frm) {
 		if (frm.is_new() || frm.doc.docstatus === 2) return;
 
-		frm.add_custom_button(__("Fetch Latest Data"), () => {
-			frm.call({
-				method: "populate_from_attendance",
-				doc: frm.doc,
-				freeze: true,
-			}).then(() => {
-				frappe.show_alert({
-					message: __("Monthly In-Out Log refreshed"),
-					indicator: "green",
+		frm.add_custom_button(
+			__("Fetch Latest Data"),
+			() => {
+				frm.call({
+					method: "populate_from_attendance",
+					doc: frm.doc,
+					freeze: true,
+				}).then(() => {
+					frappe.show_alert({
+						message: __("Monthly In-Out Log refreshed"),
+						indicator: "green",
+					});
+					frm.reload_doc();
 				});
-				frm.reload_doc();
-			});
-		});
+			},
+			__("Actions")
+		);
 
 		if (frm.doc.punch_error && !MIL_RESOLVED_STATUSES.includes(frm.doc.resolution_status)) {
-			frm.add_custom_button(__("Resolve Error Punch"), () => open_resolve_dialog(frm)).addClass(
-				"btn-primary"
-			);
+			frm.add_custom_button(__("Resolve Error Punch"), () => open_resolve_dialog(frm), __("Actions"));
 		}
+
+		if (
+			frm.doc.attendance &&
+			frm.doc.out_time &&
+			!frm.doc.punch_error &&
+			!has_time_value(frm.doc.ot_hrs) &&
+			frappe.model.can_create("OT Log")
+		) {
+			frm.add_custom_button(__("Create OT Log"), () => create_ot_log(frm), __("Actions"));
+		}
+
+		frm.page.set_inner_btn_group_as_primary(__("Actions"));
 	},
 });
+
+// Time fields come back as "00:00:00" when cleared, which is truthy.
+function has_time_value(value) {
+	if (!value) return false;
+	return String(value)
+		.split(":")
+		.some((part) => cint(part) > 0);
+}
+
+function create_ot_log(frm) {
+	frappe
+		.call({
+			method: "gke_customization.gke_hrms.ot_log_auto.create_ot_log_for_day",
+			args: {
+				employee: frm.doc.employee,
+				attendance_date: frm.doc.attendance_date,
+			},
+			freeze: true,
+		})
+		.then((r) => {
+			const result = r.message || {};
+			if (result.exists) {
+				frappe.msgprint({
+					title: __("OT Log Exists"),
+					message: __("OT Log {0} already exists for this day with {1} OT hours.", [
+						frappe.utils.get_form_link("OT Log", result.ot_log, true),
+						result.ot_hours,
+					]),
+					indicator: "blue",
+				});
+			} else if (result.eligible) {
+				show_ot_log_created(result.ot_log, result.ot_hours);
+			} else {
+				frappe.msgprint({
+					title: __("Not Eligible"),
+					message: __("Not eligible for OT Log: {0}", [ot_reason_text(result)]),
+					indicator: "orange",
+				});
+			}
+			frm.reload_doc();
+		});
+}
+
+function show_ot_log_created(ot_log, ot_hours) {
+	frappe.msgprint({
+		title: __("OT Log Created"),
+		message: __("OT Log {0} created for {1} OT hours.", [
+			frappe.utils.get_form_link("OT Log", ot_log, true),
+			ot_hours,
+		]),
+		indicator: "green",
+	});
+}
+
+function ot_reason_text(result) {
+	const reasons = {
+		before_shift_end: __("check-out is on or before the shift end"),
+		below_minimum: __("OT is under 30 minutes after deductions"),
+		not_applicable: __("OT is not applicable for this employee"),
+		no_attendance: __("no submitted attendance found for this day"),
+	};
+	if (result.reason === "manual_ot_log") {
+		return __("OT Log {0} already exists for this day", [
+			frappe.utils.get_form_link("OT Log", result.ot_log, true),
+		]);
+	}
+	return reasons[result.reason] || result.reason || "";
+}
 
 function open_resolve_dialog(frm) {
 	frappe
@@ -159,6 +241,7 @@ function show_resolve_dialog(frm, options) {
 		},
 	});
 
+	dialog.mil = { employee: frm.doc.employee, attendance_date: frm.doc.attendance_date };
 	dialog.show();
 }
 
@@ -234,14 +317,7 @@ function submit_resolution(frm, dialog, args) {
 		const new_attendance = r.message && r.message.new_attendance;
 		const ot_log = r.message && r.message.ot_log;
 		if (ot_log) {
-			frappe.msgprint({
-				title: __("OT Log Created"),
-				message: __("OT Log {0} created for {1} OT hours.", [
-					frappe.utils.get_form_link("OT Log", ot_log, true),
-					r.message.ot_hours,
-				]),
-				indicator: "green",
-			});
+			show_ot_log_created(ot_log, r.message.ot_hours);
 		} else {
 			frappe.show_alert({
 				message: new_attendance
@@ -292,9 +368,7 @@ function sync_dialog(dialog, options) {
 		f.in_time.set_input("");
 		// smart prefill: approved OT when present, else the shift end; HR can
 		// overwrite with the actual time before submitting
-		f.out_time.set_input(
-			is_set_out ? options.expected_out || options.shift_end || "" : ""
-		);
+		f.out_time.set_input(is_set_out ? options.expected_out || options.shift_end || "" : "");
 	}
 
 	const mode = is_full_day
@@ -331,14 +405,59 @@ function sync_dialog(dialog, options) {
 function render_preview(dialog, options, mode) {
 	const action = dialog.get_value("action") || "";
 	const current_mode = mode !== undefined ? mode : dialog.get_value("inout_mode");
+	const out_time = dialog.get_value("out_time");
+	const cached = dialog.ot_preview_result;
 
 	dialog.fields_dict.ot_preview.$wrapper.html(
 		ot_preview_html(options, action, {
 			manual: current_mode === MODE_MANUAL,
 			in_time: dialog.get_value("in_time"),
-			out_time: dialog.get_value("out_time"),
+			out_time,
+			ot_result: cached && cached.out_time === out_time ? cached.data : null,
 		})
 	);
+
+	request_ot_preview(dialog, options, action, out_time);
+}
+
+// Debounced so typing in the datetime field sends one request, not one per keystroke.
+function request_ot_preview(dialog, options, action, out_time) {
+	clearTimeout(dialog.ot_preview_timer);
+	if (action !== "set_out" || !out_time || !dialog.mil) return;
+
+	const cached = dialog.ot_preview_result;
+	if (cached && cached.out_time === out_time) return;
+
+	dialog.ot_preview_timer = setTimeout(() => {
+		frappe
+			.call({
+				method: "gke_customization.gke_hrms.ot_log_auto.preview_ot_for_out_time",
+				args: {
+					employee: dialog.mil.employee,
+					attendance_date: dialog.mil.attendance_date,
+					out_time,
+				},
+			})
+			.then((r) => {
+				dialog.ot_preview_result = { out_time, data: r.message || {} };
+				if (dialog.get_value("out_time") === out_time) {
+					render_preview(dialog, options);
+				}
+			});
+	}, 400);
+}
+
+function ot_eligibility_html(ot_result) {
+	if (!ot_result) {
+		return `<div class="text-muted small">${__("Checking OT eligibility...")}</div>`;
+	}
+	if (ot_result.eligible) {
+		return alert_html(
+			"alert-success",
+			__("Eligible for OT: {0} hrs. An OT Log will be created on submit.", [b(ot_result.ot_hours)])
+		);
+	}
+	return alert_html("alert-secondary", __("Not eligible for OT Log: {0}", [ot_reason_text(ot_result)]));
 }
 
 // ---------------------------------------------------------------------------
@@ -364,9 +483,11 @@ function ot_preview_html(options, action, ctx = {}) {
 		} else {
 			source = __("your entered time");
 		}
-		return alert_html(
-			"alert-success",
-			__("Check-out will be set to {0} ({1}).", [b(fmt_dt(out_time)), source])
+		return (
+			alert_html(
+				"alert-info",
+				__("Check-out will be set to {0} ({1}).", [b(fmt_dt(out_time)), source])
+			) + ot_eligibility_html(ctx.ot_result)
 		);
 	}
 
@@ -444,13 +565,16 @@ function ot_preview_html(options, action, ctx = {}) {
 			);
 		} else if (options.shift_end) {
 			lines.push(
-				__("No approved overtime was found. 'Set Check-out' will use the shift end ({0}) by default.", [
-					b(fmt_dt(options.shift_end)),
-				])
+				__(
+					"No approved overtime was found. 'Set Check-out' will use the shift end ({0}) by default.",
+					[b(fmt_dt(options.shift_end))]
+				)
 			);
 		}
 	} else {
-		lines.push(__("The recorded punches need to be corrected. Use 'Add Missing Punches' to update them."));
+		lines.push(
+			__("The recorded punches need to be corrected. Use 'Add Missing Punches' to update them.")
+		);
 	}
 
 	lines.push(__("Select an action below to see exactly what will change."));

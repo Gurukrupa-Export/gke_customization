@@ -3,13 +3,14 @@
 OT is computed through the OT Allowance Entry rules (`get_ot_details`) so the
 30 minute minimum, Personal Out Log deduction and weekly-off checkins stay in
 one place. Logs created here are flagged `is_system_generated` and are kept in
-sync on every run; OT Logs created by HR are never touched.
+sync whenever the day is synced again. OT Logs created by HR are never touched.
 """
 
 from datetime import timedelta
 
 import frappe
-from frappe.utils import add_days, get_timedelta, getdate, today
+from frappe import _
+from frappe.utils import get_datetime, get_timedelta, getdate
 
 MIN_OT = timedelta(minutes=30)
 MAX_OT_SECONDS = 86399
@@ -150,8 +151,8 @@ def cancel_ot_log(ot_log):
     doc.update_monthly_in_out_log()
 
 
-def queue_ot_log_sync(doc, method=None):
-    """Attendance on_submit: build the OT Log after the attendance is committed."""
+def create_ot_log_on_submit(doc, method=None):
+    """Attendance on_submit: create the OT Log in the same transaction."""
     if not doc.out_time:
         return
     if not frappe.db.get_value(
@@ -159,16 +160,7 @@ def queue_ot_log_sync(doc, method=None):
     ):
         return
 
-    frappe.enqueue(
-        "gke_customization.gke_hrms.ot_log_auto.sync_ot_logs",
-        company=doc.company,
-        attendance_date=doc.attendance_date,
-        employee=doc.employee,
-        queue="short",
-        enqueue_after_commit=True,
-        job_id=f"otlog::{doc.employee}::{doc.attendance_date}",
-        deduplicate=True,
-    )
+    sync_ot_logs(doc.company, doc.attendance_date, doc.employee)
 
 
 def cancel_auto_ot_logs(doc, method=None):
@@ -188,42 +180,128 @@ def cancel_auto_ot_logs(doc, method=None):
         cancel_ot_log(ot_log)
 
 
-def rebuild_previous_day_ot_logs():
-    """Daily job: pick up Personal Out Log deductions and weekly-off checkins."""
-    attendance_date = getdate(add_days(today(), -1))
-    companies = set(
-        frappe.get_all(
-            "Attendance",
-            filters={"attendance_date": attendance_date, "docstatus": 1},
-            pluck="company",
-            distinct=True,
+def _get_day_attendance(employee, attendance_date):
+    return frappe.db.get_value(
+        "Attendance",
+        {
+            "employee": employee,
+            "attendance_date": getdate(attendance_date),
+            "docstatus": 1,
+        },
+        ["name", "company", "shift", "in_time", "out_time"],
+        as_dict=True,
+    )
+
+
+def _get_ineligible_reason(attendance, out_time=None):
+    """Why no OT row came back for the day, checked in the order HR would fix it."""
+    from gke_customization.gke_hrms.ot_resolver import _shift_end_datetime
+
+    if not frappe.db.get_value(
+        "Employee", attendance.employee, "product_incentive_applicable"
+    ):
+        return "not_applicable"
+
+    out_time = get_datetime(out_time or attendance.out_time)
+    if attendance.shift and attendance.in_time and out_time:
+        shift_end = _shift_end_datetime(
+            get_datetime(attendance.in_time), attendance.shift
         )
-    )
-    checkin_employees = frappe.get_all(
-        "Employee Checkin",
-        filters={"time": ["between", [attendance_date, attendance_date]]},
-        pluck="employee",
-        distinct=True,
-    )
-    if checkin_employees:
-        companies.update(
-            frappe.get_all(
-                "Employee",
-                filters={
-                    "name": ["in", checkin_employees],
-                    "product_incentive_applicable": 1,
-                },
-                pluck="company",
-                distinct=True,
+        if out_time <= shift_end:
+            return "before_shift_end"
+    return "below_minimum"
+
+
+@frappe.whitelist()
+def preview_ot_for_out_time(employee, attendance_date, out_time):
+    """OT the day would get if check-out were set to `out_time`.
+
+    The out time is written inside a savepoint and always rolled back, so the
+    preview runs the same rules as `sync_ot_logs` without saving anything.
+    """
+    from gke_customization.gke_hrms.ot_resolver import _hhmm, get_active_ot_logs
+
+    attendance = _get_day_attendance(employee, attendance_date)
+    if not attendance:
+        return {"eligible": False, "reason": "no_attendance"}
+    attendance.employee = employee
+    frappe.has_permission("Attendance", "read", doc=attendance.name, throw=True)
+
+    manual_ot_logs = get_active_ot_logs(employee, attendance_date)
+    if manual_ot_logs:
+        return {
+            "eligible": False,
+            "reason": "manual_ot_log",
+            "ot_log": manual_ot_logs[0],
+        }
+
+    frappe.db.savepoint("ot_preview")
+    try:
+        frappe.db.set_value(
+            "Attendance",
+            attendance.name,
+            "out_time",
+            get_datetime(out_time),
+            update_modified=False,
+        )
+        row = get_eligible_ot_rows(attendance.company, attendance_date, employee).get(
+            employee
+        )
+    finally:
+        frappe.db.rollback(save_point="ot_preview")
+
+    if row:
+        return {"eligible": True, "ot_hours": _hhmm(row["attn_ot_hrs"])}
+    return {"eligible": False, "reason": _get_ineligible_reason(attendance, out_time)}
+
+
+@frappe.whitelist()
+def create_ot_log_for_day(employee, attendance_date):
+    """Create the system OT Log for a day that already has a check-out."""
+    from gke_customization.gke_hrms.ot_resolver import _hhmm
+
+    frappe.has_permission("OT Log", "create", throw=True)
+
+    attendance = _get_day_attendance(employee, attendance_date)
+    if not attendance:
+        frappe.throw(
+            _("No submitted Attendance found for {0} on {1}.").format(
+                employee, frappe.format(getdate(attendance_date), "Date")
             )
         )
+    if not attendance.out_time:
+        frappe.throw(_("Attendance {0} has no check-out time.").format(attendance.name))
+    attendance.employee = employee
 
-    for company in companies:
-        if not company:
-            continue
-        try:
-            sync_ot_logs(company, attendance_date)
-            frappe.db.commit()
-        except Exception:
-            frappe.db.rollback()
-            frappe.log_error(title="OT Log auto sync failed for {0}".format(company))
+    existing_ot_log = frappe.db.get_value(
+        "OT Log",
+        {
+            "employee": employee,
+            "attendance_date": getdate(attendance_date),
+            "is_cancelled": 0,
+        },
+        ["name", "attn_ot_hrs"],
+        as_dict=True,
+    )
+    if existing_ot_log:
+        return {
+            "eligible": True,
+            "exists": True,
+            "is_new": False,
+            "ot_log": existing_ot_log.name,
+            "ot_hours": _hhmm(
+                get_timedelta(existing_ot_log.attn_ot_hrs) or timedelta()
+            ),
+        }
+
+    result = sync_ot_logs(attendance.company, attendance_date, employee).get(employee)
+    if not result:
+        return {"eligible": False, "reason": _get_ineligible_reason(attendance)}
+
+    return {
+        "eligible": True,
+        "exists": False,
+        "is_new": result["is_new"],
+        "ot_log": result["ot_log"],
+        "ot_hours": _hhmm(result["ot_hours"]),
+    }

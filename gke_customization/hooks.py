@@ -186,9 +186,6 @@ scheduler_events = {
         "30 8 * * *": [
             "gke_customization.gke_hrms.report.department_wise_daily_attendance.department_wise_daily_attendance.send_daily_attendance_report"
         ],
-        "30 23 * * *": [
-            "gke_customization.gke_hrms.ot_log_auto.rebuild_previous_day_ot_logs",
-        ],
     },
 }
 
@@ -292,7 +289,7 @@ doc_events = {
     "Attendance": {
         "on_submit": [
             "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
-            "gke_customization.gke_hrms.ot_log_auto.queue_ot_log_sync",
+            "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
         ],
         "on_cancel": [
             "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
