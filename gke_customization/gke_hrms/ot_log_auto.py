@@ -151,6 +151,22 @@ def cancel_ot_log(ot_log):
     doc.update_monthly_in_out_log()
 
 
+def sync_ot_logs_safely(company, attendance_date, employee):
+    """Run sync_ot_logs without failing the caller. A failure is rolled back to
+    a savepoint and logged, so attendance and punch fixes still go through."""
+    frappe.db.savepoint("auto_ot_log")
+    try:
+        return sync_ot_logs(company, attendance_date, employee)
+    except Exception:
+        frappe.db.rollback(save_point="auto_ot_log")
+        frappe.log_error(
+            title=_("Auto OT Log failed for {0} on {1}").format(
+                employee, attendance_date
+            )
+        )
+        return {}
+
+
 def create_ot_log_on_submit(doc, method=None):
     """Attendance on_submit: create the OT Log in the same transaction."""
     if not doc.out_time:
@@ -160,7 +176,7 @@ def create_ot_log_on_submit(doc, method=None):
     ):
         return
 
-    sync_ot_logs(doc.company, doc.attendance_date, doc.employee)
+    sync_ot_logs_safely(doc.company, doc.attendance_date, doc.employee)
 
 
 def cancel_auto_ot_logs(doc, method=None):

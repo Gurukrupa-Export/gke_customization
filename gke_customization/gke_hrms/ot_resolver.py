@@ -568,13 +568,13 @@ def _resolve_by_setting_out(
 def _sync_ot_log_for_day(employee, attendance_date) -> dict:
     """Create or refresh the system OT Log once the OUT time is set and
     return its name and hours when one was created or updated."""
-    from gke_customization.gke_hrms.ot_log_auto import sync_ot_logs
+    from gke_customization.gke_hrms.ot_log_auto import sync_ot_logs_safely
 
     company = frappe.db.get_value("Employee", employee, "company")
     if not company:
         return {}
 
-    ot_log = sync_ot_logs(company, attendance_date, employee).get(employee)
+    ot_log = sync_ot_logs_safely(company, attendance_date, employee).get(employee)
     if not ot_log:
         return {}
     return {"ot_log": ot_log["ot_log"], "ot_hours": str(ot_log["ot_hours"])}
