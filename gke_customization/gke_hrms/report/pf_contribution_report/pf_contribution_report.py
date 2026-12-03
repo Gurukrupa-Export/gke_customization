@@ -4,6 +4,8 @@
 import frappe
 from frappe import _
 
+from gke_customization.gke_hrms.report.pf_esic_utils import PF_WAGE_CEILING
+
 
 def execute(filters=None):
     columns = get_columns(filters)
@@ -30,6 +32,7 @@ def get_pf_data(filters=None):
         "start_date": filters.get("from_date"),
         "end_date": filters.get("to_date"),
         "company": filters.get("company"),
+        "wage_ceiling": PF_WAGE_CEILING,
     }
 
     emp_condition = ""
@@ -52,17 +55,17 @@ def get_pf_data(filters=None):
 			ss.total_deduction,
 			ss.rounded_total,
 			emp.uan_number AS uan, ss.absent_days,
-			Least(Ifnull(basic.basic, 0), 15000) AS epf_wage,
-			Least(Ifnull(basic.basic, 0), 15000) AS edli_wage,
-			CASE WHEN Timestampdiff(year, emp.date_of_birth, Curdate()) < 58 THEN Least(Ifnull(basic.basic, 0), 15000) ELSE 0 end AS eps_wage,
-			Round(Least(Ifnull(basic.basic, 0), 15000) * 0.12, 0) AS ee_share,
-			CASE WHEN Timestampdiff(year, emp.date_of_birth, Curdate()) < 58 THEN Round(Least(Ifnull(basic.basic, 0), 15000) * 0.0833, 0) ELSE 0 end AS eps_con,
+			Least(Ifnull(basic.basic, 0), %(wage_ceiling)s) AS epf_wage,
+			Least(Ifnull(basic.basic, 0), %(wage_ceiling)s) AS edli_wage,
+			CASE WHEN Timestampdiff(year, emp.date_of_birth, Curdate()) < 58 THEN Least(Ifnull(basic.basic, 0), %(wage_ceiling)s) ELSE 0 end AS eps_wage,
+			Round(Least(Ifnull(basic.basic, 0), %(wage_ceiling)s) * 0.12, 0) AS ee_share,
+			CASE WHEN Timestampdiff(year, emp.date_of_birth, Curdate()) < 58 THEN Round(Least(Ifnull(basic.basic, 0), %(wage_ceiling)s) * 0.0833, 0) ELSE 0 end AS eps_con,
 			ROUND(
-				ROUND(LEAST(IFNULL(basic.basic, 0), 15000) * 0.12,0)
+				ROUND(LEAST(IFNULL(basic.basic, 0), %(wage_ceiling)s) * 0.12,0)
 				-
 				CASE
 					WHEN TIMESTAMPDIFF(YEAR, emp.date_of_birth, CURDATE()) < 58
-					THEN ROUND(LEAST(IFNULL(basic.basic, 0), 15000) * 0.0833,0)
+					THEN ROUND(LEAST(IFNULL(basic.basic, 0), %(wage_ceiling)s) * 0.0833,0)
 					ELSE 0
 				END
 			) AS er_share,

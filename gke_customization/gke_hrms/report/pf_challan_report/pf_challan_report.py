@@ -13,6 +13,7 @@ from gke_customization.gke_hrms.report.pf_contribution_report.pf_contribution_re
     get_pf_data,
 )
 from gke_customization.gke_hrms.report.pf_esic_utils import (
+    PF_WAGE_CEILING,
     get_age_in_years,
     get_employee_details_map,
 )
@@ -227,16 +228,16 @@ def export_txt(filters=None):
         gross_pay = round(row.get("gross_pay") or 0)
         basic_ear = round(row.get("epf_wages") or 0)
 
-        epf_wages = min(basic_ear, 15000)
-        edli_wages = min(basic_ear, 15000)
+        epf_wages = min(basic_ear, PF_WAGE_CEILING)
+        edli_wages = min(basic_ear, PF_WAGE_CEILING)
         eps_wages = 0 if age >= 58 else epf_wages
 
-        if basic_ear < 15000:
+        if basic_ear < PF_WAGE_CEILING:
             epf_contribution = round(basic_ear * 0.12)
             eps_contribution = 0 if age >= 58 else round(basic_ear * 0.0833)
         else:
             epf_contribution = round(row.get("pf_amount") or 0)
-            eps_contribution = 0 if age >= 58 else round(15000 * 0.0833)
+            eps_contribution = 0 if age >= 58 else round(PF_WAGE_CEILING * 0.0833)
 
         contribution = (epf_contribution - eps_contribution) or 0
 

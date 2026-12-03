@@ -4,6 +4,8 @@
 import frappe
 from frappe.utils import getdate, today
 
+PF_WAGE_CEILING = 25000
+
 
 def get_employee_details_map(employee_ids, fields):
     """Return {employee: row} with the given Employee fields for every id in employee_ids."""
