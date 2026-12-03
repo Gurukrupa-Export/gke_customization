@@ -956,6 +956,7 @@ def get_variants_by_itemcode(itemCode=None, customer=None):
             item.item_code,
             item.item_category,
             sn.name AS serial_no,
+            sn.custom_bom_no AS bom, #mansi 02-12-2026
             sn.custom_bom_no AS serial_bom_no,
             item.custom_catalogue_image AS custom_catalogue_image,
             item.custom_silver_image AS custom_silver_image,
@@ -1144,18 +1145,54 @@ def get_similar_item(item_code, customer=None, user=None):
         items = frappe.db.sql("""
             SELECT DISTINCT
                 item.item_code,
-                item.image
-
+                
+                #mansi 02-12-2026
+                item.custom_catalogue_image,
+                item.custom_silver_image,
+                COALESCE(
+                    NULLIF(item.custom_catalogue_image, ''),
+                    NULLIF(item.custom_silver_image, '')
+                ) AS image,
+                item.sketch_image,
+                item.front_view AS cad_image,
+                item.item_category,
+                item.item_subcategory,
+                item.setting_type,
+                item.stylebio,
+                item.variant_of,
+            
+                sn.custom_bom_no AS bom,
+                bom.sub_setting_type1,
+                bom.tag_no,
+                bom.diamond_quality,
+            
+                FORMAT(bom.gross_weight,3) AS gross_metal_weight,
+                FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
+                FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.other_weight,3) AS other_weight,
+                FORMAT(bom.finding_weight_,3) AS finding_weight_,
+            
+                bom.metal_colour,
+                bom.metal_touch,
+                bom.metal_purity
+            
             FROM `tabSimilar Item Table` sit
-
+            
             INNER JOIN `tabItem` item
                 ON item.name = sit.item_code
-
+            
             INNER JOIN `tabCataloge Item Details` tci
                 ON tci.item_code = item.name
-
+            
             INNER JOIN `tabCataloge Master` tcm
                 ON tcm.name = tci.parent
+            
+            INNER JOIN `tabSerial No` sn
+                ON sn.item_code = item.item_code
+            
+            INNER JOIN `tabBOM` bom
+                ON bom.name = sn.custom_bom_no
+            #mansi 02-12-2026 changes end
 
             WHERE sit.parent = %(item_code)s
             AND sit.parenttype = 'Item'
@@ -1210,6 +1247,7 @@ def get_similar_item(item_code, customer=None, user=None):
                 item.name,
                 item.item_code,
                 # item.image,
+                sn.custom_bom_no AS bom, #mansi 02-12-2026
                 item.custom_catalogue_image AS custom_catalogue_image,
                 item.custom_silver_image AS custom_silver_image,
                 COALESCE(
@@ -1244,9 +1282,22 @@ def get_similar_item(item_code, customer=None, user=None):
         
             FROM `tabItem` item
         
-            LEFT JOIN `tabBOM` bom
-                ON bom.item = item.item_code
-                AND bom.is_active = 1
+            #mansi 02-12-2026
+            # LEFT JOIN `tabBOM` bom
+            #     ON bom.item = item.item_code
+            #     AND bom.is_active = 1
+                       
+            INNER JOIN `tabSerial No` AS sn
+                ON sn.name = (
+                    SELECT sn2.name
+                    FROM `tabSerial No` AS sn2
+                    WHERE sn2.item_code = item.item_code
+                    ORDER BY sn2.creation ASC, sn2.name ASC
+                    LIMIT 1
+                )
+            INNER JOIN `tabBOM` bom
+                ON bom.name = sn.custom_bom_no
+            #mansi 02-12-2026 changes end
         
             LEFT JOIN `tabItem Default` idf
                 ON idf.parent = item.item_name
