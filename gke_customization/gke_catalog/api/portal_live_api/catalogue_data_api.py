@@ -2931,7 +2931,7 @@ def get_similar_item(item_code, customer=None, user=None):
                 ON idf.parent = item.item_name
         
             WHERE
-                item_group != 'Design DNU' #bhavika 25-11-2026
+                item.item_group != 'Design DNU' #mansi 02-12-2026
                 AND item.disabled = 0 #bhavika 25-11-2026
                 AND
                 (

@@ -238,7 +238,7 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
     db_data = frappe.db.sql(
         f""" SELECT
                 item.name,
-                bom.name,
+                bom.name AS bom, #mansi 02-12-2026
                 idf.company,
                 tci.trending,
                 item.creation,
