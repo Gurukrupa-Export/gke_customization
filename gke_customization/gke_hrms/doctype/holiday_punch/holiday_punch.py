@@ -4,10 +4,11 @@
 import frappe
 from frappe.model.document import Document
 from datetime import datetime, timedelta
-from frappe.utils import get_datetime, get_datetime_str, getdate, get_time, add_to_date, add_days, today
+from frappe.utils import get_datetime, get_datetime_str, getdate, get_time, add_to_date,add_days,today
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift_timings
 from gke_customization.gke_hrms.utils import get_employees_by_shift
-from pypika.functions import Date
+from frappe.query_builder.functions import Date
+
 
 class HolidayPunch(Document):
 
@@ -113,7 +114,6 @@ class HolidayPunch(Document):
 
 		return self.get_checkins(shift_datetime, employees)
 
-
 	def get_checkins(self, shift_datetime, employee_lst=[]):
 		# employee_list = frappe.db.get_list('Employee',filters={'company': self.company,'default_shift':self.shift_name},fields=['name','employee_name'])
 		employee_list = get_employees_by_shift(self.shift_name, getdate(shift_datetime)) or []
@@ -130,31 +130,49 @@ class HolidayPunch(Document):
 		if filters:
 			employee_list = frappe.get_all("Employee", filters, pluck="name")
 
-		# bhavika 01-10-2026
-		EmployeeCheckin = frappe.qb.DocType("Employee Checkin")
-
 		data_list = []
 
+		EmployeeCheckin = frappe.qb.DocType("Employee Checkin")
+
 		for employee in employee_list:
-			shift_timings = get_employee_shift_timings(employee, get_datetime(shift_datetime), True)[1]
 
-			condition = EmployeeCheckin.time.between(shift_timings.actual_start, shift_timings.actual_end)
+			shift_timings = get_employee_shift_timings(
+				employee,
+				get_datetime(shift_datetime),
+				True
+			)[1]
 
-			attendance = frappe.db.get_value("Attendance", {"employee": employee, "attendance_date": getdate(shift_datetime), "docstatus": 1})
+			# Existing shift time condition
+			condition = EmployeeCheckin.time.between(
+				get_datetime(shift_timings.actual_start),
+				get_datetime(shift_timings.actual_end)
+			)
+
+			attendance = frappe.db.get_value(
+				"Attendance",
+				{
+					"employee": employee,
+					"attendance_date": getdate(shift_datetime),
+					"docstatus": 1
+				}
+			)
 
 			if attendance:
-				condition = condition | (EmployeeCheckin.attendance == attendance)
+				condition = condition | (
+					EmployeeCheckin.attendance == attendance
+				)
 
+			# CHANGED: frappe.get_all replaced with Query Builder
 			data = (
 				frappe.qb.from_(EmployeeCheckin)
 				.select(
-					Date(EmployeeCheckin.time).as_("date"),
+					Date(EmployeeCheckin.time).as_("date"),  # CHANGED
 					EmployeeCheckin.log_type.as_("type"),
 					EmployeeCheckin.time,
 					EmployeeCheckin.source,
 					EmployeeCheckin.name.as_("employee_checkin"),
 					EmployeeCheckin.employee,
-					EmployeeCheckin.employee_name.as_("custom_employee_name"),
+					EmployeeCheckin.employee_name.as_("custom_employee_name")
 				)
 				.where(EmployeeCheckin.employee == employee)
 				.where(condition)
@@ -164,222 +182,270 @@ class HolidayPunch(Document):
 
 			if data:
 				data_list.append(data)
+		# for employee in employee_list:
+		# 	shift_timings = get_employee_shift_timings(
+		# 		employee,
+		# 		get_datetime(shift_datetime),
+		# 		True
+		# 	)[1]
+
+		# 	shift_timings = get_employee_shift_timings(employee, get_datetime(shift_datetime), True)[1] 	#for current shift
+		# 	or_filter = {
+		# 			"time":["between",[get_datetime_str(shift_timings.actual_start), get_datetime_str(shift_timings.actual_end)]]
+		# 	}
+		# 	fields = ["date(time) as date", "log_type as type", "time", "source", "name as employee_checkin", "employee", "employee_name as custom_employee_name"]
+		# 	attendance = frappe.db.get_value("Attendance", {"employee": employee, "attendance_date": getdate(shift_datetime), "docstatus":1})
+		# 	if attendance:
+		# 		or_filter["attendance"] = attendance
+
+		# 	data = frappe.get_all("Employee Checkin", filters= {"employee": employee}, or_filters = or_filter, fields=fields, order_by='time')
+			
+		# 	if data:
+		# 		data_list.append(data)
+			
 		return data_list
 
 
 def process_attendance_from_rows(rows, employee, shift_type, date):
+    # frappe.throw(f"{rows}")
 
-	# if employee == "GEPL - 01389":
-	#     frappe.throw(
-	#         f"Employee: {employee}\n"
-	#         f"Rows: {rows}\n"
-	#         f"Has Checkin: {any(row.get('employee_checkin') for row in rows)}"
-	#     )
+    # if employee == "GEPL - 00943":
+    #     frappe.throw(
+    #         f"Employee: {employee}\n"
+    #         f"Rows: {rows}\n"
+    #         f"Has Checkin: {any(row.get('employee_checkin') for row in rows)}"
+    #     )
 
-	date = getdate(date)
+    date = getdate(date)
 
-	# -------------------------------------------------
-	# Skip if there is no missing employee_checkin
-	# -------------------------------------------------
-	if not any(
-		row.get("employee_checkin") is not None
-		for row in rows
-	):
-		return
+    # -------------------------------------------------
+    # Skip if there is no missing employee_checkin
+    # -------------------------------------------------
+    if not any(
+        row.get("employee_checkin") is not None
+        for row in rows
+    ):
+        return
 
-	# if employee == "GEPL - 01389":
-	#     frappe.throw(
-	#         f"{rows, employee, shift_type, date}"
-	#     )
+    # if employee == "GEPL - 01389":
+    #     frappe.throw(
+    #         f"{rows, employee, shift_type, date}"
+    #     )
 
-	# -------------------------------------------------
-	# Get Shift Type
-	# -------------------------------------------------. 
-	shift = frappe.get_doc("Shift Type", shift_type)
+    # -------------------------------------------------
+    # Get Shift Type
+    # -------------------------------------------------
+    shift = frappe.get_doc("Shift Type", shift_type)
 
-	start_time = shift.start_time
-	end_time = shift.end_time
+    start_time = shift.start_time
+    end_time = shift.end_time
 
-	late_entry_grace_period = (
-		shift.late_entry_grace_period or 0
-	)
+    late_entry_grace_period = (
+        shift.late_entry_grace_period or 0
+    )
 
-	# -------------------------------------------------
-	# Cancel old attendance
-	# -------------------------------------------------
-	existing_attendance = frappe.db.exists(
-		"Attendance",
-		{
-			"employee": employee,
-			"attendance_date": date,
-			"docstatus": 1,
-		},
-	)
+    # -------------------------------------------------
+    # Cancel old attendance
+    # -------------------------------------------------
+    existing_attendance = frappe.db.exists(
+        "Attendance",
+        {
+            "employee": employee,
+            "attendance_date": date,
+            "docstatus": 1,
+        },
+    )
 
-	if existing_attendance:
-		old_attendance = frappe.get_doc(
-			"Attendance",
-			existing_attendance
-		)
-		old_attendance.cancel()
+    if existing_attendance:
+        old_attendance = frappe.get_doc(
+            "Attendance",
+            existing_attendance
+        )
+        old_attendance.cancel()
 
-	# -------------------------------------------------
-	# Collect punches
-	# -------------------------------------------------
-	punches = []
+    # -------------------------------------------------
+    # Collect punches
+    # -------------------------------------------------
+    punches = []
 
-	# Don't modify original rows
-	sorted_rows = sorted(
-		rows,
-		key=lambda x: get_datetime(x.time)
-		if x.time else get_datetime("1900-01-01")
-	)
+    # Don't modify original rows
+    sorted_rows = sorted(
+        rows,
+        key=lambda x: get_datetime(x.time)
+        if x.time else get_datetime("1900-01-01")
+    )
 
-	for row in sorted_rows:
+    for row in sorted_rows:
 
-		if not row.get("time"):
-			continue
+        if not row.get("time"):
+            continue
 
-		dt = get_datetime(row.get("time"))
+        dt = get_datetime(row.get("time"))
 
-		punches.append(dt)
+        punches.append(dt)
 
-	# No punches
-	if not punches:
-		return
+    # Check if an existing IN punch is linked
+    # has_existing_in = any(
+    #     row.get("employee_checkin")
+    #     and row.get("type") == "IN"
+    #     for row in rows
+    # )
 
-	# -------------------------------------------------
-	# First IN / Last OUT
-	# -------------------------------------------------
-	in_time = punches[0]
-	out_time = punches[-1]
+    # for row in sorted_rows:
 
-	# Invalid punch sequence
-	if out_time <= in_time:
-		return
+    #     if not row.get("time"):
+    #         continue
 
-	# -------------------------------------------------
-	# Working Hours
-	# -------------------------------------------------
-	working_hours = (
-		out_time - in_time
-	).total_seconds() / 3600
+    #     # Skip duplicate manually created IN
+    #     if (
+    #         has_existing_in
+    #         and row.get("type") == "IN"
+    #         and not row.get("employee_checkin")
+    #     ):
+    #         continue
 
-	# -------------------------------------------------
-	# Shift Start / End
-	# -------------------------------------------------
-	shift_start = get_datetime(
-		f"{date} {start_time}"
-	)
+    #     dt = get_datetime(row.get("time"))
 
-	shift_end = get_datetime(
-		f"{date} {end_time}"
-	)
+    #     punches.append(dt)
 
-	# -------------------------------------------------
-	# Overnight Shift
-	# -------------------------------------------------
-	if shift_end <= shift_start:
-		shift_end = add_days(
-			shift_end,
-			1
-		)
+    # No punches
+    if not punches:
+        return
 
-	# -------------------------------------------------
-	# Late Entry
-	# -------------------------------------------------
-	late_entry = 0
+    # -------------------------------------------------
+    # First IN / Last OUT
+    # -------------------------------------------------
+    in_time = punches[0]
+    out_time = punches[-1]
 
-	allowed_late_time = (
-		shift_start
-		+ timedelta(
-			minutes=late_entry_grace_period
-		)
-	)
+    # Invalid punch sequence
+    if out_time <= in_time:
+        return
 
-	if in_time > allowed_late_time:
-		late_entry = 1
+    # -------------------------------------------------
+    # Working Hours
+    # -------------------------------------------------
+    working_hours = (
+        out_time - in_time
+    ).total_seconds() / 3600
 
-	# -------------------------------------------------
-	# Early Exit
-	# -------------------------------------------------
-	early_exit = 0
+    # -------------------------------------------------
+    # Shift Start / End
+    # -------------------------------------------------
+    shift_start = get_datetime(
+        f"{date} {start_time}"
+    )
 
-	if out_time < shift_end:
-		early_exit = 1
+    shift_end = get_datetime(
+        f"{date} {end_time}"
+    )
 
-	# if employee == "GEPL - 00175":
-	#     frappe.throw(
-	#         f"{late_entry, early_exit}"
-	#     )
+    # -------------------------------------------------
+    # Overnight Shift
+    # -------------------------------------------------
+    if shift_end <= shift_start:
+        shift_end = add_days(
+            shift_end,
+            1
+        )
 
-	# -------------------------------------------------
-	# Create Attendance
-	# -------------------------------------------------
-	att = frappe.new_doc("Attendance")
+    # -------------------------------------------------
+    # Late Entry
+    # -------------------------------------------------
+    late_entry = 0
 
-	att.employee = employee
-	att.attendance_date = date
-	att.shift = shift_type
+    allowed_late_time = (
+        shift_start
+        + timedelta(
+            minutes=late_entry_grace_period
+        )
+    )
 
-	att.in_time = in_time
-	att.out_time = out_time
-	att.working_hours = working_hours
+    if in_time > allowed_late_time:
+        late_entry = 1
 
-	att.late_entry = late_entry
-	att.early_exit = early_exit
+    # -------------------------------------------------
+    # Early Exit
+    # -------------------------------------------------
+    early_exit = 0
 
-	# if employee == "GEPL - 00175":
-	#     frappe.throw(
-	#         f"""
-	#         Variable late_entry = {late_entry}
-	#         Attendance late_entry = {att.late_entry}
-	#         """
-	#     )
+    if out_time < shift_end:
+        early_exit = 1
 
-	# -------------------------------------------------
-	# Attendance Status
-	# -------------------------------------------------
-	if working_hours > 0:
-		att.status = "Present"
-	else:
-		att.status = "Absent"
+    # if employee == "GEPL - 00175":
+    #     frappe.throw(
+    #         f"{late_entry, early_exit}"
+    #     )
 
-	# -------------------------------------------------
-	# Insert & Submit
-	# -------------------------------------------------
-	att.insert()
-	att.submit()
+    # -------------------------------------------------
+    # Create Attendance
+    # -------------------------------------------------
+    att = frappe.new_doc("Attendance")
+
+    att.employee = employee
+    att.attendance_date = date
+    att.shift = shift_type
+
+    att.in_time = in_time
+    att.out_time = out_time
+    att.working_hours = working_hours
+
+    att.late_entry = late_entry
+    att.early_exit = early_exit
+
+    # if employee == "GEPL - 00175":
+    #     frappe.throw(
+    #         f"""
+    #         Variable late_entry = {late_entry}
+    #         Attendance late_entry = {att.late_entry}
+    #         """
+    #     )
+
+    # -------------------------------------------------
+    # Attendance Status
+    # -------------------------------------------------
+    if working_hours > 0:
+        att.status = "Present"
+    else:
+        att.status = "Absent"
+
+    # -------------------------------------------------
+    # Insert & Submit
+    # -------------------------------------------------
+    
+    att.insert()
+    att.submit()
 
 
-	if late_entry:
-		att.db_set("late_entry", late_entry, update_modified=False)
+    if late_entry:
+        att.db_set("late_entry", late_entry, update_modified=False)
 
-	if early_exit:
-		att.db_set("early_exit", early_exit, update_modified=False)
+    if early_exit:
+        att.db_set("early_exit", early_exit, update_modified=False)
 
-	# -------------------------------------------------
-	# Link Employee Checkins with Attendance
-	# -------------------------------------------------
-	all_checkins = frappe.get_all(
-		"Employee Checkin",
-		filters={
-			"employee": employee,
-			"time": [
-				"between",
-				[in_time, out_time]
-			],
-		},
-		fields=["name"],
-	)
+    # -------------------------------------------------
+    # Link Employee Checkins with Attendance
+    # -------------------------------------------------
+    all_checkins = frappe.get_all(
+        "Employee Checkin",
+        filters={
+            "employee": employee,
+            "time": [
+                "between",
+                [in_time, out_time]
+            ],
+        },
+        fields=["name"],
+    )
 
-	for checkin in all_checkins:
-		frappe.db.set_value(
-			"Employee Checkin",
-			checkin.name,
-			"attendance",
-			att.name
-		)
+    for checkin in all_checkins:
+        frappe.db.set_value(
+            "Employee Checkin",
+            checkin.name,
+            "attendance",
+            att.name
+        )
+
 
 @frappe.whitelist()
 def add_checkins(details, date, shift_name):
@@ -416,105 +482,83 @@ def add_checkins(details, date, shift_name):
 
 def check_employee_punch(employee_details, shift_date, shift_name):
 
-    if not employee_details:
-        return employee_details
+	if not employee_details:
+		return employee_details
 
-    shift_doc = frappe.get_doc("Shift Type", shift_name)
+	shift_doc = frappe.get_doc("Shift Type", shift_name)
 
-    start_time_obj = get_time(shift_doc.start_time)
-    end_time_obj = get_time(shift_doc.end_time)
+	start_time_obj = get_time(shift_doc.start_time)
+	end_time_obj = get_time(shift_doc.end_time)
 
-    is_night_shift = start_time_obj > end_time_obj
+	is_night_shift = start_time_obj > end_time_obj
 
-    employee_details.sort(
-        key=lambda x: get_datetime(x["time"])
-    )
+	employee_details.sort(key=lambda x: x["time"])
 
-    shift_start_dt = get_datetime(
-        f"{shift_date} {start_time_obj}"
-    )
+	shift_start_dt = get_datetime(f"{shift_date} {start_time_obj}")
+	actual_start_dt = shift_start_dt - timedelta(minutes=shift_doc.get("begin_check_in_before_shift_start_time", 0))
 
-    if is_night_shift:
-        shift_end_date = add_to_date(shift_date, days=1)
-    else:
-        shift_end_date = shift_date
 
-    shift_end_dt = get_datetime(
-        f"{shift_end_date} {end_time_obj}"
-    )
+	if is_night_shift:
+		shift_end_date = add_to_date(shift_date, days=1)
+	else:
+		shift_end_date = shift_date
 
-    # -----------------------------------------
-    # Saare actual punches ka first/last nikaalo
-    # (window ke andar-bahar filter mat karo)
-    # -----------------------------------------
+	shift_end_dt = get_datetime(f"{shift_end_date} {end_time_obj}")
 
-    all_punch_times = [
-        get_datetime(d["time"]) for d in employee_details
-    ]
+	# -------------------------
+	# check if any punch after shift end
+	# -------------------------
 
-    if not all_punch_times:
-        return employee_details
+	for d in employee_details:
+		dt = get_datetime(d["time"])
 
-    first_dt = min(all_punch_times)
-    last_dt = max(all_punch_times)
+		if dt >= shift_end_dt:
+			return employee_details  # shift already completed
 
-    # -----------------------------------------
-    # Missing time BEFORE first actual punch
-    # Sirf tab add karo jab first punch shift
-    # start ke BAAD hua ho (pehle se hua ho to
-    # kuch add nahi karna)
-    # -----------------------------------------
+	# -------------------------
+	# punches inside shift
+	# -------------------------
 
-    if first_dt > shift_start_dt:
+	punches = []
 
-        new_in = make_row(
-            employee_details,
-            "IN",
-            shift_start_dt
-        )
+	# emp = ''
+	for d in employee_details:
+		dt = get_datetime(d["time"])
+		# emp = d.get("employee")
 
-        new_out = make_row(
-            employee_details,
-            "OUT",
-            first_dt
-        )
+		if actual_start_dt <= dt <= shift_end_dt:
+			punches.append(dt)
 
-        employee_details.append(new_in)
-        employee_details.append(new_out)
+	if not punches:
+		return employee_details
 
-    # -----------------------------------------
-    # Missing time AFTER last actual punch
-    # Sirf tab add karo jab last punch shift
-    # end se PEHLE hua ho
-    # -----------------------------------------
+	last_dt = punches[-1]
 
-    if last_dt < shift_end_dt:
+	count = len(punches)
 
-        new_in = make_row(
-            employee_details,
-            "IN",
-            last_dt
-        )
+	# -------------------------
+	# odd → need OUT
+	# even → need IN + OUT
+	# -------------------------
 
-        new_out = make_row(
-            employee_details,
-            "OUT",
-            shift_end_dt
-        )
+	if count % 2 == 1:
 
-        employee_details.append(new_in)
-        employee_details.append(new_out)
+		employee_details.append(
+			make_row(employee_details, "OUT", shift_end_dt)
+		)
 
-    # -----------------------------------------
-    # Final sorting
-    # -----------------------------------------
+	else:
 
-    employee_details.sort(
-        key=lambda x: get_datetime(x["time"])
-    )
+		employee_details.append(
+			make_row(employee_details, "IN", add_to_date(last_dt))
+			# make_row(employee_details, "IN", add_to_date(last_dt, minutes=1))
+		)
 
-    return employee_details
+		employee_details.append(
+			make_row(employee_details, "OUT", shift_end_dt)
+		)
 
+	return employee_details
 
 
 def make_row(employee_details, punch_type, dt):
@@ -658,8 +702,7 @@ def process_attendance(docname):
 						)
 
 		frappe.db.commit()
-		
-		
+
 @frappe.whitelist()
 def enqueue_modify_checkin(docname):
 
@@ -817,12 +860,15 @@ def get_employee_shift(employee, for_date=None):
 
 	for_date = getdate(for_date)
 
+	# =====================================================
 	# Fetch active shift assignment
 	#
 	# Conditions:
 	# 1. start_date <= selected date
-	# 2. end_date is blank OR
+	# 2. end_date is blank
+	#    OR
 	# 3. end_date exists
+	# =====================================================
 	shift = frappe.db.get_all(
 		"Shift Assignment",
 		filters={
@@ -837,8 +883,8 @@ def get_employee_shift(employee, for_date=None):
 			{"end_date": ("is", "set")}
 		],
 		fields=["shift_type as default_shift","employee as name"]
-	)               
-
+	)
+	
 	# =====================================================
 	# If valid shift assignment exists,
 	# return assigned shift
@@ -849,7 +895,7 @@ def get_employee_shift(employee, for_date=None):
 	# =====================================================
 	# Fallback to Employee default shift
 	# when no Shift Assignment exists
-	# ====================================================
+	# =====================================================
 	return frappe.db.get_all(
 		"Employee",
 		filters={

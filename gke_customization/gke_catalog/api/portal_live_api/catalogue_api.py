@@ -53,7 +53,7 @@ def catalogue_data(selectedSubcategory=None, itemCategory=None, itemCode=None, m
     where_clause += " AND bom.bom_type = 'Finish Goods'"
 
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
 
@@ -300,13 +300,13 @@ def customer_wise_item(selectedSubcategory, customer = None, user = None,  metal
     if metalType == 'Silver':
         where_clause = where_clause + f" AND bom.metal_type = '{metalType}' AND (bom.bom_type = 'Finish Goods'  OR bom.bom_type = 'Template') "
     if customer:
-        where_clause = where_clause + f" AND tcm.customer = '{customer}' "
+        where_clause = where_clause + f" AND tcm.customer = {frappe.db.escape(customer, percent=False)} "
 
     if user:
-        where_clause = where_clause + f" AND icm.user = '{user}' "
+        where_clause = where_clause + f" AND icm.user = {frappe.db.escape(user, percent=False)} "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
     
@@ -1971,7 +1971,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
         where_clause = where_clause + f" AND bom.metal_type = '{metalType}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
     # if customer:
@@ -2085,7 +2085,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
                 item.item_name = idf.parent
                 
             INNER JOIN `tabCataloge Master` AS CT
-                ON CT.customer = '{customer}'
+                ON CT.customer = {frappe.db.escape(customer, percent=False)}
 
             INNER JOIN `tabCataloge Item Details` AS cm
                 ON cm.parent = CT.name
@@ -2184,7 +2184,10 @@ def get_catalogue_collection_details(customers, collection=None, username=None):
                 row["custom_catalogue_image"] = img.get("custom_catalogue_image")
                 row["custom_silver_image"] = img.get("custom_silver_image")
 
-    return data
+    # return data
+    secure = SecureJSON()
+    enc_data = secure.encrypt(data)
+    return enc_data
 
 
 def get_data_for_multiple_customer_collections_details(catalogue_list, collection=None):
@@ -2228,9 +2231,9 @@ def get_data_for_multiple_customer_collections_details(catalogue_list, collectio
     #     final_data
     # ) 
     
-    # return enc_data
+    return final_data #mansi 25-11-2026
 
-    return final_data
+    # return final_data
 
 
 @frappe.whitelist()
@@ -2248,7 +2251,7 @@ def add_item_in_folder(status=None, name=None, item=None, customer=None):
         where_clause = where_clause + f" AND item.item_subcategory = '{selectedSubcategory}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' " 
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} " 
 
     db_data = frappe.db.sql(
         f""" SELECT
@@ -3443,7 +3446,10 @@ def get_item_of_customer_by_user(customer):
         row["alphabetnumber"] = row.get("alphabetnumber") or None
         row["religious"]    = row.get("religious") or None
 
-    return items
+    # return items
+    secure = SecureJSON()
+    enc_data = secure.encrypt(items)
+    return enc_data
 
 
 
@@ -3565,7 +3571,7 @@ def get_customer_wishlist_items(customer=None):
     """
 
     if customer:
-        where_clause += f" AND tcm.customer = '{customer}' "
+        where_clause += f" AND tcm.customer = {frappe.db.escape(customer, percent=False)} "
     # if user:
     #     where_clause += f" AND icm.user = '{user}' "
 

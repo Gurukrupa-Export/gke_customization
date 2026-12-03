@@ -62,7 +62,7 @@ def catalogue_data(selectedSubcategory=None, itemCategory=None, itemCode=None, m
     where_clause += " AND bom.bom_type = 'Finish Goods'"
 
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
         
@@ -668,18 +668,18 @@ def customer_wise_item(selectedSubcategory=None, customer=None, user=None, metal
     if metalType:
         where_clause += f" AND bom.metal_type = '{metalType}' "
     if customer:
-        where_clause += f" AND tcm.customer = '{customer}' "
+        where_clause += f" AND tcm.customer = {frappe.db.escape(customer, percent=False)} "
         allow_excel_permission = frappe.db.get_value(
             "Cataloge Master", {"customer": customer}, "allow_excel_permission"
         ) or 0
     if user:
-        where_clause += f" AND icm.user = '{user}' "
+        where_clause += f" AND icm.user = {frappe.db.escape(user, percent=False)} "
     if itemCode:
-        where_clause += f" AND item.item_code = '{itemCode}' "
+        where_clause += f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause += f" AND item.item_category = '{itemCategory}' "
 
-    customer_join = f"AND tcm.customer = '{customer}'" if customer else ""
+    customer_join = f"AND tcm.customer = {frappe.db.escape(customer, percent=False)}" if customer else ""
 
     values = {}
 
@@ -906,7 +906,7 @@ def customer_wise_item(selectedSubcategory=None, customer=None, user=None, metal
 
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_customer_wishlist_items(customer=None, user_type=None, user=None):
     
     if user_type == "customer":
@@ -924,9 +924,9 @@ def get_customer_wishlist_items(customer=None, user_type=None, user=None):
     """
 
     if customer:
-        where_clause += f" AND tcm.customer = '{customer}' "
+        where_clause += f" AND tcm.customer = {frappe.db.escape(customer, percent=False)} "
     if user:
-        where_clause += f" AND tcm.user = '{user}' "
+        where_clause += f" AND tcm.user = {frappe.db.escape(user, percent=False)} "
 
     # frappe.throw(where_clause)
 
@@ -2826,7 +2826,7 @@ def get_customers_attribute_data(customer):
     }
 
 @frappe.whitelist()
-def get_selected_item_for_customer_by_user(items, customers):
+def get_selected_item_for_customer_by_user1(items, customers):
     """
     Save selected items to 'Cataloge Master' for one or more customers.
     Supports trending value updates item added by user to the customer.
@@ -2982,7 +2982,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
         where_clause = where_clause + f" AND bom.metal_type = '{metalType}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
     # if customer:
@@ -3096,7 +3096,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
                 item.item_name = idf.parent
                 
             INNER JOIN `tabCataloge Master` AS CT
-                ON CT.customer = '{customer}'
+                ON CT.customer = {frappe.db.escape(customer, percent=False)}
 
             INNER JOIN `tabCataloge Item Details` AS cm
                 ON cm.parent = CT.name
@@ -3120,7 +3120,6 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
     return db_data
     
 @frappe.whitelist()
-# def get_catalogue_collection_details(customers, collection, item_category=None, username=None):
 def get_catalogue_collection_details(customers, collection=None, username=None):
     
     customer_list = []
@@ -3156,7 +3155,41 @@ def get_catalogue_collection_details(customers, collection=None, username=None):
         # item_category=item_category,
         collection=collection
     )
-
+    
+    
+    #mansi 25-11-2026
+    catalogue_names = [c["name"] for c in catalogue_list]
+    
+    if catalogue_names:
+            # child table se items
+            child_filters = {"parent": ["in", catalogue_names]}
+            if collection:
+                child_filters["collection"] = collection
+    
+            child_rows = frappe.get_all(
+                "Catalogue Collection Details",
+                filters=child_filters,
+                fields=["item_code"],
+            )
+            item_codes = list({r["item_code"] for r in child_rows if r.get("item_code")})
+    
+            image_map = {}
+            if item_codes:
+                images = frappe.get_all(
+                    "Item",
+                    filters={"name": ["in", item_codes]},
+                    fields=["name", "custom_catalogue_image", "custom_silver_image"],
+                )
+                image_map = {i["name"]: i for i in images}
+    
+          
+            if isinstance(data, list):
+                for row in data:
+                    img = image_map.get(row.get("item_code"), {})
+                    row["custom_catalogue_image"] = img.get("custom_catalogue_image")
+                    row["custom_silver_image"] = img.get("custom_silver_image")
+    #mansi changes end 25-11-2026
+    
     # frappe.throw(f"hii {data}")
     # return {
         # "success": True,
@@ -3216,7 +3249,7 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
         where_clause = where_clause + f" AND item.item_subcategory = '{selectedSubcategory}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' " 
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} " 
 
     db_data = frappe.db.sql(
         f""" SELECT
@@ -3393,7 +3426,7 @@ def get_selected_item_count_for_customet_wise(customer_id, collection):
         return e
     
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def get_wishlist_item_for_customer_by_user(items, customers, user_type):
     """
     Save selected items to 'Cataloge Master' for one or more customers.
@@ -3428,8 +3461,8 @@ def get_wishlist_item_for_customer_by_user(items, customers, user_type):
             fields=["name"]
         )
         
-
-        user_id = frappe.db.get_list(
+        #mansi changes
+        user_id = frappe.db.get_all(
             "Cataloge Master",
             filters={"user": customer},
             fields=["name"]
@@ -3482,7 +3515,8 @@ def get_wishlist_item_for_customer_by_user(items, customers, user_type):
                 as_per_customized = items_dict.get("as_per_customized")
                 customized_data = items_dict.get("customized_data")
                 status = items_dict.get("status")
-                folder_name = items_dict.get("folder_name")
+                #mansi changes
+                folder_name = items_dict.get("folder_name") or items_dict.get("name")
                 is_duplicate  = items_dict.get("is_duplicate")
                 name = items_dict.get("name")
                 customer_gold = items_dict.get("customer_gold")
@@ -3832,7 +3866,7 @@ def get_wishlist_item_for_customer_by_user(items, customers, user_type):
                 customized_data = items_dict.get("customized_data")
                 status = items_dict.get("status")
                 name = items_dict.get("name")
-                folder_name = items_dict.get("folder_name")
+                folder_name = items_dict.get("folder_name") or items_dict.get("name") #mansi changes
 
                 customer_gold = items_dict.get("customer_gold")
                 customer_diamond = items_dict.get("customer_diamond")
@@ -3956,7 +3990,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
         where_clause = where_clause + f" AND bom.metal_type = '{metalType}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' "
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} "
     if itemCategory:
         where_clause = where_clause + f" AND item.item_category = '{itemCategory}' "
     # if customer:
@@ -4069,7 +4103,7 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
                 item.item_name = idf.parent
                 
             INNER JOIN `tabCataloge Master` AS CT
-                ON CT.customer = '{customer}'
+                ON CT.customer = {frappe.db.escape(customer, percent=False)}
 
             INNER JOIN `tabCataloge Item Details` AS cm
                 ON cm.parent = CT.name
@@ -4091,52 +4125,6 @@ def catalogue_data_with_trending_item(selectedSubcategory, customer, metalType =
     as_dict=True)
 
     return db_data
-    
-@frappe.whitelist()
-# def get_catalogue_collection_details(customers, collection, item_category=None, username=None):
-def get_catalogue_collection_details(customers, collection=None, username=None):
-    
-    customer_list = []
-
-    if customers:
-        if isinstance(customers, str):
-            try:
-                customer_list = json.loads(customers)
-            except Exception:
-                customer_list = [customers]
-        else:
-            customer_list = customers
-    
-    elif username:
-        user_customers = frappe.db.sql("""
-            SELECT parent AS customer
-            FROM `tabCustomer Representatives`
-            WHERE user_id = %s
-        """, (username,), as_dict=True)
-        customer_list = [row["customer"] for row in user_customers]
-
-    if not customer_list:
-        return {"success": False, "message": "No customers found"}
-
-    catalogue_list = frappe.get_all(
-        "Cataloge Master",
-        filters={"customer": ["in", customer_list]},
-        fields=["name"],
-    )
-
-    data = get_data_for_multiple_customer_collections_details(
-        catalogue_list=catalogue_list,
-        # item_category=item_category,
-        collection=collection
-    )
-
-    # frappe.throw(f"hii {data}")
-    # return {
-        # "success": True,
-        # "data": data,
-    # }
-    return data
-
 
 # def get_data_for_multiple_customer_collections_details(catalogue_list, item_category=None, collection=None):
 def get_data_for_multiple_customer_collections_details(catalogue_list, collection=None):
@@ -4188,7 +4176,7 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
         where_clause = where_clause + f" AND item.item_subcategory = '{selectedSubcategory}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' " 
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} " 
 
     db_data = frappe.db.sql(
         f""" SELECT
@@ -4879,7 +4867,8 @@ def add_item_in_folder(status=None, name=None, item=None, customer=None):
         frappe.throw("Customer is required")
 
     # Only required for ADD and REMOVE
-    if status in ["ADD", "REMOVE"] and not item:
+    #mansi changes
+    if status in ["ADD", "REMOVE", "DELETE"] and not name:
         frappe.throw("Item list is required")
 
     # Convert JSON string to list safely
@@ -4898,8 +4887,10 @@ def add_item_in_folder(status=None, name=None, item=None, customer=None):
         FROM `tabCataloge Master` AS ctm
         LEFT JOIN `tabCataloge Item Details` AS citm
             ON citm.parent = ctm.name
-        WHERE ctm.customer = %(customer)s
+        # WHERE ctm.customer = %(customer)s
+        WHERE (ctm.customer = %(customer)s OR ctm.user = %(customer)s)
     """
+    #mansi changes
 
     # Add condition only for ADD and REMOVE
     if status in ["ADD", "REMOVE"]:
@@ -5217,23 +5208,7 @@ def get_item_of_customer_by_user(customer):
 
             bom.name AS bom_name,
             bom.sub_setting_type1,
-            idf.company,
-            tci.trending,
-            tci.name as catalog_item_details_name,
-            {wishlist_case},
-            item.creation,
-            item.item_code,
-            item.item_category,
-            item.image,
-            item.sketch_image,
-            item.custom_catalogue_image,
-            item.front_view AS cad_image,
-            CASE
-                WHEN item.front_view = item.image THEN 'CAD Image'
-                ELSE 'FG Image'
-            END AS image_remark,
-            item.item_subcategory,
-            item.stylebio,
+            i.custom_catalogue_image,
             bom.tag_no,
             bom.diamond_quality,
             FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
@@ -6387,6 +6362,8 @@ def global_search(query=None, customer=None, user=None):
                 ON item.item_name = idf.parent
             WHERE
                 idf.company = 'Gurukrupa Export Private Limited'
+                AND item.item_group != 'Design DNU'
+                AND item.disabled = 0 #bhavika 25-11-2026
                 AND bom.name IS NOT NULL
                 AND (
                     item.item_code LIKE %(like_query)s
@@ -6459,6 +6436,7 @@ def global_search(query=None, customer=None, user=None):
                 AND idf.company = 'Gurukrupa Export Private Limited'
             WHERE
                 item.item_group != 'Design DNU'
+                AND item.disabled = 0 #bhavika 25-11-2026
                 AND (
                     item.item_code LIKE %(like_query)s
                     OR item.item_category LIKE %(like_query)s

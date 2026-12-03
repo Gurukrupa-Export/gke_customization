@@ -1,9 +1,11 @@
 # Copyright (c) 2026, Gurukrupa Export and contributors
 # For license information, please see license.txt
 
+import json
+
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, getdate, nowdate
+from frappe.utils import add_days, cint, flt, getdate, nowdate
 
 # ---------------------------------------------------------------------------
 # Per-user tab access for the CAD Dashboard's setting-type tabs (All / Open
@@ -27,56 +29,40 @@ TAB_ACCESS_MAP = {
 ROLE_TAB_ACCESS = {
 	"System Manager": set(ALL_TABS),
 	"Computer Aided Designer - ST - GE": set(ALL_TABS),
-	"Designer": set(ALL_TABS),
-	"CAD Hod": set(ALL_TABS),
 	"Coordinator - ST - GE": set(ALL_TABS),
 }
+# "Designer" and "CAD Hod" are deliberately NOT in here. "CAD Hod" is assigned
+# far too broadly (~130 users, many of them plain designers, not just actual
+# department heads) to treat holding it as "this user should see every tab".
+# "Designer" is excluded on principle, not just because it's unreachable today
+# via the step-3 branch below (`_manager_tab_access`) - a Designer should never
+# get a blanket ALL_TABS grant straight from their role; any full access has
+# to come from TAB_ACCESS_MAP or from inheriting an actual manager's tabs.
+# Data-scope exemption (`DESIGNER_SCOPE_EXEMPT_ROLES` below) is a separate
+# concern and is unaffected by either exclusion.
 
 
-def _tab_key_for_order_row(setting_type, sub_setting_type1):
-	"""Classify one order's actual setting type into a tab key, or None if it
-	doesn't belong to any tab (blank/unrecognized setting_type) - used to
-	build a Designer's dynamic tab set from their real assignments, as
-	opposed to `_tab_key_for_filters` which classifies a requested filter."""
-	if sub_setting_type1 == "Close-Open Setting":
-		return "close_open_setting"
-	if setting_type == "Open":
-		return "open_setting"
-	if setting_type == "Nova Glow":
-		return "nova_glow"
-	return None
-
-
-def _dynamic_designer_tabs(user):
-	"""A plain Designer-role user's tabs aren't a static grant - they're
-	whichever setting type(s) that designer actually has CAD orders assigned
-	to. A designer who has only ever been assigned Open Setting work sees
-	just the Open tab; one assigned both Open and Close-Open work sees both
-	(plus the derived All tab via `_derived_all_combo`). No Employee match or
-	no assignments at all -> no tabs, same as anyone else granted nothing.
+def _manager_tab_access(user):
+	"""A plain Designer-role user gets the same tab access as whoever they
+	report to (Employee.reports_to), not a grant of their own - they still
+	only ever see their own data (`_designer_scope_for_session` /
+	`_scope_assignments` enforce that separately). No Employee match, no
+	manager set, or the manager resolves back to the same user -> no tabs,
+	same as anyone else granted nothing.
 	"""
 	employee = frappe.db.get_value("Employee", {"user_id": user}, "name")
 	if not employee:
 		return set()
 
-	rows = frappe.db.sql(
-		"""
-		SELECT DISTINCT o.setting_type, o.sub_setting_type1
-		FROM `tabOrder` o
-		JOIN `tabDesigner Assignment - CAD` da ON da.parent = o.name
-		WHERE da.designer = %(employee)s
-			AND da.parentfield = 'designer_assignment'
-			AND o.bom_or_cad = 'CAD'
-			AND o.docstatus != 2
-		""",
-		{"employee": employee},
-		as_dict=True,
-	)
-	return {
-		tab_key
-		for row in rows
-		if (tab_key := _tab_key_for_order_row(row.setting_type, row.sub_setting_type1))
-	}
+	manager_employee = frappe.db.get_value("Employee", employee, "reports_to")
+	if not manager_employee:
+		return set()
+
+	manager_user = frappe.db.get_value("Employee", manager_employee, "user_id")
+	if not manager_user or manager_user == user:
+		return set()
+
+	return _allowed_tabs(manager_user)
 
 
 def _allowed_tabs(user):
@@ -86,10 +72,10 @@ def _allowed_tabs(user):
 	   (this overrides role-based access, so e.g. a CAD Hod listed with only
 	   "nova_glow" does NOT also inherit the CAD Hod role's all-tabs access).
 	3. A user whose only tab-granting role is plain "Designer" (no other role
-	   from ROLE_TAB_ACCESS, e.g. CAD Hod/Coordinator, which stay full-access
-	   management views) -> tabs derived from their actual assignments
-	   instead of the static ALL_TABS a Designer would otherwise get, so they
-	   only see tabs for setting types they've actually been assigned.
+	   from ROLE_TAB_ACCESS, e.g. Coordinator - ST - GE, which stays a
+	   full-access management view) -> the same tabs as their manager (Employee.reports_to),
+	   instead of the static ALL_TABS a Designer would otherwise get - they
+	   still only ever see their own data via `_designer_scope_for_session`.
 	4. Everyone else -> union of the tabs granted by their roles.
 	"""
 	if user == "Administrator":
@@ -102,8 +88,8 @@ def _allowed_tabs(user):
 	if user in TAB_ACCESS_MAP:
 		return set(TAB_ACCESS_MAP[user])
 
-	if "Designer" in roles and not (roles & (set(ROLE_TAB_ACCESS) - {"Designer"})):
-		return _dynamic_designer_tabs(user)
+	if "Designer" in roles and not (roles & set(ROLE_TAB_ACCESS)):
+		return _manager_tab_access(user)
 
 	allowed = set()
 	for role in roles:
@@ -461,6 +447,20 @@ def _scope_tabs_condition(scope_tabs):
 	return "(" + " OR ".join(conditions) + ")", params
 
 
+def _as_list(value):
+	"""Filters may arrive as a single value, a JSON array string or a list."""
+	if not value:
+		return []
+	if isinstance(value, str):
+		try:
+			value = json.loads(value)
+		except ValueError:
+			return [value]
+	if isinstance(value, (list, tuple)):
+		return [v for v in value if v]
+	return [value]
+
+
 def _build_extra_filter(
 	designer=None,
 	from_date=None,
@@ -473,6 +473,9 @@ def _build_extra_filter(
 	department=None,
 	assigned_to=None,
 	scope_tabs=None,
+	workflow_state=None,
+	setting=None,
+	date_basis=None,
 ):
 	conditions = []
 	params = {}
@@ -480,37 +483,91 @@ def _build_extra_filter(
 		scope_sql, scope_params = _scope_tabs_condition(scope_tabs)
 		conditions.append(scope_sql)
 		params.update(scope_params)
-	if designer:
+	designers = _as_list(designer)
+	if designers:
 		conditions.append(
 			"EXISTS (SELECT 1 FROM `tabDesigner Assignment - CAD` da "
 			"WHERE da.parent = o.name AND da.parentfield = 'designer_assignment' "
-			"AND da.designer = %(designer)s)"
+			"AND da.designer IN %(designers)s)"
 		)
-		params["designer"] = designer
-	if assigned_to:
+		params["designers"] = tuple(designers)
+	assignees = _as_list(assigned_to)
+	if assignees:
 		# Standard Frappe "Assigned To" - `_assign` stores a JSON array of user
-		# emails, so this mirrors the same LIKE match the list view/report view
-		# use for their built-in Assigned To filter.
-		conditions.append("o._assign LIKE %(assigned_to)s")
-		params["assigned_to"] = f'%"{assigned_to}"%'
-	if customer:
-		conditions.append("o.customer_code = %(customer)s")
-		params["customer"] = customer
-	if branch:
-		conditions.append("o.branch = %(branch)s")
-		params["branch"] = branch
-	if department:
-		conditions.append("o.department = %(department)s")
-		params["department"] = department
-	if from_date:
-		conditions.append("o.order_date >= %(from_date)s")
-		params["from_date"] = getdate(from_date)
-	if to_date:
-		# order_date is a Datetime field - a plain "<= to_date" only matches
-		# midnight of to_date and silently drops every later timestamp that
-		# same day, so use an exclusive bound on the following day instead.
-		conditions.append("o.order_date < %(to_date)s")
-		params["to_date"] = add_days(getdate(to_date), 1)
+		# emails, so this mirrors the same LIKE match the list view uses.
+		likes = []
+		for i, user in enumerate(assignees):
+			likes.append(f"o._assign LIKE %(assigned_to_{i})s")
+			params[f"assigned_to_{i}"] = f'%"{user}"%'
+		conditions.append("(" + " OR ".join(likes) + ")")
+	for key, column, value in (
+		("workflow_states", "workflow_state", workflow_state),
+		("customers", "customer_code", customer),
+		("branches", "branch", branch),
+		("departments", "department", department),
+	):
+		values = _as_list(value)
+		if values:
+			conditions.append(f"o.{column} IN %({key})s")
+			params[key] = tuple(values)
+	if date_basis == "completed":
+		# Orders that were ever moved to "Approved" (the point at which an
+		# order counts as Completed on this page) - read from the Version log,
+		# so an order still qualifies after it moves on to a later status.
+		# from/to then bound the date of that transition, not the order date.
+		completed_sql = (
+			"EXISTS (SELECT 1 FROM `tabVersion` v WHERE v.ref_doctype = 'Order' "
+			"AND v.docname = o.name "
+			"AND v.data REGEXP %(completed_pattern)s"
+		)
+		params["completed_pattern"] = '[[]"workflow_state", ?"[^"]*", ?"Approved"[]]'
+		if from_date:
+			completed_sql += " AND v.creation >= %(from_date)s"
+			params["from_date"] = getdate(from_date)
+		if to_date:
+			completed_sql += " AND v.creation < %(to_date)s"
+			params["to_date"] = add_days(getdate(to_date), 1)
+		completed_sql += ")"
+		# Safety net: an order that is *currently* Approved / past Approved and
+		# was ordered inside the range always counts, even if its Version log
+		# has no "-> Approved" row (bulk/patched/skipped transitions). This
+		# guarantees the Completed basis is never lower than the Order basis.
+		known_states = tuple(
+			st for bucket, states in BUCKET_STATES.items() if bucket != "approved" for st in states
+		)
+		fallback_sql = "(o.workflow_state NOT IN %(known_non_completed_states)s"
+		params["known_non_completed_states"] = known_states
+		if from_date:
+			fallback_sql += " AND o.order_date >= %(from_date)s"
+			params["from_date"] = getdate(from_date)
+		if to_date:
+			fallback_sql += " AND o.order_date < %(fb_to_date)s"
+			params["fb_to_date"] = add_days(getdate(to_date), 1)
+		fallback_sql += ")"
+		conditions.append(f"({completed_sql} OR {fallback_sql})")
+	else:
+		if from_date:
+			conditions.append("o.order_date >= %(from_date)s")
+			params["from_date"] = getdate(from_date)
+		if to_date:
+			# order_date is a Datetime field - a plain "<= to_date" only matches
+			# midnight of to_date and silently drops every later timestamp that
+			# same day, so use an exclusive bound on the following day instead.
+			conditions.append("o.order_date < %(to_date)s")
+			params["to_date"] = add_days(getdate(to_date), 1)
+	# "Setting" filter: pick one or more of the page's setting tabs.
+	picked = set(_as_list(setting)) & SUB_TABS
+	if picked:
+		allowed = _allowed_tabs(frappe.session.user)
+		if "all" not in allowed:
+			picked &= allowed
+		# Nothing permitted -> match nothing rather than leak other tabs.
+		if picked:
+			picked_sql, picked_params = _scope_tabs_condition(picked)
+			conditions.append(picked_sql)
+			params.update(picked_params)
+		else:
+			conditions.append("1 = 0")
 	if setting_type:
 		conditions.append("o.setting_type = %(setting_type)s")
 		params["setting_type"] = setting_type
@@ -523,9 +580,10 @@ def _build_extra_filter(
 				"(o.sub_setting_type1 IS NULL OR o.sub_setting_type1 != %(exclude_close_open)s)"
 			)
 			params["exclude_close_open"] = "Close-Open Setting"
-	if category:
-		conditions.append("o.category = %(category)s")
-		params["category"] = category
+	categories = _as_list(category)
+	if categories:
+		conditions.append("o.category IN %(categories)s")
+		params["categories"] = tuple(categories)
 	if sub_setting_type1:
 		conditions.append("o.sub_setting_type1 = %(sub_setting_type1)s")
 		params["sub_setting_type1"] = sub_setting_type1
@@ -546,6 +604,9 @@ def _fetch_filtered_rows(
 	department=None,
 	assigned_to=None,
 	scope_tabs=None,
+	workflow_state=None,
+	setting=None,
+	date_basis=None,
 ):
 	extra_filter, extra_params = _build_extra_filter(
 		designer=designer,
@@ -559,6 +620,9 @@ def _fetch_filtered_rows(
 		department=department,
 		assigned_to=assigned_to,
 		scope_tabs=scope_tabs,
+		workflow_state=workflow_state,
+		setting=setting,
+		date_basis=date_basis,
 	)
 	params = {"company": company, **extra_params}
 	return frappe.db.sql(
@@ -742,6 +806,34 @@ def _build_matrix(source_rows, row_keys_fn, column_keys_fn, risk_of):
 
 
 @frappe.whitelist()
+def get_workflow_states():
+	"""Distinct workflow states present on CAD orders, for the page's filter."""
+	return frappe.db.sql_list(
+		"""
+		SELECT DISTINCT workflow_state FROM `tabOrder`
+		WHERE bom_or_cad = 'CAD' AND docstatus != 2
+			AND workflow_state IS NOT NULL AND workflow_state != ''
+		ORDER BY workflow_state
+		"""
+	)
+
+
+@frappe.whitelist()
+def get_order_branches(txt=None):
+	"""Distinct Order.branch values on CAD orders, for the page's Branch filter."""
+	return frappe.db.sql_list(
+		"""
+		SELECT DISTINCT branch FROM `tabOrder`
+		WHERE bom_or_cad = 'CAD' AND docstatus != 2
+			AND branch IS NOT NULL AND branch != ''
+			AND branch LIKE %(txt)s
+		ORDER BY branch
+		""",
+		{"txt": f"%{txt or ''}%"},
+	)
+
+
+@frappe.whitelist()
 def get_dashboard_data(
 	company=None,
 	due_soon_days=2,
@@ -757,6 +849,9 @@ def get_dashboard_data(
 	branch=None,
 	department=None,
 	assigned_to=None,
+	workflow_state=None,
+	setting=None,
+	date_basis=None,
 ):
 	if not company:
 		frappe.throw(_("Please select a Company"))
@@ -784,6 +879,9 @@ def get_dashboard_data(
 		department=department,
 		assigned_to=assigned_to,
 		scope_tabs=scope_tabs,
+		workflow_state=workflow_state,
+		setting=setting,
+		date_basis=date_basis,
 	)
 	assignments_by_order = _fetch_assignments_by_order([row.name for row in rows])
 	assignments_by_order = _scope_assignments(assignments_by_order, designer_scope)
@@ -994,6 +1092,9 @@ def get_segment_orders(
 	branch=None,
 	department=None,
 	assigned_to=None,
+	workflow_state=None,
+	setting=None,
+	date_basis=None,
 ):
 	"""Resolve the order names behind exactly one displayed number.
 
@@ -1031,6 +1132,9 @@ def get_segment_orders(
 		department=department,
 		assigned_to=assigned_to,
 		scope_tabs=scope_tabs,
+		workflow_state=workflow_state,
+		setting=setting,
+		date_basis=date_basis,
 	)
 
 	if seg_type == "total":
@@ -1167,6 +1271,9 @@ def get_designer_status_breakdown(
 	branch=None,
 	department=None,
 	assigned_to=None,
+	workflow_state=None,
+	setting=None,
+	date_basis=None,
 ):
 	"""Status-bucket counts behind one designer's "in progress" number.
 
@@ -1195,6 +1302,9 @@ def get_designer_status_breakdown(
 		department=department,
 		assigned_to=assigned_to,
 		scope_tabs=scope_tabs,
+		workflow_state=workflow_state,
+		setting=setting,
+		date_basis=date_basis,
 	)
 	assignments_by_order = _fetch_assignments_by_order([row.name for row in rows])
 	assignments_by_order = _scope_assignments(assignments_by_order, designer_scope)
@@ -1214,6 +1324,56 @@ def get_designer_status_breakdown(
 		for bucket in STATUS_ROW_ORDER
 		if bucket in counts
 	]
+
+
+@frappe.whitelist()
+def get_order_cad_hours(order_names):
+	"""Total "CAD Designing" hours per Order, summed from the time_logs of every
+	(non-cancelled) Timesheet linked to that Order. Used by the order-list popup
+	for its "Time taken" column. Returns {order_name: hours}."""
+	order_names = _as_list(order_names)
+	if not order_names:
+		return {}
+	rows = frappe.db.sql(
+		"""
+		SELECT t.`order` AS order_name, SUM(td.hours) AS hours
+		FROM `tabTimesheet` t
+		JOIN `tabTimesheet Detail` td ON td.parent = t.name AND td.parenttype = 'Timesheet'
+		WHERE t.docstatus < 2
+		  AND t.`order` IN %(orders)s
+		  AND td.activity_type = 'CAD Designing'
+		GROUP BY t.`order`
+		""",
+		{"orders": tuple(order_names)},
+		as_dict=True,
+	)
+	return {r.order_name: flt(r.hours) for r in rows}
+
+
+@frappe.whitelist()
+def get_order_qc_hours(order_names):
+	"""Elapsed hours from Order.order_date to the first "QC Activity" time log's
+	to_time on any (non-cancelled) Timesheet linked to the Order. Used by the
+	order-list popup's "Order to QC Time" column. Returns {order_name: hours}."""
+	order_names = _as_list(order_names)
+	if not order_names:
+		return {}
+	rows = frappe.db.sql(
+		"""
+		SELECT o.name AS order_name,
+		       TIMESTAMPDIFF(SECOND, o.order_date, MIN(td.to_time)) / 3600 AS hours
+		FROM `tabOrder` o
+		JOIN `tabTimesheet` t ON t.`order` = o.name AND t.docstatus < 2
+		JOIN `tabTimesheet Detail` td ON td.parent = t.name AND td.parenttype = 'Timesheet'
+		WHERE o.name IN %(orders)s
+		  AND td.activity_type = 'QC Activity'
+		  AND td.to_time IS NOT NULL
+		GROUP BY o.name, o.order_date
+		""",
+		{"orders": tuple(order_names)},
+		as_dict=True,
+	)
+	return {r.order_name: flt(r.hours) for r in rows}
 
 
 @frappe.whitelist()

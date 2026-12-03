@@ -5,7 +5,7 @@
 			<span class="caddash__meta-time" data-field="generated-at">--</span>
 		</div>
 		<div class="caddash__filters">
-			<div class="caddash__filter">
+			<div class="caddash__filter" style="display:none">
 				<label>Company</label>
 				<div data-field="company-field"></div>
 			</div>
@@ -33,8 +33,23 @@
 				<label>Assigned To</label>
 				<div data-field="assigned-to-field"></div>
 			</div>
+			<div class="caddash__filter">
+				<label>Status</label>
+				<div data-field="workflow-state-field"></div>
+			</div>
+			<div class="caddash__filter">
+				<label>Setting</label>
+				<div data-field="setting-field"></div>
+			</div>
+			<div class="caddash__filter">
+				<label>Date Basis</label>
+				<select class="caddash__period-select" data-field="date-basis-select">
+					<option value="order">Order</option>
+					<option value="completed">Completed</option>
+				</select>
+			</div>
 			<div class="caddash__filter caddash__filter--daterange">
-				<label>Order Date</label>
+				<label>Date</label>
 				<div data-field="daterange-field"></div>
 			</div>
 			<div class="caddash__filter">
@@ -46,6 +61,7 @@
 					<option value="current_week">Current Week</option>
 					<option value="this_month">This Month</option>
 					<option value="last_month">Last Month</option>
+					<option value="current_fiscal_year">Current Fiscal Year</option>
 				</select>
 			</div>
 			<button type="button" class="caddash__clear-filters" data-field="clear-filters" title="Clear Filter">
