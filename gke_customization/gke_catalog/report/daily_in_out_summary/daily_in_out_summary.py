@@ -7,6 +7,9 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, get_first_day, getdate, nowdate
 
+# Billing-wise summary is hidden for now. Set to True to show it again.
+SHOW_BILLING_SUMMARY = False
+
 ITEM_LIKE_CONDITIONS = "(item_code LIKE 'D-Polished%%' OR item_code LIKE 'D-LGD%%')"
 
 
@@ -107,7 +110,8 @@ def get_summary(company=None):
 		summary[key]["from_date"] = from_date
 		summary[key]["to_date"] = to_date
 
-	summary["today"].update(get_billing_summary(company))
+	if SHOW_BILLING_SUMMARY:
+		summary["today"].update(get_billing_summary(company))
 
 	return summary
 
@@ -471,6 +475,8 @@ BILLING_TABLES = [
 
 
 def build_billing_tables_html(summary):
+	if not SHOW_BILLING_SUMMARY:
+		return ""
 	row = summary.get("today") or {}
 	rows = ""
 	for title, qty_key, val_key in BILLING_TABLES:
@@ -584,7 +590,8 @@ def get_mail_summary(company, as_on_date):
 		summary[key]["from_date"] = from_date
 		summary[key]["to_date"] = to_date
 
-	summary["today"].update(get_billing_summary(company))
+	if SHOW_BILLING_SUMMARY:
+		summary["today"].update(get_billing_summary(company))
 
 	return summary
 
@@ -598,7 +605,7 @@ def send_summary_mail(recipients, as_on_date=None, company=None):
 	summary = get_mail_summary(company, as_on_date)
 
 	sender_id = frappe.db.get_value("Biometric Settings", "Biometric Settings", "auto_mail_id") or "alerts@gkexport.com"
-	cc = ["ishika_r@sgdiam.com", "bhavesh_j@sgdiam.com"]
+	cc = ["ishika_r@sgdiam.com", "bhavesh_j@sgdiam.com", "twinkal_patel@sgdiam.com", "vinay_mehta@sgdiam.com"]
 
 	frappe.sendmail(
 		recipients=recipients,
