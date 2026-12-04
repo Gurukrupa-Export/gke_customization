@@ -1,27 +1,23 @@
-import frappe
-from frappe import _
 import json
-import openpyxl
-from io import BytesIO
 import math
-from frappe.utils import getdate, add_days
-from frappe.utils.xlsxutils import read_xlsx_file_from_attached_file
-from frappe.utils.file_manager import get_file_path
-from frappe.utils import flt
-from frappe.utils import get_datetime
 from collections import defaultdict
-import calendar
-from frappe.utils import getdate, get_first_day, get_first_day, get_last_day
-from datetime import timedelta, datetime
+from datetime import timedelta
+
+import frappe
+import openpyxl
+from frappe import _
+from frappe.utils import add_days, flt, get_datetime, getdate
+from frappe.utils.file_manager import get_file_path
+
+PIECE_WORK = "piecework"
+
 
 def set_shift_details(employee, from_date):
-    # frappe.throw(f"{employee} {from_date}")
     if not from_date:
         return
 
     matched_shift = None
 
-    # Case 1: Get Shift Assignment
     shift_assignments = frappe.get_all(
         "Shift Assignment",
         filters={
@@ -34,94 +30,72 @@ def set_shift_details(employee, from_date):
     )
 
     for shift in shift_assignments:
-
-        # If end_date exists
         if shift.end_date:
             if shift.start_date <= from_date <= shift.end_date:
                 matched_shift = shift
                 break
+        elif from_date >= shift.start_date:
+            matched_shift = shift
+            break
 
-        # Open shift assignment
-        else:
-            if from_date >= shift.start_date:
-                matched_shift = shift
-                break
-
-    # Apply matched shift
     if matched_shift:
         return apply_shift_time(matched_shift.shift_type)
 
-    # Case 2: fallback to Employee default_shift
-    default_shift = frappe.db.get_value(
-        "Employee",
-         employee,
-        "default_shift"
-    )
+    default_shift = frappe.db.get_value("Employee", employee, "default_shift")
 
     if default_shift:
         return apply_shift_time(default_shift)
-    frappe.throw(f"No Shift Assignment or Default Shift {default_shift} found {employee} ")
+
+    frappe.throw(
+        _("No Shift Assignment or Default Shift found for Employee {0}").format(
+            employee
+        )
+    )
+
 
 @frappe.whitelist()
-def check_employee_active_validation_based_on_doj(employees):
-
-    # JS se aane wali JSON string ko list me convert karo
+def check_employee_active_validation_based_on_doj(employees, from_date=None):
+    """Return warnings for employees relieved before From Date. Never blocks the form."""
     if isinstance(employees, str):
         employees = frappe.parse_json(employees)
 
-    if not employees:
-        return True
+    if not employees or not from_date:
+        return []
 
+    employee_ids = []
     for row in employees:
+        employee = row.get("employee") if isinstance(row, dict) else row
+        if employee:
+            employee_ids.append(employee)
 
-        # Agar row dict hai: {"employee": "EMP-0001"}
-        if isinstance(row, dict):
-            emp = row.get("employee")
+    if not employee_ids:
+        return []
 
-        # Agar row direct string hai: "EMP-0001"
-        else:
-            emp = row
+    from_date = getdate(from_date)
+    relieved_employees = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", employee_ids], "relieving_date": ["<", from_date]},
+        fields=["name", "employee_name", "relieving_date"],
+    )
 
-        if not emp:
-            continue
-
-        employee_details = frappe.db.get_value(
-            "Employee",
-            emp,
-            ["employee_name", "relieving_date", "status"],
-            as_dict=True
+    return [
+        _(
+            "Employee {0} ({1}) was relieved on {2}, before From Date. No attendance will be adjusted."
+        ).format(
+            frappe.bold(employee.employee_name),
+            employee.name,
+            frappe.format(employee.relieving_date, "Date"),
         )
+        for employee in relieved_employees
+    ]
 
-        if not employee_details:
-            continue
-
-        if (
-            employee_details.relieving_date
-            and employee_details.status == "Active"
-        ):
-            frappe.throw(
-                f"""
-                Employee <b>{employee_details.employee_name}</b> ({emp})
-                has a Relieving Date
-                <b>{frappe.format(employee_details.relieving_date)}</b>
-                but the employee status is still <b>Active</b>.
-                Please mark the employee as <b>Inactive</b> before proceeding.
-                """
-            )
-
-    return True
 
 def apply_shift_time(shift_type):
-
     shift = frappe.db.get_value(
-        "Shift Type",
-        shift_type,
-        ["start_time", "end_time"],
-        as_dict=True
+        "Shift Type", shift_type, ["start_time", "end_time"], as_dict=True
     )
 
     if shift:
-
         start_time = shift.start_time
         end_time = shift.end_time
 
@@ -131,153 +105,313 @@ def apply_shift_time(shift_type):
             "shift": shift_type,
             "in_time": start_time,
             "out_time": end_time,
-            "total_hours": total_hours.total_seconds() / 3600
+            "total_hours": total_hours.total_seconds() / 3600,
         }
-        
-       
+
+
+def get_employee_details_map(employees):
+    if not employees:
+        return {}
+
+    employee_details = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", list(set(employees))]},
+        fields=[
+            "name",
+            "employee_name",
+            "date_of_joining",
+            "relieving_date",
+            "status",
+            "holiday_list",
+            "employment_type",
+            "ctc",
+            "company",
+        ],
+    )
+    return {details.name: details for details in employee_details}
+
+
+def get_effective_period(employee_details, from_date, to_date):
+    """Clamp the tool period to the employee's Date of Joining and Relieving Date."""
+    start = getdate(from_date)
+    end = getdate(to_date)
+
+    if employee_details.date_of_joining:
+        start = max(start, getdate(employee_details.date_of_joining))
+
+    if employee_details.relieving_date:
+        end = min(end, getdate(employee_details.relieving_date))
+
+    if start > end:
+        return None
+
+    return start, end
+
+
+def get_holiday_map(holiday_lists, from_date, to_date):
+    holiday_map = defaultdict(set)
+    holiday_lists = list(
+        {holiday_list for holiday_list in holiday_lists if holiday_list}
+    )
+
+    if not holiday_lists:
+        return holiday_map
+
+    holidays = frappe.get_all(
+        "Holiday",
+        filters={
+            "parent": ["in", holiday_lists],
+            "holiday_date": ["between", [from_date, to_date]],
+        },
+        fields=["parent", "holiday_date"],
+    )
+
+    for holiday in holidays:
+        holiday_map[holiday.parent].add(getdate(holiday.holiday_date))
+
+    return holiday_map
+
+
+def get_working_dates(start, end, holiday_dates):
+    working_dates = []
+    current_date = start
+
+    while current_date <= end:
+        if current_date not in holiday_dates:
+            working_dates.append(current_date)
+        current_date = add_days(current_date, 1)
+
+    return working_dates
+
+
+def is_piece_work(employment_type):
+    normalised = (employment_type or "").lower().replace(" ", "").replace("-", "")
+    return normalised == PIECE_WORK
+
+
+def validate_employees_for_adjustment(rows, employee_map, from_date, to_date):
+    """Split rows into valid rows and flagged employees with the reason they are blocked."""
+    valid_rows = []
+    flagged = []
+
+    for row in rows:
+        employee = row.get("employee")
+        details = employee_map.get(employee)
+
+        if not details:
+            flagged.append(
+                {
+                    "employee": employee,
+                    "employee_name": "",
+                    "reason": _("Employee not found"),
+                }
+            )
+            continue
+
+        reason = None
+        actual_salary = flt(row.get("actual_salary"), 2)
+        ctc = flt(details.ctc, 2)
+
+        if not is_piece_work(details.employment_type):
+            reason = _("Employment Type is {0}, not Piece Work").format(
+                details.employment_type or _("not set")
+            )
+        elif actual_salary != ctc:
+            reason = _("Actual Salary {0} does not match Employee CTC {1}").format(
+                actual_salary, ctc
+            )
+        elif not get_effective_period(details, from_date, to_date):
+            reason = _(
+                "No working days in the period (Date of Joining {0}, Relieving Date {1})"
+            ).format(
+                frappe.format(details.date_of_joining, "Date"),
+                frappe.format(details.relieving_date, "Date"),
+            )
+
+        if reason:
+            flagged.append(
+                {
+                    "employee": employee,
+                    "employee_name": details.employee_name,
+                    "reason": reason,
+                }
+            )
+        else:
+            valid_rows.append(row)
+
+    return valid_rows, flagged
+
+
+def calculate_payable_days(actual_salary, monthly_salary, calendar_days, shift_hours):
+    per_day_wage = actual_salary / calendar_days if calendar_days else 0
+    adjusted_days = monthly_salary / per_day_wage if per_day_wage else 0
+
+    rounded_days = flt(adjusted_days, 2)
+    fractional_day = rounded_days - math.floor(rounded_days)
+
+    return {
+        "per_day_wage": per_day_wage,
+        "adjusted_days": adjusted_days,
+        "target_days": math.ceil(rounded_days),
+        "fractional_hours": flt(fractional_day * shift_hours, 2),
+        "action": "Checkin Adjustment"
+        if monthly_salary < actual_salary
+        else "Incentive",
+    }
+
+
+def clear_conflicting_records(employee, start, end):
+    """Remove logs on the adjusted dates that would conflict with the regenerated checkins."""
+    log_date_fields = {
+        "Personal Out Log": "date",
+        "OT Log": "attendance_date",
+        "Manual Punch Entry": "date",
+    }
+
+    for doctype, date_field in log_date_fields.items():
+        log_names = frappe.get_all(
+            doctype,
+            filters={"employee": employee, date_field: ["between", [start, end]]},
+            pluck="name",
+        )
+        for log_name in log_names:
+            frappe.delete_doc(doctype, log_name, ignore_permissions=True)
+
+    frappe.db.set_value(
+        "Attendance",
+        {"employee": employee, "attendance_date": ["between", [start, end]]},
+        "overtime_hrs",
+        0,
+    )
+
+
 @frappe.whitelist(allow_guest=True)
 def process_salary_adjustment(docname):
-   
     doc = frappe.get_doc("Attendance Adjustment Tool", docname)
-    
-    # Attachment field se file path lo
-    file_path = doc.records
-    
-    if not file_path:
-        frappe.throw("Please attach an Excel file")
 
-    # Full path banao
-    # file_full_path = frappe.get_site_path(file_path.strip("/"))
-    file_full_path = get_file_path(file_path)
+    if not doc.records:
+        frappe.throw(_("Please attach an Excel file"))
 
+    file_full_path = get_file_path(doc.records)
 
     if not file_full_path:
-        frappe.throw("File not found in request")
+        frappe.throw(_("File not found in request"))
 
-    wb = openpyxl.load_workbook(file_full_path)
-    sheet = wb.active
-
-    data = []
+    sheet = openpyxl.load_workbook(file_full_path).active
     headers = [cell.value for cell in sheet[1]]
 
-    for row in sheet.iter_rows(min_row=2, values_only=True):
-        row_dict = dict(zip(headers, row))
-        data.append(row_dict)
+    data = []
+    for values in sheet.iter_rows(min_row=2, values_only=True):
+        row = dict(zip(headers, values))
+        if row.get("employee"):
+            data.append(row)
+
+    employee_map = get_employee_details_map([row.get("employee") for row in data])
+    valid_rows, flagged = validate_employees_for_adjustment(
+        data, employee_map, doc.from_date, doc.to_date
+    )
+    holiday_map = get_holiday_map(
+        [employee_map[row.get("employee")].holiday_list for row in valid_rows],
+        doc.from_date,
+        doc.to_date,
+    )
 
     review_data = []
-    
-    # frappe.throw(f"len {len(data)} {data}")
-    for row in data:
+    for row in valid_rows:
         employee = row.get("employee")
+        details = employee_map[employee]
         actual_salary = flt(row.get("actual_salary"))
         monthly_salary = flt(row.get("monthly_salary"))
         calendar_days = flt(row.get("calendar_days"))
-        # shift_hours = flt(row.get("shift_hours"))
-        from_date =  doc.from_date
-        to_date = doc.to_date
-        
-        shift_hours = set_shift_details(employee, doc.from_date)
-        
-        shift_hours = float(shift_hours.get("total_hours", 0))
-        # frappe.throw(f"ffffffffffff{shift_hours}")
 
-        # Actual salary = 26000 ,, month salay = 18000 ,, calander_days = 26 ,, shift = 10 hr ,, days = 18, day/wage = 1000
-        
-        # per_day_wage = 26000 / 26 == 1000
-        per_day_wage = actual_salary / calendar_days if calendar_days else 0
-        
-        # adjusted_days = 18000 / 1000 == 18.00
-        adjusted_days = monthly_salary / per_day_wage if per_day_wage else 0
-        
-        # full_days = 18
-        full_days = int(adjusted_days)
-        
-        # fractional_day = 18.00 - 18 = 0.00
-        fractional_day = adjusted_days - full_days
-        
-        # fractional_hours = 0.00 * 10 = 0.00
-        fractional_hours = fractional_day * shift_hours
-        
-        if monthly_salary < actual_salary:
-            action = "Checkin Adjustment"
-            keep_days = round(adjusted_days)
-                                                        
-            remove_days = calendar_days - keep_days                 
-        else:
-            action = "Incentive"    
-            keep_days = calendar_days
-            remove_days = 0
-                            
+        shift_details = set_shift_details(employee, doc.from_date) or {}
+        shift_hours = flt(shift_details.get("total_hours"))
+
+        payable = calculate_payable_days(
+            actual_salary, monthly_salary, calendar_days, shift_hours
+        )
+
+        start, end = get_effective_period(details, doc.from_date, doc.to_date)
+        working_dates = get_working_dates(start, end, holiday_map[details.holiday_list])
+        holidays = (end - start).days + 1 - len(working_dates)
+        present_days = max(payable["target_days"] - holidays, 0)
+
+        remove_days = 0
+        if payable["action"] == "Checkin Adjustment":
+            remove_days = max(len(working_dates) - present_days, 0)
+
         incentive = 0
         if monthly_salary > actual_salary:
-            extra_days = round(adjusted_days) - calendar_days
             incentive = monthly_salary - actual_salary
 
-        review_data.append({
-            "employee": employee, # employee
-            "employee_name": " ".join(
-                filter(None, frappe.get_value("Employee", employee, ["first_name", "middle_name", "last_name"]) or [])
-            ),
-            "per_day_wage": per_day_wage,
-            "adjusted_days": adjusted_days,
-            "full_days": round(float(adjusted_days or 0), 2), # payable_days
-            "calendar_days": calendar_days, # calender_days
-            "fractional_hours": round(float(fractional_hours or 0), 2),
-            # "keep_days": keep_days,
-            "remove_days": remove_days, # difference_days
-            "shift_hours" : shift_hours, # shift_hours
-            "action": action,
-            "monthly_salary": monthly_salary,
-            "actual_salary": actual_salary,
-            "incentive": incentive
-        })
-    
+        review_data.append(
+            {
+                "employee": employee,
+                "employee_name": details.employee_name,
+                "per_day_wage": payable["per_day_wage"],
+                "adjusted_days": payable["adjusted_days"],
+                "full_days": flt(payable["adjusted_days"], 2),
+                "calendar_days": calendar_days,
+                "holidays": holidays,
+                "present_days": present_days,
+                "fractional_hours": payable["fractional_hours"],
+                "remove_days": remove_days,
+                "shift_hours": shift_hours,
+                "action": payable["action"],
+                "monthly_salary": monthly_salary,
+                "actual_salary": actual_salary,
+                "incentive": incentive,
+            }
+        )
 
-    frappe.response["message"] = review_data
+    frappe.response["message"] = {"rows": review_data, "flagged": flagged}
 
 
 @frappe.whitelist(allow_guest=True)
 def proceed_check_in_modify(docname):
-
     doc = frappe.get_doc("Attendance Adjustment Tool", docname)
 
     try:
         from_date = doc.from_date
         to_date = doc.to_date
-        
+
         emp_dates_map = json.loads(doc.date or "{}")
-        
+
         for row in doc.adjustment_details:
-            
             if row.processed != 1:
-                frappe.throw("Please check the 'Proceed' checkbox in Adjustment Details before continuing.")
+                frappe.throw(
+                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
+                )
 
             if not row.processed:
                 continue
-            
+
             monthly_salary = float(row.monthly_salary or 0)
             actual_salary = float(row.actual_salary or 0)
             fractional_hours = float(row.fractional_hours or 0)
-            
+
             action = row.action
             employee = row.employee
 
             shift_hours = set_shift_details(employee, doc.from_date)
-        
-            per_day_wage = actual_salary / float(row.calendar_days) if row.calendar_days and float(row.calendar_days) > 0 else 0
-            
+
+            per_day_wage = (
+                actual_salary / float(row.calendar_days)
+                if row.calendar_days and float(row.calendar_days) > 0
+                else 0
+            )
+
             adjusted_days = monthly_salary / per_day_wage if per_day_wage else 0
 
             # frappe.throw(f"adjusted_days{adjusted_days}")
-            
-            fractional_date = None
-            
-            if monthly_salary < actual_salary and action == "Checkin Adjustment":
 
+            fractional_date = None
+
+            if monthly_salary < actual_salary and action == "Checkin Adjustment":
                 keep_days = round(adjusted_days)
 
                 # 🔹 Employee Shift
-                
+
                 from_dt = get_datetime(from_date)
                 to_dt = get_datetime(to_date).replace(hour=23, minute=59, second=59)
 
@@ -286,44 +420,37 @@ def proceed_check_in_modify(docname):
                     "Employee Checkin",
                     filters={
                         "employee": employee,
-                        "time": ["between", [from_dt, to_dt]]
+                        "time": ["between", [from_dt, to_dt]],
                     },
-                    fields=["name", "employee", "time", "log_type", "attendance"]
+                    fields=["name", "employee", "time", "log_type", "attendance"],
                 )
-                
+
                 employee_check_in = sorted(employee_check_in, key=lambda x: x["time"])
 
                 # holidays dates
 
-                holiday_list = frappe.db.get_value(
-                                    "Employee",
-                                     employee,
-                                     "holiday_list"
-                            )
-                                
+                holiday_list = frappe.db.get_value("Employee", employee, "holiday_list")
+
                 holiday_dates = []
-                                
+
                 if holiday_list:
                     holiday_dates = frappe.get_all(
-                                "Holiday",
-                                 filters={
-                                    "parent": holiday_list,
-                                    "holiday_date": [
-                                    "between",
-                                    [from_date, to_date]
-                                    ]
-                                },
-                        pluck="holiday_date"
+                        "Holiday",
+                        filters={
+                            "parent": holiday_list,
+                            "holiday_date": ["between", [from_date, to_date]],
+                        },
+                        pluck="holiday_date",
                     )
-                                
-                                
+
                 holiday_dates = set([getdate(x) for x in holiday_dates])
 
                 # if employee == "GEPL - 00209":
-                #     frappe.throw(f"holiday_dates{holiday_dates},  {sorted(date_map.keys())[:keep_days]}")           
-                          
+                #     frappe.throw(f"holiday_dates{holiday_dates},  {sorted(date_map.keys())[:keep_days]}")
+
                 employee_check_in = [
-                    row for row in employee_check_in
+                    row
+                    for row in employee_check_in
                     if getdate(row.time) not in holiday_dates
                 ]
 
@@ -334,60 +461,54 @@ def proceed_check_in_modify(docname):
                     date_map[date].append(log)
 
                 sorted_dates = sorted(date_map.keys())
-                
+
                 # if employee == "GEPL - 00209":
-                #         frappe.throw(f"ggggggggggg {sorted(date_map.keys())[:keep_days]}")           
-                                      
+                #         frappe.throw(f"ggggggggggg {sorted(date_map.keys())[:keep_days]}")
 
                 # 🔹 Group by date
                 off_dates = set()
                 keep_dates = None
                 remove_dates = None
                 if keep_days == round(adjusted_days):
-                    keep_dates = sorted_dates[:keep_days + 1]
-                    remove_dates = sorted_dates[keep_days + 1:]
+                    keep_dates = sorted_dates[: keep_days + 1]
+                    remove_dates = sorted_dates[keep_days + 1 :]
                     # frappe.throw(f"cccccccccccccccccccccommon_dates{remove_dates}")
                 else:
                     keep_dates = sorted_dates[:keep_days]
-                # frappe.throw(f"common_dates{keep_dates}")
+                    # frappe.throw(f"common_dates{keep_dates}")
                     remove_dates = sorted_dates[keep_days:]
-                    
-                
-                correct_date, d = get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, keep_dates)
-                
+
+                correct_date, d = get_even_odd_cases_from_check_in_out(
+                    holiday_dates, employee, date_map, keep_dates
+                )
+
                 if correct_date:
-                
                     # get_checkin_res = frappe.db.get_value("Employee Checkin", d[max(d.keys())], ["time"])
-                        
+
                     shift_out_time = shift_hours.get("out_time", "00:00:00")
-                        
+
                     shift_end = get_datetime(
                         f"{add_days(max(d.keys()), -1)} {shift_out_time}"
                     )
-                        
+
                     # frappe.throw(f"{shift_end}")
-                        
+
                     # new_out_time = (
                     #         get_datetime(get_checkin_res)
                     #         + timedelta(hours=fractional_hours)
                     # ).replace(second=0, microsecond=0)
-                        
-                        
+
                     frappe.db.set_value(
                         "Employee Checkin",
                         d[max(d.keys())],
-                        {
-                            "time": shift_end,
-                            "skip_auto_attendance": 0
-                        },
+                        {"time": shift_end, "skip_auto_attendance": 0},
                         update_modified=True,
                     )
-                
+
                 # odd case when the out is in holiday
                 for date in remove_dates:
-
                     logs = date_map.get(date, [])
-    
+
                     in_count = 0
                     out_count = 0
 
@@ -407,12 +528,11 @@ def proceed_check_in_modify(docname):
                 correct_date = set()
                 d = {}
                 for dt in off_dates:
-
                     check_actual_time = frappe.get_all(
                         "Employee Checkin",
                         filters={
                             "employee": employee,
-                            "time": ["between", [f"{dt} 00:00:00", f"{dt} 23:59:59"]]
+                            "time": ["between", [f"{dt} 00:00:00", f"{dt} 23:59:59"]],
                         },
                         fields=[
                             "name",
@@ -421,20 +541,22 @@ def proceed_check_in_modify(docname):
                             "log_type",
                             "attendance",
                             "shift_actual_start",
-                            "shift_actual_end"
+                            "shift_actual_end",
                         ],
-                        order_by="time"
+                        order_by="time",
                     )
 
                     if check_actual_time and check_actual_time[0].log_type == "IN":
-
                         next_day = add_days(dt, 1)
 
                         next_day_checkins = frappe.get_all(
                             "Employee Checkin",
                             filters={
                                 "employee": employee,
-                                "time": ["between", [f"{next_day} 00:00:00", f"{next_day} 23:59:59"]]
+                                "time": [
+                                    "between",
+                                    [f"{next_day} 00:00:00", f"{next_day} 23:59:59"],
+                                ],
                             },
                             fields=[
                                 "name",
@@ -443,34 +565,34 @@ def proceed_check_in_modify(docname):
                                 "shift",
                                 "log_type",
                                 "shift_actual_start",
-                                "shift_actual_end"
+                                "shift_actual_end",
                             ],
-                            order_by="time"
+                            order_by="time",
                         )
 
                         for row in next_day_checkins:
-
                             if (
                                 row.shift_actual_start
                                 and getdate(row.shift_actual_start) == dt
                             ):
-
                                 if row.shift:
-
                                     shift_doc = frappe.get_cached_doc(
-                                        "Shift Type",
-                                        row.shift
+                                        "Shift Type", row.shift
                                     )
 
-                                    begin_before = shift_doc.begin_check_in_before_shift_start_time or 0
-                                    allow_after = shift_doc.allow_check_out_after_shift_end_time or 0
-
+                                    begin_before = (
+                                        shift_doc.begin_check_in_before_shift_start_time
+                                        or 0
+                                    )
+                                    allow_after = (
+                                        shift_doc.allow_check_out_after_shift_end_time
+                                        or 0
+                                    )
 
                                     checkin_time = get_datetime(row.time)
 
                                     shift_start = get_datetime(row.shift_actual_start)
                                     shift_end = get_datetime(row.shift_actual_end)
-
 
                                     allowed_checkin_start = shift_start - timedelta(
                                         minutes=begin_before
@@ -483,30 +605,30 @@ def proceed_check_in_modify(docname):
                                     # frappe.throw(f"eeeeeeeeeeeeeeeeeeeeeeeee{allowed_checkin_start,   allowed_checkout_end }")
                                     # check row time lies inside allowed range
                                     if (
-                                        allowed_checkin_start <= checkin_time <= allowed_checkout_end
+                                        allowed_checkin_start
+                                        <= checkin_time
+                                        <= allowed_checkout_end
                                     ):
                                         if getdate(next_day) in holiday_dates:
                                             # frappe.throw(f"dtttttttttttttttttttttt{dt}")
                                             correct_date.add(next_day)
                                             d[next_day] = row.name
                                         # correct_date.add(next_day)
-                correct_date, d = get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, remove_dates)                
+                correct_date, d = get_even_odd_cases_from_check_in_out(
+                    holiday_dates, employee, date_map, remove_dates
+                )
                 remove_dates = sorted(set(remove_dates).union(correct_date))
-            
+
                 # frappe.throw(f"dddddddddddddddddddddddddddddddddddddddd{remove_dates}")
 
                 for date in remove_dates:
-
                     if not date_map[date] and date in holiday_dates:
                         # frappe.throw(f"{d.get(date)}")
                         # get_checkin_res = frappe.db.get_value("Employee Checkin", d.get(date), ["attendance"])
                         # frappe.throw(f"{get_checkin_res}")
                         frappe.db.set_value(
-                                "Employee Checkin",
-                                 d.get(date),
-                                 "skip_auto_attendance",
-                                  1
-                           )
+                            "Employee Checkin", d.get(date), "skip_auto_attendance", 1
+                        )
                         # frappe.db.set_value(
                         #         "Attendance",
                         #         get_checkin_res,
@@ -516,26 +638,25 @@ def proceed_check_in_modify(docname):
 
                     for log in date_map[date]:
                         frappe.db.set_value(
-                            "Employee Checkin",
-                            log["name"],
-                            "skip_auto_attendance",
-                            1
+                            "Employee Checkin", log["name"], "skip_auto_attendance", 1
                         )
                 # frappe.throw(f"{date_map}")
                 #  Fractional logic.
                 if fractional_hours > 0 and keep_dates:
-
                     fractional_date = keep_dates[-1]
 
                     logs = frappe.db.get_all(
-                            "Employee Checkin",
-                            filters={
-                                "employee": employee,
-                                "time": ["between", [fractional_date, str(fractional_date) + " 23:59:59"]],
-                            },
-                            fields=["name", "log_type", "time"],
-                            order_by="time asc",
-                        )
+                        "Employee Checkin",
+                        filters={
+                            "employee": employee,
+                            "time": [
+                                "between",
+                                [fractional_date, str(fractional_date) + " 23:59:59"],
+                            ],
+                        },
+                        fields=["name", "log_type", "time"],
+                        order_by="time asc",
+                    )
 
                     in_log = None
                     out_log = None
@@ -549,7 +670,6 @@ def proceed_check_in_modify(docname):
 
                     # update OUT time
                     if in_log and out_log:
-
                         new_out_time = (
                             get_datetime(in_log.time)
                             + timedelta(hours=fractional_hours)
@@ -558,10 +678,7 @@ def proceed_check_in_modify(docname):
                         frappe.db.set_value(
                             "Employee Checkin",
                             out_log.name,
-                            {
-                                "time": new_out_time,
-                                "skip_auto_attendance": 0
-                            }
+                            {"time": new_out_time, "skip_auto_attendance": 0},
                         )
             # if monthly_salary < actual_salary and action == "Checkin Adjustment":
 
@@ -587,7 +704,6 @@ def proceed_check_in_modify(docname):
             #         key=lambda x: x["time"]
             #     )
 
-
             #     # -----------------------------
             #     # Get Employee Holiday List
             #     # -----------------------------
@@ -612,14 +728,11 @@ def proceed_check_in_modify(docname):
             #             pluck="holiday_date"
             #         )
 
-
             #     holiday_dates = set(
             #         [getdate(x) for x in holiday_dates]
             #     )
 
-
             #     # frappe.throw(",lklkyftydtyvub" + str(holiday_dates))
-                                                
 
             #     # -----------------------------
             #     # Group only working day checkins
@@ -684,7 +797,6 @@ def proceed_check_in_modify(docname):
             #                 1
             #             )
 
-
             #     # -----------------------------
             #     # Fractional day adjustment
             #     # -----------------------------
@@ -718,7 +830,6 @@ def proceed_check_in_modify(docname):
             #             elif log.log_type == "OUT":
             #                 out_log = log
 
-
             #         if in_log and out_log:
 
             #             new_out_time = (
@@ -739,32 +850,30 @@ def proceed_check_in_modify(docname):
             #             )
             elif action == "Incentive":
                 employee_details = frappe.db.get_value(
-                    "Employee",
-                    employee,
-                    ["company", "relieving_date"],
-                    as_dict=True
+                    "Employee", employee, ["company", "relieving_date"], as_dict=True
                 )
 
                 payroll_date = doc.to_date
 
                 # payroll date should not exceed relieving date
-                if (
+                if employee_details.relieving_date and getdate(payroll_date) > getdate(
                     employee_details.relieving_date
-                    and getdate(payroll_date) > getdate(employee_details.relieving_date)
                 ):
                     payroll_date = employee_details.relieving_date
                     doc.payroll_date = employee_details.relieving_date
 
-                additional_salary = frappe.get_doc({
-                    "doctype": "Additional Salary",
-                    "employee": employee,
-                    "payroll_date": payroll_date,
-                    "salary_component": "Product Incentive",
-                    "company": employee_details.company,
-                    "currency": "INR",
-                    "amount": monthly_salary - actual_salary,
-                    "overwrite_salary_structure_amount": 0,
-                })
+                additional_salary = frappe.get_doc(
+                    {
+                        "doctype": "Additional Salary",
+                        "employee": employee,
+                        "payroll_date": payroll_date,
+                        "salary_component": "Product Incentive",
+                        "company": employee_details.company,
+                        "currency": "INR",
+                        "amount": monthly_salary - actual_salary,
+                        "overwrite_salary_structure_amount": 0,
+                    }
+                )
 
                 additional_salary.insert(ignore_permissions=True)
                 additional_salary.submit()
@@ -774,29 +883,32 @@ def proceed_check_in_modify(docname):
                     "Employee Checkin",
                     filters={
                         "employee": employee,
-                        "time": ["between", [f"{from_date} 00:00:00", f"{to_date} 23:59:59"]],
+                        "time": [
+                            "between",
+                            [f"{from_date} 00:00:00", f"{to_date} 23:59:59"],
+                        ],
                     },
-                    fields=["name"]
+                    fields=["name"],
                 )
 
                 for row in checkins:
                     frappe.db.set_value(
-                        "Employee Checkin",
-                        row.name,
-                        "skip_auto_attendance",
-                        1
+                        "Employee Checkin", row.name, "skip_auto_attendance", 1
                     )
 
             checkins = frappe.db.get_all(
-                    "Employee Checkin",
-                    filters={
-                        "employee": employee,
-                        "time": ["between", [f"{from_date} 00:00:00", f"{to_date} 23:59:59"]],
-                    },
-                    fields=["time", "log_type", "name"]
-                )
+                "Employee Checkin",
+                filters={
+                    "employee": employee,
+                    "time": [
+                        "between",
+                        [f"{from_date} 00:00:00", f"{to_date} 23:59:59"],
+                    ],
+                },
+                fields=["time", "log_type", "name"],
+            )
 
-            # adjust check ins if check in time is after the actul shift time and check out before shift time 
+            # adjust check ins if check in time is after the actul shift time and check out before shift time
             shift_in_time = shift_hours.get("in_time", "00:00:00")
             shift_out_time = shift_hours.get("out_time", "00:00:00")
 
@@ -823,11 +935,9 @@ def proceed_check_in_modify(docname):
             previous_in = None
 
             for row in checkins:
-
                 checkin_datetime = get_datetime(row.time)
 
                 if row.log_type == "IN":
-
                     previous_in = checkin_datetime
 
                     shift_start = get_datetime(
@@ -844,14 +954,11 @@ def proceed_check_in_modify(docname):
                         )
 
                 elif row.log_type == "OUT":
-
                     if not previous_in:
                         continue
 
                     # create shift end based on IN date
-                    shift_end = get_datetime(
-                        f"{previous_in.date()} {shift_out_time}"
-                    )
+                    shift_end = get_datetime(f"{previous_in.date()} {shift_out_time}")
 
                     # frappe.throw(f"{shift_end}")
 
@@ -881,166 +988,180 @@ def proceed_check_in_modify(docname):
 
                 # count where both IN & OUT present
             valid_days = sum(1 for v in dates.values() if "IN" in v and "OUT" in v)
-            
-                
+
             payable_days = math.floor(float(row.payable_days or 0))
-            
-            
+
             if payable_days > valid_days:
-                
-                    # frappe.throw(f"{payable_days, valid_days}")
-                
-                    missing_days =   payable_days - valid_days
-            
-                    shift_type = frappe.db.get_value("Shift Assignment", {
-                        "employee": employee,
-                        "docstatus": 1,
-                        "status": "Active"
-                    }, "shift_type")
+                # frappe.throw(f"{payable_days, valid_days}")
 
-                    if not shift_type:
-                        shift_type = frappe.db.get_value("Employee", employee, "default_shift")
+                missing_days = payable_days - valid_days
 
-                    shift = frappe.db.get_value("Shift Type", shift_type,
-                        ["start_time", "end_time"], as_dict=1)
-                    
-                    if not shift:
-                        frappe.throw("Shift Type not found")
-                        
-                    start_time = shift.start_time
-                    end_time = shift.end_time
-                    
-                    absent_dates = emp_dates_map.get(employee, [])
+                shift_type = frappe.db.get_value(
+                    "Shift Assignment",
+                    {"employee": employee, "docstatus": 1, "status": "Active"},
+                    "shift_type",
+                )
 
-                    absent_dates = [getdate(d) for d in absent_dates]
-                    
-                    #Sort dates (important)
-                    absent_dates = sorted(absent_dates)
-                    
-                    # Create missing attendance
-                    count = 0
-                    for new_date in absent_dates:
-                        
-                        start_dt = f"{new_date} 00:00:00"
-                        end_dt = f"{new_date} 23:59:59"
+                if not shift_type:
+                    shift_type = frappe.db.get_value(
+                        "Employee", employee, "default_shift"
+                    )
 
-                        #  Existing logs
-                        existing_logs = frappe.db.get_all(
-                            "Employee Checkin",
-                            filters={
+                shift = frappe.db.get_value(
+                    "Shift Type", shift_type, ["start_time", "end_time"], as_dict=1
+                )
+
+                if not shift:
+                    frappe.throw("Shift Type not found")
+
+                start_time = shift.start_time
+                end_time = shift.end_time
+
+                absent_dates = emp_dates_map.get(employee, [])
+
+                absent_dates = [getdate(d) for d in absent_dates]
+
+                # Sort dates (important)
+                absent_dates = sorted(absent_dates)
+
+                # Create missing attendance
+                count = 0
+                for new_date in absent_dates:
+                    start_dt = f"{new_date} 00:00:00"
+                    end_dt = f"{new_date} 23:59:59"
+
+                    #  Existing logs
+                    existing_logs = frappe.db.get_all(
+                        "Employee Checkin",
+                        filters={
+                            "employee": employee,
+                            "time": ["between", [start_dt, end_dt]],
+                        },
+                        fields=["name", "log_type", "time"],
+                    )
+
+                    if count >= missing_days:
+                        # to change the last check in out if fraction paybale found
+                        if fractional_hours > 0 and fractional_date:
+                            logs = frappe.db.get_all(
+                                "Employee Checkin",
+                                filters={
+                                    "employee": employee,
+                                    "time": [
+                                        "between",
+                                        [
+                                            fractional_date,
+                                            str(fractional_date) + " 23:59:59",
+                                        ],
+                                    ],
+                                },
+                                fields=["name", "log_type", "time"],
+                                order_by="time asc",
+                            )
+
+                            in_log = None
+                            out_log = None
+
+                            for log in logs:
+                                if log.log_type == "IN":
+                                    in_log = log
+
+                                elif log.log_type == "OUT":
+                                    out_log = log
+
+                            # update OUT time
+                            if in_log and out_log:
+                                new_out_time_for_paybale_case = get_datetime(
+                                    in_log.time
+                                ) + timedelta(hours=fractional_hours).replace(
+                                    second=0, microsecond=0
+                                )
+
+                                frappe.db.set_value(
+                                    "Employee Checkin",
+                                    out_log.name,
+                                    {
+                                        "time": new_out_time_for_paybale_case,
+                                        "skip_auto_attendance": 0,
+                                    },
+                                )
+
+                        break
+
+                    log_types = [d.log_type for d in existing_logs]
+
+                    #  Skip if already complete
+                    if "IN" in log_types and "OUT" in log_types:
+                        continue
+
+                    shift_start = get_datetime(f"{new_date} {start_time}").replace(
+                        second=0, microsecond=0
+                    )
+                    shift_end = get_datetime(f"{new_date} {end_time}").replace(
+                        second=0, microsecond=0
+                    )
+
+                    # #  Night shift
+                    # if end_time < start_time:
+                    #     shift_end = add_days(shift_end, 1)
+
+                    created = False
+
+                    # IN
+                    if "IN" not in log_types:
+                        # exists_in = frappe.db.exists("Employee Checkin", {
+                        #     "employee": employee,
+                        #     "time": shift_start,
+                        #     "log_type": "IN"
+                        # })
+
+                        # if not exists_in:
+                        frappe.get_doc(
+                            {
+                                "doctype": "Employee Checkin",
                                 "employee": employee,
-                                "time": ["between", [start_dt, end_dt]]
-                            },
-                            fields=["name", "log_type", "time"]
-                        )
-                        
-                        if count >= missing_days:
-                            # to change the last check in out if fraction paybale found 
-                            if fractional_hours > 0 and fractional_date:
-                                logs = frappe.db.get_all(
-                                        "Employee Checkin",
-                                        filters={
-                                            "employee": employee,
-                                            "time": ["between", [fractional_date, str(fractional_date) + " 23:59:59"]],
-                                        },
-                                        fields=["name", "log_type", "time"],
-                                        order_by="time asc",
-                                    )
+                                "time": shift_start,
+                                "log_type": "IN",
+                                "skip_auto_attendance": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                        created = True
 
-                                in_log = None
-                                out_log = None
+                    # OUT
+                    if "OUT" not in log_types:
+                        # exists_out = frappe.db.exists("Employee Checkin", {
+                        #     "employee": employee,
+                        #     "time": shift_end,
+                        #     "log_type": "OUT"
+                        # })
 
-                                for log in logs:
-                                    if log.log_type == "IN":
-                                        in_log = log
+                        # if not exists_out:
+                        frappe.get_doc(
+                            {
+                                "doctype": "Employee Checkin",
+                                "employee": employee,
+                                "time": shift_end,
+                                "log_type": "OUT",
+                                "skip_auto_attendance": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                        created = True
 
-                                    elif log.log_type == "OUT":
-                                        out_log = log
+                    #  count tabhi badhao jab actual creation hua
+                    if created:
+                        count += 1
 
-                                # update OUT time
-                                if in_log and out_log:
-                                    
-                                    new_out_time_for_paybale_case = get_datetime(in_log.time) + timedelta(hours=fractional_hours).replace(second=0, microsecond=0)
-
-                                    frappe.db.set_value(
-                                        "Employee Checkin",
-                                        out_log.name,
-                                        {
-                                            "time": new_out_time_for_paybale_case,
-                                            "skip_auto_attendance": 0
-                                        }
-                                    )
-                               
-                            break
-
-                        log_types = [d.log_type for d in existing_logs]
-
-                        #  Skip if already complete
-                        if "IN" in log_types and "OUT" in log_types:
-                            continue
-
-                        shift_start = get_datetime(f"{new_date} {start_time}").replace(second=0, microsecond=0)
-                        shift_end = get_datetime(f"{new_date} {end_time}").replace(second=0, microsecond=0)
-
-                        # #  Night shift
-                        # if end_time < start_time:
-                        #     shift_end = add_days(shift_end, 1)
-
-                        created = False   
-
-                        # IN
-                        if "IN" not in log_types:
-                            # exists_in = frappe.db.exists("Employee Checkin", {
-                            #     "employee": employee,
-                            #     "time": shift_start,
-                            #     "log_type": "IN"
-                            # })
-
-                            # if not exists_in:
-                                frappe.get_doc({
-                                    "doctype": "Employee Checkin",
-                                    "employee": employee,
-                                    "time": shift_start,
-                                    "log_type": "IN",
-                                    "skip_auto_attendance": 0
-                                }).insert(ignore_permissions=True)
-                                created = True
-
-                        # OUT
-                        if "OUT" not in log_types:
-                            # exists_out = frappe.db.exists("Employee Checkin", {
-                            #     "employee": employee,
-                            #     "time": shift_end,
-                            #     "log_type": "OUT"
-                            # })
-
-                            # if not exists_out:
-                                frappe.get_doc({
-                                    "doctype": "Employee Checkin",
-                                    "employee": employee,
-                                    "time": shift_end,
-                                    "log_type": "OUT",
-                                    "skip_auto_attendance": 0
-                                }).insert(ignore_permissions=True)
-                                created = True
-
-                       
-                        #  count tabhi badhao jab actual creation hua
-                        if created:
-                            count += 1
-
-                    # commit
-                    frappe.db.commit()        
+                # commit
+                frappe.db.commit()
         doc.db_set("workflow_state", "Completed")
 
-    except Exception as e:
+    except Exception:
         # frappe.log_error(frappe.get_traceback(), "Modify CheckIn Error")
         # doc.db_set("workflow_state", "Failed")
         error = frappe.get_traceback()
         # Error log create
         log = frappe.log_error(
-            title=f"Attendance Adjustment Failed: {doc.name}",
-            message=error
+            title=f"Attendance Adjustment Failed: {doc.name}", message=error
         )
 
         # Update document
@@ -1053,28 +1174,26 @@ def proceed_check_in_modify(docname):
                 Check Error Log: {log.name}
 
                 {str(error)}
-                """
-                        )
+                """,
+        )
 
         frappe.db.commit()
 
 
 @frappe.whitelist()
 def proceed_attendance_modify(docname):
-    
     doc = frappe.get_doc("Attendance Adjustment Tool", docname)
 
     try:
-        from frappe.utils import getdate
-
         from_date = doc.from_date
         to_date = doc.to_date
         emp_dates_map = {}
-        
+
         for row in doc.adjustment_details:
-            
             if row.processed != 1:
-                frappe.throw("Please check the 'Proceed' checkbox in Adjustment Details before continuing.")
+                frappe.throw(
+                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
+                )
 
             if not row.processed:
                 continue
@@ -1082,16 +1201,15 @@ def proceed_attendance_modify(docname):
             employee = row.employee
 
             if row.monthly_salary == 0:
-
                 attendance_list = frappe.db.get_all(
                     "Attendance",
                     filters={
                         "employee": employee,
                         "attendance_date": ["between", [from_date, to_date]],
                         "docstatus": 1,
-                        "status": "Present"
+                        "status": "Present",
                     },
-                    fields=["name", "attendance_date"]
+                    fields=["name", "attendance_date"],
                 )
 
                 for attendance in attendance_list:
@@ -1099,7 +1217,7 @@ def proceed_attendance_modify(docname):
                         "Attendance",
                         attendance.name,
                         "docstatus",
-                         2,
+                        2,
                     )
 
             #  Attendance fetch karo
@@ -1108,26 +1226,25 @@ def proceed_attendance_modify(docname):
                 filters={
                     "employee": employee,
                     "attendance_date": ["between", [from_date, to_date]],
-                    "docstatus": 1 ,  # only submitted
+                    "docstatus": 1,  # only submitted
                 },
-                fields=["name", "attendance_date"]
+                fields=["name", "attendance_date"],
             )
-            
-            
+
             attendance_absent_list = frappe.db.get_all(
-                    "Attendance",
-                    filters={
-                        "employee": employee,
-                        "attendance_date": ["between", [from_date, to_date]],
-                        "docstatus": 1,
-                        "status": "Absent"
-                    },
-                    fields=["attendance_date"]
+                "Attendance",
+                filters={
+                    "employee": employee,
+                    "attendance_date": ["between", [from_date, to_date]],
+                    "docstatus": 1,
+                    "status": "Absent",
+                },
+                fields=["attendance_date"],
             )
 
             # extract only dates
             dates = [str(d["attendance_date"]) for d in attendance_absent_list]
-            
+
             # assign per employee
             emp_dates_map[employee] = dates
 
@@ -1141,52 +1258,43 @@ def proceed_attendance_modify(docname):
                         {
                             "docstatus": 2,  # Cancel
                             "modified": frappe.utils.now(),
-                            "modified_by": frappe.session.user
-                        }
+                            "modified_by": frappe.session.user,
+                        },
                     )
-                    
+
                     # Remove attendance link from checkins
                     frappe.db.set_value(
                         "Employee Checkin",
                         {"attendance": att["name"]},
                         "attendance",
                         "",
-                        update_modified=False
+                        update_modified=False,
                     )
                 except Exception:
                     frappe.log_error(f"Error updating attendance: {att['name']}")
-                        
-                        
+
+        frappe.db.set_value(
+            "Attendance Adjustment Tool", doc.name, "date", json.dumps(emp_dates_map)
+        )
+
         frappe.db.set_value(
             "Attendance Adjustment Tool",
-            doc.name,
-            "date",
-            json.dumps(emp_dates_map)
+            docname,
+            "workflow_state",
+            "Update Attendance Completed",
         )
-         
-                      
+
         frappe.db.set_value(
-                "Attendance Adjustment Tool",
-                docname,
-                "workflow_state",
-                "Update Attendance Completed"
+            "Attendance Adjustment Tool", docname, "update_attendance", 1
         )
-        
-        frappe.db.set_value(
-                "Attendance Adjustment Tool",
-                docname,
-                "update_attendance",
-                1
-        )
-        
+
     except Exception:
         # frappe.log_error(frappe.get_traceback(), "Error in Attendance Modify")
         # frappe.log_error(frappe.get_traceback(), "Modify CheckIn Error")
         error = frappe.get_traceback()
-        
+
         log = frappe.log_error(
-            title=f"Attendance Adjustment Failed: {doc.name}",
-            message=error
+            title=f"Attendance Adjustment Failed: {doc.name}", message=error
         )
 
         # Update document
@@ -1199,8 +1307,8 @@ def proceed_attendance_modify(docname):
             Check Error Log: {log.name}
 
             {str(error)}
-            """
-                    )
+            """,
+        )
 
         frappe.db.commit()
 
@@ -1224,7 +1332,7 @@ def proceed_attendance_modify(docname):
 #             },
 #             fields=["name", "employee", "attendance_date", "status"]
 #         )
-        
+
 #         frappe.throw(f"{all_attendance} {employees}")
 
 #         #  Group data
@@ -1268,400 +1376,322 @@ def proceed_attendance_modify(docname):
 
 #         doc.db_set("workflow_state", "Failed")
 
+
 def after_job_success(job, method, *args, **kwargs):
     frappe.throw("SUccess")
 
     docname = kwargs.get("docname")
 
     frappe.db.set_value(
-        "Attendance Adjustment Tool",
-        docname,
-        "workflow_state",
-        "Completed"
+        "Attendance Adjustment Tool", docname, "workflow_state", "Completed"
     )
 
     frappe.db.commit()
-    
-    
+
+
 def after_job_failure(job, method, *args, **kwargs):
     frappe.throw("failure")
 
     docname = kwargs.get("docname")
 
     frappe.db.set_value(
-        "Attendance Adjustment Tool",
-        docname,
-        "workflow_state",
-        "Failed"
+        "Attendance Adjustment Tool", docname, "workflow_state", "Failed"
     )
 
     frappe.db.commit()
-    
-    
-    
+
+
+def validate_processed_rows(doc):
+    for row in doc.adjustment_details:
+        if not row.processed:
+            frappe.throw(
+                _(
+                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
+                )
+            )
+
+
+def log_flagged_employees(doc, flagged):
+    if not flagged:
+        return
+
+    message = "\n".join(
+        "{0} ({1}): {2}".format(row["employee"], row["employee_name"], row["reason"])
+        for row in flagged
+    )
+    frappe.log_error(
+        title="Attendance Adjustment Skipped Employees: {0}".format(doc.name),
+        message=message,
+    )
+
+
+def set_adjustment_failed(doc):
+    error = frappe.get_traceback()
+    log = frappe.log_error(
+        title="Attendance Adjustment Failed: {0}".format(doc.name), message=error
+    )
+
+    doc.db_set("workflow_state", "Failed")
+    doc.db_set(
+        "error_details",
+        "Process failed.\n\nCheck Error Log: {0}\n\n{1}".format(log.name, error),
+    )
+
+    frappe.db.commit()
+
+
+def create_product_incentive(employee, company, payroll_date, amount):
+    existing_incentives = frappe.get_all(
+        "Additional Salary",
+        filters={
+            "employee": employee,
+            "payroll_date": payroll_date,
+            "salary_component": "Product Incentive",
+            "docstatus": 1,
+        },
+        pluck="name",
+    )
+
+    for name in existing_incentives:
+        frappe.db.set_value("Additional Salary", name, "docstatus", 2)
+        frappe.clear_document_cache("Additional Salary", name)
+
+    additional_salary = frappe.get_doc(
+        {
+            "doctype": "Additional Salary",
+            "employee": employee,
+            "payroll_date": payroll_date,
+            "salary_component": "Product Incentive",
+            "company": company,
+            "currency": "INR",
+            "amount": amount,
+            "overwrite_salary_structure_amount": 0,
+        }
+    )
+    additional_salary.insert(ignore_permissions=True)
+    additional_salary.submit()
+
+
+def create_employee_checkin(employee, time, log_type):
+    frappe.get_doc(
+        {
+            "doctype": "Employee Checkin",
+            "employee": employee,
+            "time": time,
+            "log_type": log_type,
+            "skip_auto_attendance": 0,
+        }
+    ).insert(ignore_permissions=True)
+
 
 @frappe.whitelist(allow_guest=True)
-
-
 def update_proceed_check_in_modify(docname):
-
     doc = frappe.get_doc("Attendance Adjustment Tool", docname)
 
     try:
-        from_date = doc.from_date
-        to_date = doc.to_date
+        validate_processed_rows(doc)
 
-        for row in doc.adjustment_details:
+        employee_map = get_employee_details_map(
+            [row.employee for row in doc.adjustment_details]
+        )
+        valid_rows, flagged = validate_employees_for_adjustment(
+            doc.adjustment_details, employee_map, doc.from_date, doc.to_date
+        )
+        log_flagged_employees(doc, flagged)
 
-            if not row.processed:
-                frappe.throw(
-                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
-                )
+        holiday_map = get_holiday_map(
+            [employee_map[row.employee].holiday_list for row in valid_rows],
+            doc.from_date,
+            doc.to_date,
+        )
 
+        for row in valid_rows:
             employee = row.employee
+            details = employee_map[employee]
+            start, end = get_effective_period(details, doc.from_date, doc.to_date)
 
-            employee_check_in = frappe.db.get_all(
+            frappe.db.delete(
                 "Employee Checkin",
-                filters={
+                {
                     "employee": employee,
-                    "time": ["between", [
-                        f"{from_date} 00:00:00",
-                        f"{to_date} 23:59:59"
-                    ]]
+                    "time": [
+                        "between",
+                        ["{0} 00:00:00".format(start), "{0} 23:59:59".format(end)],
+                    ],
                 },
-                fields=["name"]
+            )
+            clear_conflicting_records(employee, start, end)
+
+            monthly_salary = flt(row.monthly_salary)
+            actual_salary = flt(row.actual_salary)
+
+            shift_details = set_shift_details(employee, doc.from_date) or {}
+            shift_in_time = shift_details.get("in_time", "00:00:00")
+            shift_out_time = shift_details.get("out_time", "00:00:00")
+
+            payable = calculate_payable_days(
+                actual_salary,
+                monthly_salary,
+                flt(row.calendar_days),
+                flt(shift_details.get("total_hours")),
             )
 
-            for checkin in employee_check_in:
-                frappe.delete_doc(
-                    "Employee Checkin",
-                    checkin.name,
-                    ignore_permissions=True
-                )
-
-            monthly_salary = float(row.monthly_salary or 0)
-            actual_salary = float(row.actual_salary or 0)
-            fractional_hours = float(row.fractional_hours or 0)
-            calendar_days = float(row.calendar_days)
-
-            shift_hours = set_shift_details(employee, from_date)
-
-            shift_in_time = shift_hours.get("in_time", "00:00:00")
-            shift_out_time = shift_hours.get("out_time", "00:00:00")
-
-            per_day_wage = (
-                actual_salary / float(row.calendar_days)
-                if row.calendar_days and float(row.calendar_days) > 0
-                else 0
+            working_dates = get_working_dates(
+                start, end, holiday_map[details.holiday_list]
             )
+            holidays = (end - start).days + 1 - len(working_dates)
 
-            adjusted_days = (
-                monthly_salary / per_day_wage
-                if per_day_wage
-                else 0
-            )
-
-            # Start from first day of month
-            month_start = get_first_day(from_date)
-            month_end = get_last_day(from_date)
-
-            # Get Employee Holiday List
-            holiday_list = frappe.db.get_value(
-                "Employee",
-                employee,
-                "holiday_list"
-            )
-
-            holiday_dates = set()
-
-            if holiday_list:
-                holiday_dates = set(
-                    getdate(d)
-                    for d in frappe.get_all(
-                        "Holiday",
-                        filters={
-                            "parent": holiday_list,
-                            "holiday_date": [
-                                "between",
-                                [month_start, month_end]
-                            ]
-                        },
-                        pluck="holiday_date"
+            if payable["action"] == "Incentive":
+                present_days = len(working_dates)
+                if monthly_salary > actual_salary:
+                    create_product_incentive(
+                        employee, details.company, end, monthly_salary - actual_salary
                     )
+            else:
+                present_days = max(payable["target_days"] - holidays, 0)
+
+            fractional_hours = payable["fractional_hours"]
+            apply_fractional_trim = (
+                payable["action"] != "Incentive"
+                and fractional_hours > 0
+                and present_days <= len(working_dates)
+            )
+            dates_to_create = working_dates[:present_days]
+
+            for index, current_date in enumerate(dates_to_create):
+                shift_start = get_datetime(
+                    "{0} {1}".format(current_date, shift_in_time)
                 )
+                shift_end = get_datetime("{0} {1}".format(current_date, shift_out_time))
 
-            keep_days = round(adjusted_days)
-
-            # working_dates must exist before use even if keep_days <= calendar_days
-            from_date_obj = getdate(doc.from_date)
-            to_date_obj = getdate(doc.to_date)
-
-            working_dates = []
-            current_date = from_date_obj
-
-            while current_date <= to_date_obj:
-                if current_date not in holiday_dates:
-                    working_dates.append(current_date)
-                current_date = add_days(current_date, 1)
-
-            if keep_days > calendar_days:
-                employee_details = frappe.db.get_value(
-                    "Employee",
-                    employee,
-                    ["company", "relieving_date"],
-                    as_dict=True
-                )
-
-                payroll_date = doc.to_date
-
-                # payroll date should not exceed relieving date
-                if (
-                    employee_details.relieving_date
-                    and getdate(payroll_date) > getdate(employee_details.relieving_date)
-                ):
-                    payroll_date = employee_details.relieving_date
-                doc.payroll_date = payroll_date
-
-                check_already_exist = frappe.get_all(
-                    "Additional Salary",
-                    filters={
-                        "employee": employee,
-                        "payroll_date": payroll_date,
-                        "salary_component": "Product Incentive",
-                        "docstatus": 1
-                    },
-                    fields=["name"]
-                )
-
-
-                for record in check_already_exist:
-                    # 1. Update the status and docstatus directly in the database
-                    frappe.db.set_value("Additional Salary", record.name, {
-                        "docstatus": 2,  # 2 represents Cancelled status in Frappe
-                    }, update_modified=True)
-                    
-                    # Optional: Clear local cache for this document
-                    frappe.clear_document_cache("Additional Salary", record.name)
-                    # frappe.throw(f"{record}")
-
-                
-                additional_salary = frappe.get_doc({
-                        "doctype": "Additional Salary",
-                        "employee": employee,
-                        "payroll_date": payroll_date,
-                        "salary_component": "Product Incentive",
-                        "company": employee_details.company,
-                        "currency": "INR",
-                        "amount": monthly_salary - actual_salary,
-                        "overwrite_salary_structure_amount": 0,
-                    })
-
-                additional_salary.insert(ignore_permissions=True)
-                additional_salary.submit()
-
-                keep_days = len(working_dates)
-
-            # If full day then add extra day
-            if keep_days == math.floor(adjusted_days) and keep_days != 0:
-                keep_days += 1
-
-            created_days = 0
-
-            # Both branches walk the same working_dates list and create
-            # matching IN/OUT checkins. The only behavioural difference is
-            # whether the last day's OUT time gets trimmed to fractional_hours:
-            # that trim is skipped for "Incentive" rows.
-            apply_fractional_trim = row.action != "Incentive"
-            # frappe.throw(f"{working_dates[:keep_days]}")
-            for current_date in working_dates[:keep_days]:
-
-                # Skip holidays (defensive; working_dates already excludes them)
-                if getdate(current_date) in holiday_dates:
-                    continue
-
-                if created_days >= keep_days:
-                    break
-
-                shift_start = get_datetime(f"{current_date} {shift_in_time}")
-                shift_end = get_datetime(f"{current_date} {shift_out_time}")
-
-                if apply_fractional_trim and fractional_hours > 0 and created_days == keep_days - 1:
+                if apply_fractional_trim and index == len(dates_to_create) - 1:
                     shift_end = (
                         shift_start + timedelta(hours=fractional_hours)
                     ).replace(second=0, microsecond=0)
 
-                # Check IN already exists
-                if not frappe.db.exists(
-                    "Employee Checkin",
-                    {
-                        "employee": employee,
-                        "time": shift_start
-                    }
-                ):
-                    frappe.get_doc({
-                        "doctype": "Employee Checkin",
-                        "employee": employee,
-                        "time": shift_start,
-                        "log_type": "IN",
-                        "skip_auto_attendance": 0
-                    }).insert(ignore_permissions=True)
-
-                # Check OUT already exists
-                if not frappe.db.exists(
-                    "Employee Checkin",
-                    {
-                        "employee": employee,
-                        "time": shift_end
-                    }
-                ):
-                    frappe.get_doc({
-                        "doctype": "Employee Checkin",
-                        "employee": employee,
-                        "time": shift_end,
-                        "log_type": "OUT",
-                        "skip_auto_attendance": 0
-                    }).insert(ignore_permissions=True)
-
-                created_days += 1
+                create_employee_checkin(employee, shift_start, "IN")
+                create_employee_checkin(employee, shift_end, "OUT")
 
             frappe.db.commit()
 
-        # All rows processed successfully
         doc.db_set("workflow_state", "Completed")
 
     except Exception:
+        set_adjustment_failed(doc)
 
-        error = frappe.get_traceback()
 
-        log = frappe.log_error(
-            title=f"Attendance Adjustment Failed: {doc.name}",
-            message=error
-        )
-
-        doc.db_set("workflow_state", "Failed")
-
-        doc.db_set(
-            "error_details",
-            f"""
-            Process failed.
-
-            Check Error Log: {log.name}
-
-            {str(error)}
-            """
-        )
-
-        frappe.db.commit()
-        
 @frappe.whitelist()
 def update_proceed_attendance_modify(docname):
-
     doc = frappe.get_doc("Attendance Adjustment Tool", docname)
+
     try:
-        from_date = doc.from_date
-        to_date = doc.to_date
-        # l = []
-        for row in doc.adjustment_details:
+        validate_processed_rows(doc)
 
-            if not row.processed:
-                frappe.throw(
-                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
-                )
-            # l.append(row.employee)
-            employee = row.employee
-            # frappe.throw(f"{employee}")
+        employee_map = get_employee_details_map(
+            [row.employee for row in doc.adjustment_details]
+        )
+        valid_rows, flagged = validate_employees_for_adjustment(
+            doc.adjustment_details, employee_map, doc.from_date, doc.to_date
+        )
+        log_flagged_employees(doc, flagged)
 
-            # Fetch all submitted attendance
-            attendance_list = frappe.db.get_all(
+        effective_periods = {
+            row.employee: get_effective_period(
+                employee_map[row.employee], doc.from_date, doc.to_date
+            )
+            for row in valid_rows
+        }
+
+        attendance_to_cancel = []
+        if effective_periods:
+            attendance_list = frappe.get_all(
                 "Attendance",
                 filters={
-                    "employee": employee,
-                    "attendance_date": ["between", [from_date, to_date]],
+                    "employee": ["in", list(effective_periods)],
+                    "attendance_date": ["between", [doc.from_date, doc.to_date]],
                     "docstatus": 1,
                 },
-                fields=["name"]
+                fields=["name", "employee", "attendance_date"],
             )
-            # frappe.throw("11111111111111111111111111111lkjkjhgdxgfvhbj")
-            # frappe.throw(f"{attendance_list}")
-            # Cancel attendance
-            for att in attendance_list:
 
-                frappe.db.set_value(
-                    "Attendance",
-                    att.name,
-                    {
-                        "docstatus": 2,
-                        "modified": frappe.utils.now(),
-                        "modified_by": frappe.session.user
-                    }
-                )
+            for attendance in attendance_list:
+                start, end = effective_periods[attendance.employee]
+                if start <= getdate(attendance.attendance_date) <= end:
+                    attendance_to_cancel.append(attendance.name)
 
-        # frappe.throw(f"{l}")
+        if attendance_to_cancel:
+            frappe.db.set_value(
+                "Attendance", {"name": ["in", attendance_to_cancel]}, "docstatus", 2
+            )
+
         frappe.db.commit()
 
-        doc.db_set(
-            "workflow_state",
-            "Update Attendance Completed"
-        )
+        doc.db_set("workflow_state", "Update Attendance Completed")
+        doc.db_set("update_attendance", 1)
 
-        doc.db_set(
-            "update_attendance",
-            1
-        )
     except Exception:
+        set_adjustment_failed(doc)
 
-        error = frappe.get_traceback()
 
-        log = frappe.log_error(
-            title=f"Attendance Adjustment Failed: {doc.name}",
-            message=error
+def validate_adjustment_rows_before_enqueue(doc):
+    employee_map = get_employee_details_map(
+        [row.employee for row in doc.adjustment_details]
+    )
+    valid_rows, flagged = validate_employees_for_adjustment(
+        doc.adjustment_details, employee_map, doc.from_date, doc.to_date
+    )
+
+    if not flagged:
+        return
+
+    blocked_rows = "".join(
+        "<li><b>{0}</b> {1}: {2}</li>".format(
+            row["employee"], row["employee_name"], row["reason"]
         )
+        for row in flagged
+    )
+    frappe.throw(
+        _("Remove these employees from Adjustment Details before continuing:")
+        + "<ul>{0}</ul>".format(blocked_rows),
+        title=_("Blocked Employees"),
+    )
 
-        doc.db_set("workflow_state", "Failed")
 
-        doc.db_set(
-            "error_details",
-            f"""
-            Process failed.
-
-            Check Error Log: {log.name}
-
-            {str(error)}
-            """
-        )
-
-        frappe.db.commit()    
-    
-    
-    
 @frappe.whitelist()
 def enqueue_modify_checkin(docname):
-    
+    validate_adjustment_rows_before_enqueue(
+        frappe.get_doc("Attendance Adjustment Tool", docname)
+    )
+
     job = frappe.enqueue(
         method="gke_customization.gke_hrms.api.generate_attendence_adjusment.update_proceed_check_in_modify",
         queue="long",
         timeout=10000,
-        job_name=f"Modify Checkin {docname}",
+        job_name="Modify Checkin {0}".format(docname),
         now=False,
         docname=docname,
     )
 
-    frappe.msgprint(f"Job Enqueued: {job.id}")
+    frappe.msgprint(_("Job Enqueued: {0}").format(job.id))
     return job.id
+
 
 @frappe.whitelist()
 def enqueue_modify_attendance(docname):
+    validate_adjustment_rows_before_enqueue(
+        frappe.get_doc("Attendance Adjustment Tool", docname)
+    )
 
     job = frappe.enqueue(
         method="gke_customization.gke_hrms.api.generate_attendence_adjusment.update_proceed_attendance_modify",
         queue="long",
         timeout=10000,
-        job_name=f"Modify Attendance {docname}",
+        job_name="Modify Attendance {0}".format(docname),
         now=False,
-        docname=docname
+        docname=docname,
     )
 
-    frappe.msgprint(f"Job Enqueued: {job.id}")
+    frappe.msgprint(_("Job Enqueued: {0}").format(job.id))
     return job.id
 
 
@@ -1690,7 +1720,6 @@ def get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, date
     d = {}
 
     for dt in off_dates:
-
         check_actual_time = frappe.get_all(
             "Employee Checkin",
             filters={
@@ -1710,7 +1739,6 @@ def get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, date
         )
 
         if check_actual_time and check_actual_time[0].log_type == "IN":
-
             next_day = add_days(dt, 1)
 
             next_day_checkins = frappe.get_all(
@@ -1735,14 +1763,8 @@ def get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, date
             )
 
             for row in next_day_checkins:
-
-                if (
-                    row.shift_actual_start
-                    and getdate(row.shift_actual_start) == dt
-                ):
-
+                if row.shift_actual_start and getdate(row.shift_actual_start) == dt:
                     if row.shift:
-
                         shift_doc = frappe.get_cached_doc(
                             "Shift Type",
                             row.shift,
@@ -1773,7 +1795,6 @@ def get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, date
                             <= checkin_time
                             <= allowed_checkout_end
                         ):
-                            
                             if getdate(next_day) in holiday_dates:
                                 correct_date.add(next_day)
                                 d[next_day] = row.name
@@ -1782,9 +1803,3 @@ def get_even_odd_cases_from_check_in_out(holiday_dates, employee, date_map, date
                                 d[next_day] = row.name
 
     return correct_date, d
-
-
-
-
-
-
