@@ -1141,13 +1141,14 @@ class ProductReturnOrderForm(Document):
 	def cancel_remote_prf(self):
 
 		settings = frappe.get_single("Data Migration in KGGK")
+		api_secret = settings.get_password("api_secret")
 		site_url = (settings.to_site).rstrip("/")
 
 		if not site_url:
 			frappe.throw("To Site is not configured in Data Migration in KGGK")
 
 		headers = {
-			"Authorization": f"token {settings.api_key}:{settings.api_secret}",
+			"Authorization": f"token {settings.api_key}:{api_secret}",
 			"Accept": "application/json",
 			"Content-Type": "application/json",
 		}
