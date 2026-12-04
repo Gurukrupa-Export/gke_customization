@@ -285,6 +285,7 @@ def create_prsnl_out_log(ref_doc):
         doc = frappe.get_doc("Personal Out Log", ref_doc.po_log)
         if doc.approve and not ref_doc.approve:
             doc.delete()
+            ref_doc.po_log = None
             return
     else:
         if not ref_doc.approve:
@@ -305,6 +306,7 @@ def create_prsnl_out_log(ref_doc):
 
     doc.update(data)
     doc.save()
+    ref_doc.po_log = doc.name
     return doc.name
 
 
