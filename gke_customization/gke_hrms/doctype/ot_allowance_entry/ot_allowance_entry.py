@@ -444,14 +444,45 @@ class OTAllowanceEntry(Document):
                     )
 
     def make_ot_logs(self):
+        logged_days = self.get_days_with_active_ot_log()
         for log in self.ot_details:
             if not log.allow_excess_ot and get_timedelta(
                 log.allowed_ot
             ) > get_timedelta(log.attn_ot_hrs):
                 frappe.throw(_("Allowed OT cannot be greater than Attendance OT Hours"))
 
+            if (
+                not log.ot_log
+                and (log.employee, getdate(log.attendance_date)) in logged_days
+            ):
+                continue
+
             create_ot_log(ref_doc=log)
         frappe.msgprint(_("Records Updated"))
+
+    def get_days_with_active_ot_log(self):
+        """(employee, date) pairs that already have an uncancelled OT Log,
+        such as one created automatically on attendance submit."""
+        employees = list(
+            {log.employee for log in self.ot_details if not log.ot_log and log.employee}
+        )
+        if not employees:
+            return set()
+        dates = [
+            getdate(log.attendance_date)
+            for log in self.ot_details
+            if log.attendance_date
+        ]
+        active_logs = frappe.get_all(
+            "OT Log",
+            filters=[
+                ["employee", "in", employees],
+                ["attendance_date", "between", [min(dates), max(dates)]],
+                ["is_cancelled", "=", 0],
+            ],
+            fields=["employee", "attendance_date"],
+        )
+        return {(log.employee, getdate(log.attendance_date)) for log in active_logs}
 
     @frappe.whitelist()
     def get_ot_details(self, from_log=False):
@@ -549,7 +580,8 @@ class OTAllowanceEntry(Document):
         data = data + self.get_weekoffs_ot(from_log)
 
         if not data:
-            frappe.msgprint(_("No Records were found for the current filters"))
+            if not frappe.flags.in_ot_auto_sync:
+                frappe.msgprint(_("No Records were found for the current filters"))
             return
         # data = sorted(data, key=lambda x:x.get("attendance_date"))
         data = sorted(
@@ -1095,6 +1127,8 @@ def create_ot_log(ref_doc):
     )
     data["ot_allowance_entry"] = ref_doc.get("parent", "")
     ################## Edited By Aditya at 27-01-2026 ##################
+    # once HR reviews a log it is manual, so auto-sync must not overwrite it
+    data["is_system_generated"] = 0
 
     doc.update(data)
     doc.save()
