@@ -10,6 +10,7 @@ Part 2 - Summary report: aging / upcoming due / month-wise tables, drill-down an
 Difference from "Accounts Payable Aging Summary Report":
   tables 1 and 2 are identical (ageing from the due date); in table 3 (month-wise) an invoice is placed
   in the month of its POSTING DATE + 4 months (July -> November, August -> December, ...).
+  Exception: supplier "Caratlane Trading Private Limited" uses POSTING DATE + 2 months (July -> September).
 """
 
 import calendar
@@ -1550,18 +1551,32 @@ def get_payable_rows(filters):
 	return rows, age_as_on
 
 
-MONTH_SHIFT = 4  # table 3: posting month + 4 months
+MONTH_SHIFT = 4  # table 3: posting month + 4 months (default for every supplier)
+
+# Suppliers that use a different shift (matched on supplier name or supplier id, case-insensitive)
+SUPPLIER_MONTH_SHIFT = {
+	"Caratlane Trading Private Limited": 2,  # posting month + 2 months
+}
+
+
+def month_shift_for(row):
+	"""Months to add to the posting month for this row's supplier."""
+	names = {cstr(row.get("supplier_name")).strip().lower(), cstr(row.get("party")).strip().lower()}
+	for supplier, months in SUPPLIER_MONTH_SHIFT.items():
+		if supplier.strip().lower() in names:
+			return months
+	return MONTH_SHIFT
 
 
 def shifted_month_date(row):
-	"""First day of (posting month + MONTH_SHIFT). Falls back to the ageing date if there is no posting date."""
+	"""First day of (posting month + supplier shift). Falls back to the ageing date if there is no posting date."""
 	base = getdate(row.get("posting_date") or row.entry_date)
-	index = base.year * 12 + (base.month - 1) + MONTH_SHIFT
+	index = base.year * 12 + (base.month - 1) + month_shift_for(row)
 	return getdate(f"{index // 12}-{index % 12 + 1:02d}-01")
 
 
 def get_bucket_keys(age, month_date):
-	"""All summary buckets a voucher belongs to (month_date = date whose month is used for table 3)."""
+	"""All summary buckets a voucher belongs to."""
 	keys = ["total"]
 
 	if age > 0:
@@ -1626,7 +1641,7 @@ LABEL_CELL = CELL + "background:#e3eef9;color:#1b2a3a;font-weight:700;text-align
 BANNER = (
 	"padding:14px 12px;border:1px solid #d3e2f0;text-align:center;font-size:14px;font-weight:700;"
 	"letter-spacing:.8px;text-transform:uppercase;color:#14283c;"
-	"background:#cfe1f2;background:linear-gradient(90deg,#b4d1ea,#e1ecf7);"
+	"background:#c6dbf0;"
 )
 CARD = (
 	"display:inline-block;border-radius:0;overflow:hidden;border:1px solid #8fb0d0;"
@@ -1650,9 +1665,9 @@ def _count_link(count, key, label, interactive):
 	if not count or not interactive:
 		return str(count)
 	return (
-		f'<a class="apsdm-drill" data-bucket="{key}" data-label="{escape_html(label)}" '
-		'style="cursor:pointer;color:inherit;text-decoration:none;border-bottom:0;">'
-		f"{count}</a>"
+		f'<span class="apsdm-drill" data-bucket="{key}" data-label="{escape_html(label)}" '
+		'style="cursor:pointer;color:inherit;text-decoration:none;">'
+		f"{count}</span>"
 	)
 
 
@@ -1701,16 +1716,16 @@ def _month_table(stats, interactive):
 		shade = "#ffffff" if index % 2 == 0 else "#f5f9fd"
 		body += f"""<tr>
 			<td style="{LABEL_CELL}">{label}</td>
-			<td style="{CELL}{NUM}background:{shade};">{_count_link(count, key, label, interactive)}</td>
-			<td style="{CELL}{NUM}background:{shade};font-weight:600;">{fmt_inr(amount, 2)}</td>
+			<td style="{CELL}{NUM}color:#1b2a3a;background:{shade};">{_count_link(count, key, label, interactive)}</td>
+			<td style="{CELL}{NUM}color:#1b2a3a;background:{shade};font-weight:600;">{fmt_inr(amount, 2)}</td>
 		</tr>"""
 
 	count, amount = _count_and_amount(stats, "total")
 	amount_width = max(190, int(len(fmt_inr(amount, 2)) * 9) + 30)
 	foot = f"""<tr>
-		<td style="{CELL}background:#a9c7e6;font-weight:700;font-size:13.5px;">Total Payable</td>
-		<td style="{CELL}{NUM}background:#a9c7e6;font-weight:700;">{_count_link(count, "total", "Total Payable", interactive)}</td>
-		<td style="{CELL}{NUM}background:#a9c7e6;font-weight:700;">{fmt_inr(amount, 2)}</td>
+		<td style="{CELL}color:#1b2a3a;background:#a9c7e6;font-weight:700;font-size:13.5px;">Total Payable</td>
+		<td style="{CELL}{NUM}color:#1b2a3a;background:#a9c7e6;font-weight:700;">{_count_link(count, "total", "Total Payable", interactive)}</td>
+		<td style="{CELL}{NUM}color:#1b2a3a;background:#a9c7e6;font-weight:700;">{fmt_inr(amount, 2)}</td>
 	</tr>"""
 
 	return f"""
