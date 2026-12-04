@@ -138,6 +138,9 @@ def send_department_report_emails(
     """
     sent = []
     skipped = []
+    sender = (
+        frappe.db.get_single_value("Biometric Settings", "auto_mail_id") or ALERT_SENDER
+    )
 
     for department in departments:
         report = build_report(department)
@@ -159,7 +162,7 @@ def send_department_report_emails(
         frappe.sendmail(
             recipients=", ".join(manager_emails),
             cc=cc,
-            sender=ALERT_SENDER,
+            sender=sender,
             subject=get_subject(department),
             message=render_html(department, report),
             now=True,
