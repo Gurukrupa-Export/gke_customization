@@ -1113,6 +1113,122 @@ class ProductReturnOrderForm(Document):
 			bom_doc.validate()
 			bom_doc.save()
 			# update_totals("BOM", bom_doc.name)
+	def on_cancel(self):
+		PRO = frappe.get_all(
+			"Product Return Order",
+			filters={"product_return_order_form": self.name},
+			fields=["name", "docstatus"],
+		)
+		for pro in PRO:
+			pro_doc = frappe.get_doc("Product Return Order", pro.name)
+
+			if pro.docstatus == 1:
+				pro_doc.cancel()
+			elif pro.docstatus == 0:
+				pro_doc.db_set("workflow_state", "Cancelled")
+				pro_doc.db_set("docstatus", 2)
+
+		if PRO:
+			frappe.msgprint(
+				f"Cancelled Product Return Order(s)",
+				alert=True,
+			)
+		if self.ref_company == "KG":
+			self.cancel_remote_prf()
+
+		self.db_set("status", "Cancelled")
+
+	def cancel_remote_prf(self):
+
+		settings = frappe.get_single("Data Migration in KGGK")
+		site_url = (settings.to_site).rstrip("/")
+
+		if not site_url:
+			frappe.throw("To Site is not configured in Data Migration in KGGK")
+
+		headers = {
+			"Authorization": f"token {settings.api_key}:{settings.api_secret}",
+			"Accept": "application/json",
+			"Content-Type": "application/json",
+		}
+
+		doc_url = f"{site_url}/api/resource/Product Return Order Form/{self.name}"
+		# frappe.throw(f"{doc_url}")
+		try:
+			# Fetch remote PRF
+			res = requests.get(doc_url, headers=headers, timeout=30)
+
+			if res.status_code == 404:
+				frappe.msgprint(
+					f"PRF {self.name} not found on remote site.",
+					alert=True,
+				)
+				return
+
+			res.raise_for_status()
+
+			remote_prf = res.json().get("data", {})
+			remote_status = remote_prf.get("docstatus")
+
+			if remote_status == 2:
+				return
+
+			pro_res = requests.get(
+				f"{site_url}/api/resource/Product Return Order",
+				headers=headers,
+				params={
+					"filters": frappe.as_json([
+						["Product Return Order", "product_return_order_form", "=", self.name]
+					]),
+					"fields": frappe.as_json(["name", "docstatus"]),
+					"limit_page_length": 0,
+				},
+				timeout=30,
+			)
+			pro_res.raise_for_status()
+
+			PRO = pro_res.json().get("data", [])
+
+			for pro in PRO:
+				pro_name = pro.get("name")
+				pro_docstatus = pro.get("docstatus")
+				if pro_docstatus in (0, 1):
+					update_res = requests.post(
+						f"{site_url}/api/method/cancel_remote_pro",
+						headers=headers,
+						json={
+							"pro_name": pro_name,
+						},
+						timeout=60,
+					)
+					if not update_res.ok:
+						frappe.throw(
+							f"Failed to cancel remote PRO {pro_name}: "
+							f"{update_res.text[:2000]}"
+						)
+
+
+			if remote_status == 1:
+				cancel_res = requests.post(
+					f"{site_url}/api/method/frappe.client.cancel",
+					headers=headers,
+					json={
+						"doctype": "Product Return Order Form",
+						"name": self.name,
+					},
+					timeout=60,
+				)
+				cancel_res.raise_for_status()
+
+			frappe.msgprint(
+				f"Remote PRF {self.name} and linked PROs processed.",
+				alert=True,
+			)
+
+		except requests.exceptions.RequestException as e:
+			frappe.throw(
+				f"Could not process remote PRF {self.name}: {e}"
+			)
 
 	def on_submit(self):
 		if self.ref_company == "KG":	
