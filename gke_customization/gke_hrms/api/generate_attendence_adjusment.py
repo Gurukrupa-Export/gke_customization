@@ -1790,7 +1790,9 @@ def update_proceed_check_in_modify(docname):
 
             # frappe.throw(f"{adjusted_days}")
 
-            keep_days = round(adjusted_days)
+
+            keep_days = round(adjusted_days) - len(sandwich_dates)
+
 
             # --------------------------------------------------
             # 7. Create eligible working dates
@@ -1808,13 +1810,6 @@ def update_proceed_check_in_modify(docname):
                     working_dates.append(current_date)
                 current_date = add_days(current_date, 1)
 
-            total_working_dates = len(working_dates) - len(sandwich_dates)
-
-            # frappe.throw(
-            #     f"Working Dates: {len(working_dates)}\n"
-            #     f"Sandwich Dates: {len(sandwich_dates)}\n"
-            #     f"Total Paid Working Dates: {total_working_dates}"
-            # )
             # --------------------------------------------------
             # 8. Additional Salary (existing logic)
             # --------------------------------------------------
@@ -1884,7 +1879,7 @@ def update_proceed_check_in_modify(docname):
                 additional_salary.insert(ignore_permissions=True)
                 additional_salary.submit()
 
-            keep_days = total_working_dates
+                keep_days = len(working_dates)
             
             # Existing full-day adjustment
             if (
@@ -2040,77 +2035,6 @@ def update_proceed_check_in_modify(docname):
 
             {str(error)}
             """
-        )
-
-        frappe.db.commit()
-
-
-
-
-@frappe.whitelist()
-def update_proceed_attendance_modify(docname):
-    doc = frappe.get_doc("Attendance Adjustment Tool", docname)
-    try:
-        from_date = doc.from_date
-        to_date = doc.to_date
-        # l = []
-        for row in doc.adjustment_details:
-            if not row.processed:
-                frappe.throw(
-                    "Please check the 'Proceed' checkbox in Adjustment Details before continuing."
-                )
-            # l.append(row.employee)
-            employee = row.employee
-            # frappe.throw(f"{employee}")
-
-            # Fetch all submitted attendance
-            attendance_list = frappe.db.get_all(
-                "Attendance",
-                filters={
-                    "employee": employee,
-                    "attendance_date": ["between", [from_date, to_date]],
-                    "docstatus": 1,
-                },
-                fields=["name"],
-            )
-            # frappe.throw("11111111111111111111111111111lkjkjhgdxgfvhbj")
-            # frappe.throw(f"{attendance_list}")
-            # Cancel attendance
-            for att in attendance_list:
-                frappe.db.set_value(
-                    "Attendance",
-                    att.name,
-                    {
-                        "docstatus": 2,
-                        "modified": frappe.utils.now(),
-                        "modified_by": frappe.session.user,
-                    },
-                )
-
-        # frappe.throw(f"{l}")
-        frappe.db.commit()
-
-        doc.db_set("workflow_state", "Update Attendance Completed")
-
-        doc.db_set("update_attendance", 1)
-    except Exception:
-        error = frappe.get_traceback()
-
-        log = frappe.log_error(
-            title=f"Attendance Adjustment Failed: {doc.name}", message=error
-        )
-
-        doc.db_set("workflow_state", "Failed")
-
-        doc.db_set(
-            "error_details",
-            f"""
-            Process failed.
-
-            Check Error Log: {log.name}
-
-            {error!s}
-            """,
         )
 
         frappe.db.commit()
