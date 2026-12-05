@@ -7,11 +7,12 @@ from datetime import date
 
 import frappe
 import requests
+from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 
-from gke_customization.gke_order_forms.doc_events.item import create_item_kggk
-from gke_customization.gke_price_list.kggk_push import push_after_commit
+from gke_customization.gke_order_forms.doc_events.item import create_bom_kggk, create_item_kggk
+from gke_customization.gke_price_list.kggk_push import push_after_commit, remote_error_text
 
 KGGK_ITEM_PUSH = "gke_customization.gke_order_forms.doc_events.item.create_item_kggk"
 KGGK_BOM_PUSH = "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
@@ -238,6 +239,14 @@ def build_other_detail(doc, new_bom):
 class ProductReturnOrder(Document):
     def validate(self):
         if self.workflow_state == "BOM Calculated":
+            # The BOM copies Setting Type from here, and create_bom_kggk sends only Nova Glow
+            # BOMs to KGGK. A blank value used to build a BOM that was never sent, and the
+            # approval then failed with a bare 417 because KGGK had no BOM to link the serial to.
+            if self.ref_company == "KG" and not self.setting_type:
+                frappe.throw(
+                    _("Set <b>Setting Type</b> before calculating the BOM."),
+                    title=_("Setting Type missing"),
+                )
             if self.bom:
                 bom_doc = frappe.get_doc("BOM", self.bom)
                 new_bom = frappe.copy_doc(bom_doc)
@@ -392,6 +401,10 @@ class ProductReturnOrder(Document):
             serial.custom_gross_wt = self.gross_weight or 0
             compose_series = self.genrate_serial_no(self.new_bom)
             kggk = self.get_kggk_serial_target()
+            if kggk:
+                # Before the serial exists: KGGK's serial script links it to KGGK's copy of
+                # this order's BOM and refuses (417) when there is none.
+                self.ensure_bom_on_kggk(*kggk)
             serial.serial_no = self.get_free_serial_no(compose_series, kggk)
             serial.insert(ignore_permissions=True)
             self.db_set("serial_no", serial.name, update_modified=False)
@@ -466,8 +479,11 @@ class ProductReturnOrder(Document):
                         ),
                     )
 
+                    # KGGK's own reason, not just "417 Client Error ... for url".
+                    reason = remote_error_text(getattr(e, "response", None))
                     frappe.throw(
-                        "Remote Serial No synchronization failed:\n\n" + str(e)
+                        "Remote Serial No synchronization failed:\n\n"
+                        + (f"{reason}\n\n({e})" if reason else str(e))
                     )
 
                 except Exception as e:
@@ -480,6 +496,74 @@ class ProductReturnOrder(Document):
                         "Unexpected error during Serial No synchronization:\n\n"
                         + str(e)
                     )
+
+    def ensure_bom_on_kggk(self, site_url, headers):
+        """Make sure KGGK's copy of this order has its BOM, pushing the BOM now if it does not.
+
+        The BOM normally reaches KGGK from the after-commit job queued at "BOM Calculated". When
+        that push was skipped or failed, nothing told the user, and the approval failed later
+        with a bare 417 from KGGK's serial script. Pushing it here, inline, fixes the common case;
+        when it still is not there, the approval stops with a message that names the BOM.
+        """
+        if self.kggk_new_bom(site_url, headers):
+            return
+
+        bom = frappe.get_doc("BOM", self.new_bom)
+        # create_bom_kggk finds KGGK's copy, and KGGK links it to this order, by these fields.
+        # This order's new_bom is its BOM, so they can only ever point here.
+        if (
+            bom.get("custom_kggk_source_doctype") != "Product Return Order"
+            or bom.get("custom_kggk_source_name") != self.name
+        ):
+            bom.db_set(
+                {
+                    "custom_kggk_source_doctype": "Product Return Order",
+                    "custom_kggk_source_name": self.name,
+                },
+                update_modified=False,
+            )
+        create_bom_kggk(bom, pro_name=self.name)
+
+        if not self.kggk_new_bom(site_url, headers):
+            frappe.throw(
+                _(
+                    "BOM {0} is not on KGGK for {1}, so KGGK cannot attach the Serial No. "
+                    "Check the Error Log for the BOM push, then approve again."
+                ).format(frappe.bold(self.new_bom), frappe.bold(self.name)),
+                title=_("BOM not on KGGK"),
+            )
+
+    def kggk_new_bom(self, site_url, headers):
+        """The new_bom KGGK holds for this order, or None (also when KGGK has no such order)."""
+        try:
+            response = requests.get(
+                site_url + "/api/method/frappe.client.get_value",
+                headers=headers,
+                params={
+                    "doctype": "Product Return Order",
+                    "filters": json.dumps({"name": self.name}),
+                    "fieldname": "new_bom",
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+        except requests.exceptions.RequestException as e:
+            reason = remote_error_text(getattr(e, "response", None))
+            frappe.log_error(
+                title="Remote BOM Check Failed",
+                message=json.dumps(
+                    {"document": self.name, "error": str(e), "response": reason},
+                    default=str,
+                    indent=2,
+                ),
+            )
+            frappe.throw(
+                _("Could not check the BOM of {0} on the KGGK site: {1}").format(
+                    self.name, reason or e
+                )
+            )
+        message = response.json().get("message") or {}
+        return message.get("new_bom") if isinstance(message, dict) else None
 
     def get_kggk_serial_target(self):
         """(site_url, headers) when this return's serial must also be created on KGGK, else None.
