@@ -7,8 +7,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, get_first_day, getdate, nowdate
 
-# Billing-wise summary is hidden for now. Set to True to show it again.
-SHOW_BILLING_SUMMARY = False
+# Set to False to hide the billing-wise summary.
+SHOW_BILLING_SUMMARY = True
 
 ITEM_LIKE_CONDITIONS = "(item_code LIKE 'D-Polished%%' OR item_code LIKE 'D-LGD%%')"
 
@@ -142,12 +142,48 @@ def get_period_summary(company, from_date, to_date):
 	}
 
 
+def get_purchase_invoice_map():
+	"""{batch_no: {Purchase Invoice names}} for submitted Purchase Invoices, matching the
+	batch via the PI item, its serial-and-batch bundle, or the linked Purchase Receipt item
+	(and that item's bundle)."""
+	inv_map = {}
+	for batch_no, pi in frappe.db.sql(
+		"""
+		SELECT pii.batch_no, pi.name
+		FROM `tabPurchase Invoice Item` pii
+		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+		WHERE pi.docstatus = 1 AND IFNULL(pii.batch_no, '') != ''
+		UNION
+		SELECT sbe.batch_no, pi.name
+		FROM `tabPurchase Invoice Item` pii
+		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+		INNER JOIN `tabSerial and Batch Entry` sbe ON sbe.parent = pii.serial_and_batch_bundle
+		WHERE pi.docstatus = 1 AND IFNULL(sbe.batch_no, '') != ''
+		UNION
+		SELECT pri.batch_no, pi.name
+		FROM `tabPurchase Invoice Item` pii
+		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+		INNER JOIN `tabPurchase Receipt Item` pri ON pri.name = pii.pr_detail
+		WHERE pi.docstatus = 1 AND IFNULL(pri.batch_no, '') != ''
+		UNION
+		SELECT sbe.batch_no, pi.name
+		FROM `tabPurchase Invoice Item` pii
+		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+		INNER JOIN `tabPurchase Receipt Item` pri ON pri.name = pii.pr_detail
+		INNER JOIN `tabSerial and Batch Entry` sbe ON sbe.parent = pri.serial_and_batch_bundle
+		WHERE pi.docstatus = 1 AND IFNULL(sbe.batch_no, '') != ''
+		"""
+	):
+		inv_map.setdefault(batch_no, set()).add(pi)
+	return inv_map
+
+
 def get_status_stock(company=None):
 	"""Snapshot of stock on hand today, bucketed by status (not by posting date).
 
 	Buckets are mutually exclusive and add up to the closing stock:
-	- sales_return: latest movement is a sales return
-	- dn_issue: latest movement is a (non-return) Delivery Note
+	- sales_return: latest incoming movement is a sales return
+	- dn_issue: latest incoming movement is a (non-return) Delivery Note
 	- billed: remaining stock with a submitted Purchase Invoice
 	- to_bill: remaining stock with no Purchase Invoice
 	Returns {bucket: {"qty", "value", "batches": [..]}}.
@@ -159,8 +195,10 @@ def get_status_stock(company=None):
 		SELECT
 			u.batch_no, u.warehouse,
 			SUM(u.qty) AS qty, SUM(u.val) AS val,
-			SUBSTRING_INDEX(GROUP_CONCAT(u.voucher_type ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_type,
-			SUBSTRING_INDEX(GROUP_CONCAT(u.voucher_no ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_no
+			-- last INCOMING movement (qty > 0): outgoing movements (e.g. a small Delivery Note)
+			-- must not re-label the stock that is still on hand
+			SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN u.qty > 0 THEN u.voucher_type END ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_type,
+			SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN u.qty > 0 THEN u.voucher_no END ORDER BY u.posting_datetime DESC, u.creation DESC SEPARATOR '|'), '|', 1) AS last_no
 		FROM (
 			SELECT sle.batch_no, sle.warehouse, sle.actual_qty AS qty, sle.stock_value_difference AS val,
 				sle.voucher_type, sle.voucher_no, sle.posting_datetime, sle.creation
@@ -191,26 +229,19 @@ def get_status_stock(company=None):
 	dn_returns = returns_of("Delivery Note")
 	si_returns = returns_of("Sales Invoice")
 
-	invoiced = set()
-	batch_nos = list({r.batch_no for r in rows})
-	for i in range(0, len(batch_nos), 5000):
-		invoiced |= set(
-			frappe.db.sql_list(
-				"""
-				SELECT DISTINCT pii.batch_no FROM `tabPurchase Invoice Item` pii
-				INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
-				WHERE pi.docstatus = 1 AND pii.batch_no IN %(b)s
-				""",
-				{"b": batch_nos[i : i + 5000]},
-			)
-		)
+	inv_map = get_purchase_invoice_map()
+	invoiced = set(inv_map)
 
-	out = {k: {"qty": 0.0, "value": 0.0, "batches": set()} for k in ("billed", "to_bill", "dn_issue", "sales_return")}
+	out = {
+		k: {"qty": 0.0, "value": 0.0, "batches": set(), "vouchers": set()}
+		for k in ("billed", "to_bill", "dn_issue", "sales_return")
+	}
 
 	def add(bucket, r):
 		out[bucket]["qty"] += flt(r.qty)
 		out[bucket]["value"] += flt(r.val)
 		out[bucket]["batches"].add(r.batch_no)
+		out[bucket]["vouchers"].add((r.last_type, r.last_no))
 
 	# Mutually exclusive flow per batch/warehouse still on hand:
 	# returned by customer -> sales return; sent on Delivery Note -> on delivery;
@@ -249,6 +280,45 @@ BILLING_KEYS = {
 }
 
 
+def get_billing_detail(company, bucket):
+	"""Source documents behind a Current Stock Status row, so the user lands on a
+	document list (Delivery Note / Purchase Invoice / ...) instead of a Batch list."""
+	data = get_status_stock(company)[bucket]
+	batches = sorted(data["batches"])
+	vouchers = data["vouchers"]
+
+	if bucket == "dn_issue":
+		# stock whose last movement is a Delivery Note
+		return {"doctype": "Delivery Note", "names": sorted({n for t, n in vouchers if t == "Delivery Note"})}
+
+	if bucket == "sales_return":
+		# last movement is a return Delivery Note or return Sales Invoice; a list route
+		# shows one doctype, so open the one holding most of the stock
+		by_type = {}
+		for t, n in vouchers:
+			by_type.setdefault(t, set()).add(n)
+		doctype = max(by_type, key=lambda t: len(by_type[t])) if by_type else "Sales Invoice"
+		return {"doctype": doctype, "names": sorted(by_type.get(doctype, []))}
+
+	if bucket == "billed":
+		# submitted Purchase Invoices that carry these batches
+		inv_map = get_purchase_invoice_map()
+		names = set().union(*(inv_map.get(b, set()) for b in batches))
+		return {"doctype": "Purchase Invoice", "names": sorted(names)}
+
+	# to_bill: the Purchase Receipts the batches were received on
+	names = set()
+	for i in range(0, len(batches), 5000):
+		names |= set(
+			frappe.get_all(
+				"Batch",
+				filters={"name": ["in", batches[i : i + 5000]], "reference_doctype": "Purchase Receipt"},
+				pluck="reference_name",
+			)
+		)
+	return {"doctype": "Purchase Receipt", "names": sorted(n for n in names if n)}
+
+
 @frappe.whitelist()
 def get_detail_vouchers(company=None, from_date=None, to_date=None, key=None):
 	from_date = getdate(from_date)
@@ -258,8 +328,7 @@ def get_detail_vouchers(company=None, from_date=None, to_date=None, key=None):
 
 	billing_bucket = {k: b for b, ks in BILLING_KEYS.items() for k in ks}.get(key)
 	if billing_bucket:
-		snap = get_status_stock(company)
-		return {"doctype": "Batch", "names": sorted(snap[billing_bucket]["batches"])}
+		return get_billing_detail(company, billing_bucket)
 
 	if key in ("inward_qty", "return_qty"):
 		doctype = "Purchase Receipt"
@@ -478,22 +547,19 @@ def build_billing_tables_html(summary):
 	if not SHOW_BILLING_SUMMARY:
 		return ""
 	row = summary.get("today") or {}
-	rows = ""
-	for title, qty_key, val_key in BILLING_TABLES:
-		rows += f"""<tr>
-			<td class="col-period"><div class="period-title">{title}</div></td>
-			<td>{flt(row.get(qty_key)):,.3f}</td>
-			<td>{flt(row.get(val_key)):,.2f}</td></tr>"""
 	total_qty = sum(flt(row.get(q)) for _t, q, _v in BILLING_TABLES)
 	total_val = sum(flt(row.get(v)) for _t, _q, v in BILLING_TABLES)
-	rows += f"""<tr class="total-row">
-		<td class="col-period"><div class="period-title">Total (= Closing Stock)</div></td>
-		<td>{total_qty:,.3f}</td><td>{total_val:,.2f}</td></tr>"""
+	heads = "".join(f"<th>{title}</th>" for title, _q, _v in BILLING_TABLES)
+	qty_cells = "".join(f"<td>{flt(row.get(q)):,.3f}</td>" for _t, q, _v in BILLING_TABLES)
+	val_cells = "".join(f"<td>{flt(row.get(v)):,.2f}</td>" for _t, _q, v in BILLING_TABLES)
 	return f"""
 	<div class="section-title">Current Stock Status – {formatdate(row.get("from_date"))}</div>
-	<table class="data">
-		<thead><tr><th class="col-period" style="text-align:left">Status</th><th>Cts</th><th>Value</th></tr></thead>
-		<tbody>{rows}</tbody>
+	<table class="data billing">
+		<thead><tr><th class="col-period" style="text-align:left"></th>{heads}<th>Total (= Closing Stock)</th></tr></thead>
+		<tbody>
+			<tr><td class="col-period"><div class="period-title">Cts</div></td>{qty_cells}<td><b>{total_qty:,.3f}</b></td></tr>
+			<tr><td class="col-period"><div class="period-title">Value</div></td>{val_cells}<td><b>{total_val:,.2f}</b></td></tr>
+		</tbody>
 	</table>"""
 
 
@@ -533,6 +599,9 @@ def build_summary_html(summary, as_on_date):
 			table.data th {{ text-align: right; font-size: 10px; text-transform: uppercase; color: #9c6b7e;
 				background: #fdf2f7; border-bottom: 1px solid #f1d7e2; padding: 12px 14px; }}
 			table.data td {{ text-align: right; padding: 13px 14px; border-bottom: 1px solid #f8eaf0; }}
+			table.billing {{ table-layout: fixed; }}
+			table.billing th, table.billing td {{ text-align: center; padding: 10px 6px; font-size: 11px; }}
+			table.billing .col-period {{ min-width: 0; width: 60px; text-align: left !important; }}
 			.col-period {{ text-align: left !important; min-width: 200px; }}
 			.period-title {{ font-weight: bold; font-size: 13px; }}
 			.period-range {{ font-size: 10px; color: #9c6b7e; }}
