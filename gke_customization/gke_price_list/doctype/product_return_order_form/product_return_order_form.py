@@ -11,7 +11,8 @@ import requests
 from pypika import Order
 from frappe.query_builder import DocType
 from frappe.model.document import Document
-from gke_customization.gke_price_list.kggk_push import push_after_commit
+from urllib.parse import quote
+from gke_customization.gke_price_list.kggk_push import push_after_commit, remote_error_text
 from frappe.utils import flt
 from gke_customization.gke_price_list.doctype.product_return_order_form.e_invoice_logic import validate_e_invoice_items
 from gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form_api import trigger_pricing_calculation
@@ -5265,128 +5266,74 @@ def sync_product_return_form_to_remote(doc, method=None):
 	}
 
 	# =====================================================
-	# CREATE REMOTE DOCUMENT
+	# CREATE (ONLY IF MISSING) AND SUBMIT ON KGGK
 	# =====================================================
+	# Safe to run again: an existing form is not posted twice (that failed as a duplicate), and a
+	# form KGGK already holds as submitted is left alone. This is what "Retry KGGK Sync" relies on.
+
+	form_url = url + "/" + quote(doc.name, safe="")
+	created = False
 
 	try:
+		remote_data = _get_remote_form(form_url, headers)
 
-		resp = requests.post(
-			url,
-			headers=headers,
-			data=json.dumps(payload, default=str),
-			timeout=30
-		)
-		resp.raise_for_status()
-		response = resp.json()
-
-		frappe.log_error(
-			title="Remote Product Return Form Created",
-			message=str(response)
-		)
-
-		# =================================================
-		# GET CREATED DOCUMENT NAME
-		# =================================================
-
-		remote_doc = None
-
-		if isinstance(response, dict):
-
-			if response.get("data"):
-				remote_doc = response.get("data")
-
-			elif response.get("message"):
-				remote_doc = response.get("message")
-
-		if not remote_doc:
-			frappe.throw(
-				"Remote Product Return Order Form was created, "
-				"but the response did not contain the document."
+		if remote_data is None:
+			resp = requests.post(
+				url,
+				headers=headers,
+				data=json.dumps(payload, default=str),
+				timeout=30
 			)
-
-		remote_name = remote_doc.get("name")
-
-		if not remote_name:
-			frappe.throw(
-				"Remote Product Return Order Form name was not returned."
+			resp.raise_for_status()
+			created = True
+			frappe.log_error(
+				title="Remote Product Return Form Created",
+				message=str(resp.json())
 			)
-
-		# =================================================
-		# GET REMOTE DOCUMENT
-		# =================================================
-
-		get_url = (
-			base_url
-			+ "/api/resource/Product%20Return%20Order%20Form/"
-			+ remote_name
-		)
-
-		remote_resp = requests.get(
-			get_url,
-			headers=headers,
-			timeout=30
-		)
-		remote_resp.raise_for_status()
-		remote_response = remote_resp.json()
-
-		remote_data = remote_response.get("data", {})
-
-		workflow_state = remote_data.get("workflow_state")
-		remote_docstatus = remote_data.get("docstatus")
+			remote_data = _get_remote_form(form_url, headers) or {}
 
 		frappe.log_error(
 			title="Remote Product Return Form State",
 			message=json.dumps({
-				"name": remote_name,
-				"workflow_state": workflow_state,
-				"docstatus": remote_docstatus
+				"name": doc.name,
+				"workflow_state": remote_data.get("workflow_state"),
+				"docstatus": remote_data.get("docstatus")
 			}, default=str)
 		)
 
-		# =================================================
-		# SUBMIT REMOTE DOCUMENT
-		# =================================================
-
-		if remote_docstatus != 1:
-
-			submit_url = (
-				base_url
-				+ "/api/resource/Product%20Return%20Order%20Form/"
-				+ remote_name
-			)
-
-			submit_payload = {
-				"docstatus": 1
-			}
-
-			submit_resp = requests.put(
-				submit_url,
-				headers=headers,
-				data=json.dumps(submit_payload),
-				timeout=30
-			)
-			submit_resp.raise_for_status()
-			submit_response = submit_resp.json()
-
-			frappe.log_error(
-				title="Remote Product Return Form Submitted",
-				message=json.dumps(
-					submit_response,
-					default=str
+		if remote_data.get("docstatus") != 1:
+			try:
+				submit_resp = requests.put(
+					form_url,
+					headers=headers,
+					data=json.dumps({"docstatus": 1}),
+					timeout=30
 				)
-			)
+				submit_resp.raise_for_status()
+				frappe.log_error(
+					title="Remote Product Return Form Submitted",
+					message=json.dumps(submit_resp.json(), default=str)
+				)
+			except requests.exceptions.RequestException as submit_error:
+				# KGGK can save the submit and still answer with an error (a 403 about Sales Taxes
+				# and Charges on Return forms). What counts is the state KGGK ended in.
+				after = _get_remote_form(form_url, headers) or {}
+				if after.get("docstatus") != 1:
+					raise
+				frappe.log_error(
+					title="Remote Product Return Form Submitted With Error",
+					message=(
+						f"{doc.name} is submitted on KGGK, but KGGK answered: "
+						f"{remote_error_text(getattr(submit_error, 'response', None)) or submit_error}"
+					)
+				)
+
+		return {"name": doc.name, "created": created, "submitted": True}
 
 	except Exception as e:
 
-		error_detail = str(e)
-
-		try:
-			error_detail += (
-				"\n\nResponse body:\n"
-				+ e.response.text
-			)
-		except Exception:
-			pass
+		reason = remote_error_text(getattr(e, "response", None))
+		error_detail = str(e) + (f"\n\nKGGK said: {reason}" if reason else "")
 
 		frappe.log_error(
 			title="Product Return Order Form Remote Sync Failed",
@@ -5397,4 +5344,29 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"Remote Product Return Order Form Sync Failed: "
 			+ error_detail
 		)
+
+
+def _get_remote_form(form_url, headers):
+	"""KGGK's copy of a Product Return Order Form (its ``data``), or None when KGGK has none."""
+	response = requests.get(form_url, headers=headers, timeout=30)
+	if response.status_code == 404:
+		return None
+	response.raise_for_status()
+	return response.json().get("data") or {}
+
+
+@frappe.whitelist()
+def retry_kggk_sync(name):
+	"""Send an approved form to KGGK again: the "Retry KGGK Sync" button.
+
+	The automatic push runs once, after the approval commits; when KGGK refused it, the form
+	stayed approved here and missing there, and the only way to resend was System Console.
+	"""
+	frappe.only_for("System Manager")
+	doc = frappe.get_doc("Product Return Order Form", name)
+	if doc.docstatus != 1 or doc.ref_company != "KG":
+		frappe.throw("Only an approved Product Return Order Form with Ref Company KG is sent to KGGK.")
+	if not frappe.db.get_single_value("Data Migration in KGGK", "prf_to_site"):
+		frappe.throw("Set <b>PRF To Site</b> on <b>Data Migration in KGGK</b> first.")
+	return sync_product_return_form_to_remote(doc)
 
