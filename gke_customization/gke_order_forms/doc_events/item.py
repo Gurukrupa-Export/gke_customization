@@ -1118,10 +1118,23 @@ def create_item_kggk(doc, method=None):
 def create_bom_kggk(doc,pro_name, method=None):
     # base_url = "https://kggk-uat.m.frappe.cloud"
     # base_url = "https://gkexport-dummy-v16.m.frappe.cloud"
-    if not (doc.setting_type == "Nova Glow" and doc.custom_kggk_source_doctype == "Product Return Order"):
+    if doc.custom_kggk_source_doctype != "Product Return Order":
         return
+    # A Product Return Order BOM that is not sent leaves KGGK's copy of the order without a BOM,
+    # and the order's approval then fails at KGGK's serial script. These used to return quietly;
+    # raising lets run_push (and the approval's inline push) say why.
+    if doc.setting_type != "Nova Glow":
+        frappe.throw(
+            f"BOM {doc.name} of {pro_name} was not sent to KGGK: its Setting Type is "
+            f"{frappe.bold(doc.setting_type or 'blank')}, and only Nova Glow BOMs are sent."
+        )
     from_site = frappe.db.get_single_value("Data Migration in KGGK","from_site")
     to_site= frappe.db.get_single_value("Data Migration in KGGK","to_site")
+    if not (from_site and to_site):
+        frappe.throw(
+            f"BOM {doc.name} of {pro_name} was not sent to KGGK: set <b>From Site</b> and "
+            "<b>To Site</b> on <b>Data Migration in KGGK</b>."
+        )
     api_key = frappe.db.get_single_value("Data Migration in KGGK", "api_key")
     # api_secret = frappe.db.get_single_value("Data Migration in KGGK", "api_secret")
     migration_settings = frappe.get_single("Data Migration in KGGK")
