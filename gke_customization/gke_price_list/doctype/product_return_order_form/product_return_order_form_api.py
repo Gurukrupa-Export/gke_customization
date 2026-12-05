@@ -209,8 +209,10 @@ def trigger_pricing_calculation(doc):
     calc_fn = calc_mapping.get(credit_note_key)
     if not calc_fn:
         frappe.throw(
+            # Return Subtype is what picks the rule. credit_note_subtype is a Yes/No flag, which made
+            # this read "Return / Yes" and hid the value that actually had no rule.
             f"Pricing calculation not supported for credit note type: "
-            f"{frappe.bold(doc.credit_note_type)} / {frappe.bold(doc.credit_note_subtype)}"
+            f"{frappe.bold(doc.credit_note_type)} / Return Subtype {frappe.bold(doc.return_subtype or 'blank')}"
         )
 
     calc_fn(doc)
