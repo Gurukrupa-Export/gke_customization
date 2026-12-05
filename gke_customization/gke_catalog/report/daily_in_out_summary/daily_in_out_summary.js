@@ -109,8 +109,8 @@ const BILLING_TABLES = [
 	{ title: __("Sales Return Stock"), qty: "sales_return_stock_qty", value: "sales_return_stock_value" }
 ];
 
-// Billing-wise summary is hidden for now. Set to true to show it again.
-const SHOW_BILLING_SUMMARY = false;
+// Set to false to hide the billing-wise summary.
+const SHOW_BILLING_SUMMARY = true;
 
 function build_billing_tables(summary, prefix, linkable) {
 	if (!SHOW_BILLING_SUMMARY) return "";
@@ -122,32 +122,35 @@ function build_billing_tables(summary, prefix, linkable) {
 			? `<span class="sadguru-value-link" data-section="today" data-col="${key}">${v}</span>`
 			: v;
 	};
-	const rows = BILLING_TABLES.map(
-		(t) => `<tr>
-			<td class="${p("col-period")}"><div class="${p("period-title")}">${t.title}</div></td>
-			<td>${cell(t.qty, flt_fmt)}</td>
-			<td>${cell(t.value, money_fmt)}</td>
-		</tr>`
-	).join("");
-
 	const tq = BILLING_TABLES.reduce((a, t) => a + flt(row[t.qty]), 0);
 	const tv = BILLING_TABLES.reduce((a, t) => a + flt(row[t.value]), 0);
-	const total_rows = rows + `<tr class="${p("total-row")}">
-		<td class="${p("col-period")}"><div class="${p("period-title")}">${__("Total (= Closing Stock)")}</div></td>
-		<td>${flt_fmt(tq)}</td>
-		<td>${money_fmt(tv)}</td>
-	</tr>`;
+
+	// Horizontal layout: one column per status, rows for Cts and Value
+	const heads = BILLING_TABLES.map((t) => `<th>${t.title}</th>`).join("");
+	const qty_cells = BILLING_TABLES.map((t) => `<td>${cell(t.qty, flt_fmt)}</td>`).join("");
+	const val_cells = BILLING_TABLES.map((t) => `<td>${cell(t.value, money_fmt)}</td>`).join("");
 
 	return `
 		<div class="${p("section-title")}">${__("Current Stock Status")} – ${frappe.datetime.str_to_user(row.from_date)}</div>
 		<div class="${p("table-wrap")}">
-			<table class="${linkable ? "sadguru-table" : ""}">
+			<table class="${linkable ? "sadguru-table " : ""}${p("billing")}">
 				<thead><tr>
-					<th class="${p("col-period")}">${__("Status")}</th>
-					<th>${__("Cts")}</th>
-					<th>${__("Value")}</th>
+					<th class="${p("col-period")}"></th>
+					${heads}
+					<th>${__("Total (= Closing Stock)")}</th>
 				</tr></thead>
-				<tbody>${total_rows}</tbody>
+				<tbody>
+					<tr>
+						<td class="${p("col-period")}"><div class="${p("period-title")}">${__("Cts")}</div></td>
+						${qty_cells}
+						<td><b>${flt_fmt(tq)}</b></td>
+					</tr>
+					<tr>
+						<td class="${p("col-period")}"><div class="${p("period-title")}">${__("Value")}</div></td>
+						${val_cells}
+						<td><b>${money_fmt(tv)}</b></td>
+					</tr>
+				</tbody>
 			</table>
 		</div>`;
 }
@@ -294,6 +297,9 @@ function export_summary_pdf(summary, generated_on) {
 				tbody td { text-align: right; padding: 14px 16px; border-bottom: 1px solid #f8eaf0; color: #3a1526; }
 				tbody tr:last-child td { border-bottom: none; }
 				tbody tr:nth-child(even) { background: #fdf7fa; }
+				table.billing { table-layout: fixed; }
+				table.billing thead th, table.billing tbody td { text-align: center; white-space: normal; padding: 10px 6px; font-size: 11px; }
+				table.billing .col-period { min-width: 0; width: 60px; padding-left: 10px !important; text-align: left; }
 				.col-period { text-align: left !important; min-width: 200px; padding-left: 16px !important; }
 				.period-title { font-weight: 600; font-size: 13px; }
 				.period-range { font-size: 10.5px; color: #9c6b7e; margin-top: 2px; }
@@ -451,6 +457,27 @@ const SADGURU_SUMMARY_CSS = `
 	background: rgba(194, 68, 122, 0.09);
 	border-left: 1px solid rgba(194, 68, 122, 0.25);
 	padding-right: 20px !important;
+}
+.sadguru-billing { table-layout: fixed; }
+.sadguru-billing thead th {
+	white-space: normal;
+	text-align: center;
+	padding: 10px 6px;
+	font-size: 9.5px;
+	line-height: 1.25;
+}
+.sadguru-billing tbody td {
+	white-space: normal;
+	text-align: center;
+	padding: 12px 6px;
+	font-size: 12.5px;
+	word-break: break-word;
+}
+.sadguru-billing .sadguru-col-period {
+	min-width: 0;
+	width: 60px;
+	padding-left: 10px !important;
+	text-align: left;
 }
 .sadguru-value-link {
 	cursor: pointer;
