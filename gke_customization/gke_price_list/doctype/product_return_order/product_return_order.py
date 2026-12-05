@@ -15,6 +15,8 @@ from gke_customization.gke_price_list.kggk_push import push_after_commit
 
 KGGK_ITEM_PUSH = "gke_customization.gke_order_forms.doc_events.item.create_item_kggk"
 KGGK_BOM_PUSH = "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
+# How many taken numbers get_free_serial_no skips before giving up.
+MAX_SERIAL_TRIES = 50
 
 
 def on_update(self):
@@ -389,36 +391,13 @@ class ProductReturnOrder(Document):
             serial.custom_order_type = "Repair"
             serial.custom_gross_wt = self.gross_weight or 0
             compose_series = self.genrate_serial_no(self.new_bom)
-            sr_no = make_autoname(compose_series)
-            serial.serial_no = sr_no
-            # frappe.throw(f"Serial No = {serial.serial_no}")
+            kggk = self.get_kggk_serial_target()
+            serial.serial_no = self.get_free_serial_no(compose_series, kggk)
             serial.insert(ignore_permissions=True)
-            # serial.save()
             self.db_set("serial_no", serial.name, update_modified=False)
-            # self.serial_no = serial.name
-            if serial.name and self.is_jewelex_tag and self.ref_company == "KG":
-                migration_settings = frappe.get_single("Data Migration in KGGK")
-                # Send the serial to the KGGK site only once "PRF To Site" is set, the switch on_update
-                # uses for mirroring; until then it stays local and the approval goes through.
-                if not migration_settings.get("prf_to_site"):
-                    return
-                site_url = (migration_settings.prf_to_site or "").rstrip("/")
-                api_key = migration_settings.api_key
-                api_secret = migration_settings.get_password(
-                    "api_secret", raise_exception=False
-                )
-                if not site_url or not api_key or not api_secret:
-                    frappe.throw(
-                        "Please set <b>PRF To Site</b>, <b>Api Key</b> and "
-                        "<b>Api Secret</b> on <b>Data Migration in KGGK</b>."
-                    )
+            if kggk:
+                site_url, headers = kggk
                 remote_url = site_url + "/api/method/serial_product_return_order"
-
-                headers = {
-                    "Authorization": f"token {api_key}:{api_secret}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                }
 
                 payload = {
                     "name": self.name,
@@ -477,8 +456,9 @@ class ProductReturnOrder(Document):
                                 "document": self.name,
                                 "serial_no": serial.name,
                                 "error": str(e),
+                                # A Response is falsy for 4xx/5xx, so compare with None.
                                 "response": getattr(e.response, "text", None)
-                                if getattr(e, "response", None)
+                                if getattr(e, "response", None) is not None
                                 else None,
                             },
                             default=str,
@@ -501,6 +481,83 @@ class ProductReturnOrder(Document):
                         + str(e)
                     )
 
+    def get_kggk_serial_target(self):
+        """(site_url, headers) when this return's serial must also be created on KGGK, else None.
+
+        Only Jewelex returns with ref KG are sent, and only once "PRF To Site" is set, the switch
+        on_update uses for mirroring; until then the serial stays local.
+        """
+        if not (self.is_jewelex_tag and self.ref_company == "KG"):
+            return None
+        migration_settings = frappe.get_single("Data Migration in KGGK")
+        if not migration_settings.get("prf_to_site"):
+            return None
+        site_url = (migration_settings.prf_to_site or "").rstrip("/")
+        api_key = migration_settings.api_key
+        api_secret = migration_settings.get_password(
+            "api_secret", raise_exception=False
+        )
+        if not site_url or not api_key or not api_secret:
+            frappe.throw(
+                "Please set <b>PRF To Site</b>, <b>Api Key</b> and "
+                "<b>Api Secret</b> on <b>Data Migration in KGGK</b>."
+            )
+        headers = {
+            "Authorization": f"token {api_key}:{api_secret}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        return site_url, headers
+
+    def get_free_serial_no(self, compose_series, kggk=None):
+        """Next serial in compose_series that exists neither here nor on KGGK.
+
+        The serial is created under the same name on both sites. KGGK may already hold a number
+        GK's counter has not reached, and a failed approval rolls the counter back, so without
+        this every retry hits the same taken number. Each make_autoname call moves the counter
+        on; it is saved at the number used once the approval commits.
+        """
+        for _ in range(MAX_SERIAL_TRIES):
+            sr_no = make_autoname(compose_series)
+            if frappe.db.exists("Serial No", sr_no):
+                continue
+            if kggk and self.serial_exists_on_kggk(sr_no, *kggk):
+                continue
+            return sr_no
+        frappe.throw(
+            f"No free Serial No found in series <b>{compose_series}</b> after "
+            f"{MAX_SERIAL_TRIES} tries; the next numbers already exist on this site or on KGGK."
+        )
+
+    def serial_exists_on_kggk(self, sr_no, site_url, headers):
+        try:
+            response = requests.get(
+                site_url + "/api/method/frappe.client.get_count",
+                headers=headers,
+                params={"doctype": "Serial No", "filters": json.dumps({"name": sr_no})},
+                timeout=30,
+            )
+            response.raise_for_status()
+            return bool(response.json().get("message"))
+        except requests.exceptions.RequestException as e:
+            # Don't guess: a number taken on KGGK would only fail later at the push.
+            frappe.log_error(
+                title="Remote Serial No Check Failed",
+                message=json.dumps(
+                    {
+                        "document": self.name,
+                        "serial_no": sr_no,
+                        "error": str(e),
+                        "response": getattr(e.response, "text", None)
+                        if getattr(e, "response", None) is not None
+                        else None,
+                    },
+                    default=str,
+                    indent=2,
+                ),
+            )
+            frappe.throw(f"Could not check Serial No {sr_no} on the KGGK site:\n\n{e}")
+
     def genrate_serial_no(self, new_bom):
         errors = []
         new_bom = frappe.get_doc("BOM", new_bom)
@@ -512,6 +569,8 @@ class ProductReturnOrder(Document):
         series_start = frappe.db.get_value(
             "Manufacturing Setting", {"manufacturer": manufacturer}, ["series_start"]
         )
+        if manufacturer == "Labh":
+            series_start =  "K"
         # metal_type, manufacturer, posting_date = frappe.db.get_value(
         # 	"Manufacturing Work Order",
         # 	mwo_no,
@@ -580,8 +639,10 @@ class ProductReturnOrder(Document):
         if errors:
             frappe.throw("<br>".join(errors))
 
+        # "PR" marks a Product Return Order serial and gives it a prefix of its own: KGGK
+        # already holds numbers in the old <year>1244 series that GK's counter had not reached.
         compose_series = str(
-            series_start + mnf_abbr + m_abbr + dg_abbr + final_date + ".1244"
+            series_start + mnf_abbr + m_abbr + dg_abbr + final_date + "PR" + ".1244"
         )
         return compose_series
 

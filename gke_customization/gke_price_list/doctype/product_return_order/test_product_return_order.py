@@ -7,6 +7,10 @@ import frappe
 import requests
 from frappe.tests import UnitTestCase
 
+from gke_customization.gke_price_list.doctype.product_return_order.product_return_order import (
+	MAX_SERIAL_TRIES,
+)
+
 MOD = "gke_customization.gke_price_list.doctype.product_return_order.product_return_order"
 SERIAL = "SN-F02-TEST"
 URL = "https://kg.example.invalid/api/method/serial_product_return_order"
@@ -49,15 +53,15 @@ class TestProductReturnOrder(UnitTestCase):
 
 	def test_metal_only_bom_takes_zero_grade(self):
 		"""A plain-metal return raised IndexError on diamond_detail[0] at Approve."""
-		self.assertEqual(self.compose(make_bom(metal=["_Test Gold"])), "SLG02F.1244")
+		self.assertEqual(self.compose(make_bom(metal=["_Test Gold"])), "SLG02FPR.1244")
 
 	def test_metal_and_gemstone_bom_takes_zero_grade(self):
 		bom = make_bom(metal=["_Test Gold"], gemstone=["_Test Ruby"])
-		self.assertEqual(self.compose(bom), "SLG02F.1244")
+		self.assertEqual(self.compose(bom), "SLG02FPR.1244")
 
 	def test_diamond_bom_keeps_first_row_grade(self):
 		bom = make_bom(metal=["_Test Gold"], diamond=["_Test VS", "_Test Grade No Abbr"])
-		self.assertEqual(self.compose(bom), "SLGV2F.1244")
+		self.assertEqual(self.compose(bom), "SLGV2FPR.1244")
 
 	def test_grade_without_abbreviation_is_rejected(self):
 		# (<b>)? because msgprint strips HTML from the message when stdin is a TTY.
@@ -99,8 +103,18 @@ def _settings(**overrides):
 
 class _Serial(frappe._dict):
 	def insert(self, ignore_permissions=False):
+		# Serial No is named by its serial_no field.
+		self.name = self.get("serial_no") or self.name
 		self.inserted = True
 		return self
+
+
+def _count_response(count):
+	"""frappe.client.get_count's answer, as requests.get returns it."""
+	response = requests.Response()
+	response.status_code = 200
+	response._content = frappe.as_json({"message": count}).encode()
+	return response
 
 
 class TestJewelexSerialPush(UnitTestCase):
@@ -119,6 +133,7 @@ class TestJewelexSerialPush(UnitTestCase):
 				"company": "_F02 Company",
 				"item_code": "_F02 Item",
 				"is_jewelex_tag": 1,
+				"ref_company": "KG",
 				"jewelex_tag": "F02-TAG",
 				"new_bom": "BOM-F02-TEST",
 			}
@@ -126,13 +141,15 @@ class TestJewelexSerialPush(UnitTestCase):
 		self.serial = _Serial(name=SERIAL)
 		self.settings = _settings()
 		self.post = self._patch(f"{MOD}.requests.post")
+		self.get = self._patch(f"{MOD}.requests.get", return_value=_count_response(0))
+		self.exists = self._patch("frappe.db.exists", return_value=None)
 		self.new_doc = self._patch("frappe.new_doc", return_value=self.serial)
 		self.get_single = self._patch("frappe.get_single", side_effect=lambda doctype: self.settings)
 		# Nothing may reach the database: run-tests commits when it finishes.
-		self._patch(f"{MOD}.make_autoname", return_value=SERIAL)
+		self.autoname = self._patch(f"{MOD}.make_autoname", return_value=SERIAL)
 		self._patch(f"{MOD}.ProductReturnOrder.genrate_serial_no", return_value="SNF02.1244")
 		self.db_set = self._patch(f"{MOD}.ProductReturnOrder.db_set")
-		self._patch("frappe.log_error")
+		self.log_error = self._patch("frappe.log_error")
 
 	def _patch(self, target, **kwargs):
 		patcher = patch(target, **kwargs)
@@ -196,6 +213,67 @@ class TestJewelexSerialPush(UnitTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self.doc.on_submit()
 		self.assertIn("timed out", str(ctx.exception))
+
+	def test_remote_rejection_body_is_logged(self):
+		"""A 4xx Response is falsy, so its body used to be logged as null."""
+		rejected = requests.Response()
+		rejected.status_code = 417
+		rejected._content = b'{"exception": "Serial No SN-F02-TEST already exists"}'
+		self.post.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError(
+			"417", response=rejected
+		)
+		with self.assertRaises(frappe.ValidationError):
+			self.doc.on_submit()
+		self.assertIn("already exists", self.log_error.call_args.kwargs["message"])
+
+	def test_number_taken_on_kggk_is_skipped(self):
+		"""KLH...00002 existed only on KGGK: every approval failed on it until it was skipped."""
+		self.autoname.side_effect = ["SN-00002", "SN-00003"]
+		self.get.side_effect = [_count_response(1), _count_response(0)]
+		self.doc.on_submit()
+		self.assertEqual(self.serial.name, "SN-00003")
+		self.db_set.assert_called_once_with("serial_no", "SN-00003", update_modified=False)
+		self.assertEqual(self.post.call_args.kwargs["json"]["serial_no"], "SN-00003")
+
+	def test_kggk_is_asked_for_that_exact_name(self):
+		self.doc.on_submit()
+		self.get.assert_called_once()
+		self.assertEqual(
+			self.get.call_args.args[0], "https://kg.example.invalid/api/method/frappe.client.get_count"
+		)
+		self.assertEqual(
+			self.get.call_args.kwargs["params"],
+			{"doctype": "Serial No", "filters": '{"name": "SN-F02-TEST"}'},
+		)
+		self.assertEqual(self.get.call_args.kwargs["headers"]["Authorization"], "token key:secret")
+
+	def test_number_taken_locally_is_skipped_without_asking_kggk(self):
+		self.autoname.side_effect = ["SN-00002", "SN-00003"]
+		self.exists.side_effect = lambda doctype, name: name == "SN-00002"
+		self.doc.on_submit()
+		self.assertEqual(self.serial.name, "SN-00003")
+		self.get.assert_called_once()
+		self.assertIn("SN-00003", self.get.call_args.kwargs["params"]["filters"])
+
+	def test_gives_up_when_every_number_is_taken(self):
+		self.get.return_value = _count_response(1)
+		with self.assertRaisesRegex(frappe.ValidationError, "No free Serial No"):
+			self.doc.on_submit()
+		self.assertEqual(self.autoname.call_count, MAX_SERIAL_TRIES)
+		self.assertNotIn("inserted", self.serial)
+		self.post.assert_not_called()
+
+	def test_failed_kggk_check_stops_before_the_serial_is_created(self):
+		self.get.side_effect = requests.exceptions.ConnectionError("refused")
+		with self.assertRaisesRegex(frappe.ValidationError, "Could not check Serial No"):
+			self.doc.on_submit()
+		self.assertNotIn("inserted", self.serial)
+		self.post.assert_not_called()
+
+	def test_local_only_serial_does_not_ask_kggk(self):
+		self.settings = _settings(prf_to_site=None)
+		self.doc.on_submit()
+		self.get.assert_not_called()
 
 	def test_create_item_path_without_bom_is_skipped(self):
 		self.doc.new_bom = None

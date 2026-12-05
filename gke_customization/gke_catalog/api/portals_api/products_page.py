@@ -439,8 +439,29 @@ def get_is_filter(search, values, wishlist_case, sub_where, customer_join, where
     return data, total_count
 #mansi changes end 27-11-2026
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def catalogue_data(selectedSubcategory=None, itemCategory=None, itemCode=None, metalType=None, company=None, customer=None, page=1, page_size=48, is_filter=None, search=None,sort_by=None):
+    """Staff product list.
+    - Search / filter (is_filter=1): get_is_filter below (paged in SQL).
+    - Normal list: catalogue_v2, which loads only the requested page (same results).
+    The extra filters in FILTER_MAP (metal_color, metal_touch, ...) apply to both."""
+    if int(frappe.form_dict.get("is_filter", 0) or 0) != 1:
+        from gke_customization.gke_catalog.api import catalogue_v2
+
+        return catalogue_v2.catalogue_data(
+            selectedSubcategory=selectedSubcategory,
+            itemCategory=itemCategory,
+            itemCode=itemCode,
+            metalType=metalType,
+            company=company,
+            customer=customer,
+            page=frappe.form_dict.get("page"),
+            page_size=page_size,
+            is_filter=0,
+            search=search,
+            sort_by=sort_by,
+        )
+
     
     SORT_MAP = {
         "creation_ntl": "item.creation DESC, item.item_code ASC",
@@ -573,317 +594,6 @@ def catalogue_data(selectedSubcategory=None, itemCategory=None, itemCode=None, m
             "page_size":page_size,
             "has_more": (offset + page_size) < total_count
         }
-    order_by_final = sort_order or "item.item_code ASC"
-    base_query = f"""
-        SELECT
-            item.name,
-            bom.name,
-            bom.sub_setting_type1,
-            idf.company,
-            tci.trending,
-            tci.name as catalog_item_details_name,
-            {wishlist_case},
-            item.creation,
-            item.item_code,
-            sn.name AS serial_no,
-            sn.creation AS serial_creation,
-            sn.status AS serial_status,
-            sn.custom_bom_no AS serial_bom_no,
-            item.item_category,
-            item.image,
-            item.sketch_image,
-            item.custom_catalogue_image,
-            item.custom_silver_image,
-            item.front_view AS cad_image,
-            CASE
-                WHEN item.front_view = item.image THEN 'CAD Image'
-                ELSE 'FG Image'
-            END AS image_remark,
-            item.item_subcategory,
-            item.stylebio,
-            bom.tag_no,
-            bom.diamond_quality,
-            item.setting_type,
-            
-            FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
-            FORMAT(bom.metal_and_finding_weight, 3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
-            FORMAT(bom.other_weight, 3) AS other_weight,
-            FORMAT(bom.finding_weight, 3) AS finding_weight_,
-            
-            bom.metal_colour,
-            bom.metal_touch,
-            bom.metal_purity,
-            FORMAT(bom.total_gemstone_weight_in_gms, 3) AS total_gemstone_weight_in_gms,
-            
-            bom.total_diamond_pcs,
-            bom.total_gemstone_pcs,
-            FORMAT(bom.gemstone_weight, 3) AS gemstone_weight,
-            
-            FORMAT(bom.gold_to_diamond_ratio, 3) AS gold_diamond_ratio,
-            FORMAT(bom.diamond_ratio, 3) AS diamond_ratio,
-            FORMAT(bom.metal_to_diamond_ratio_excl_of_finding, 3) AS metal_diamond_ratio,
-            
-            bom.navratna,
-            bom.lock_type,
-            bom.feature,
-            bom.enamal,
-            bom.rhodium,
-            bom.sizer_type,
-            
-            bom.height,
-            bom.length,
-            bom.width,
-            bom.breadth,
-            bom.product_size,
-            
-            bom.design_style,
-            bom.nakshi_from,
-            bom.vanki_type,
-            bom.total_length,
-            bom.detachable,
-            bom.back_side_size,
-            bom.changeable,
-            
-            item.variant_of,
-            
-            CASE
-                WHEN vc.variant_count > 1 THEN 1
-                ELSE 0
-            END AS rn,
-            
-            CASE 
-                WHEN item.custom_is_set_item = 1 AND set_check.is_set_item = 1 THEN 1
-                ELSE 0
-            END AS is_set_item,
-            
-            CASE
-                WHEN item.custom_is_similar_item = 1 AND similar_check.is_similar_item = 1 THEN 1
-                ELSE 0
-            END AS is_similar_item,
-            
-            bom.finding_pcs,
-            bom.total_other_pcs,
-            bom.total_other_weight,
-            bom.custom_rating AS rating,
-            
-            GROUP_CONCAT(DISTINCT item.name ORDER BY item.creation ASC) AS variant_name,
-            
-            GROUP_CONCAT(DISTINCT td.design_attributes) AS design_attributes,
-            GROUP_CONCAT(DISTINCT td.design_attribute_value_1) AS design_attributes_1,
-            
-            GROUP_CONCAT(DISTINCT mt.metal_type) AS metal_types,
-            GROUP_CONCAT(DISTINCT mt.metal_colour) AS metal_color,
-            GROUP_CONCAT(DISTINCT mt.metal_purity) AS metal_purities,
-            GROUP_CONCAT(DISTINCT mt.metal_touch) AS metal_touch,
-            
-            GROUP_CONCAT(DISTINCT dd.stone_shape) AS diamond_stone_shape,
-            GROUP_CONCAT(DISTINCT dd.sub_setting_type) AS diamond_setting_type,
-            GROUP_CONCAT(DISTINCT dd.diamond_sieve_size) AS diamond_sieve_size,
-            GROUP_CONCAT(DISTINCT FORMAT(dd.size_in_mm, 3)) AS size_in_mm,
-            GROUP_CONCAT(DISTINCT dd.sieve_size_range) AS sieve_size_range,
-            
-            GROUP_CONCAT(DISTINCT fd.finding_type) AS finding_sub_category,
-            GROUP_CONCAT(DISTINCT fd.finding_category) AS finding_category,
-            GROUP_CONCAT(DISTINCT FORMAT(fd.finding_size, 3)) AS finding_size
-        FROM `tabItem` AS item
-        
-        LEFT JOIN(
-            SELECT
-                COALESCE(i.variant_of, i.item_code) AS group_key,
-                COUNT(DISTINCT i.item_code) AS variant_count
-            FROM `tabItem` AS i
-            INNER JOIN `tabItem Default` AS idf3
-                ON i.item_name = idf3.parent
-                AND idf3.company = 'Gurukrupa Export Private Limited'
-            WHERE
-                i.item_group != 'Design DNU'
-                AND i.disabled = 0
-                AND EXISTS (
-                    SELECT 1
-                    FROM `tabSerial No` AS s
-                    INNER JOIN `tabBOM` AS b ON b.name = s.custom_bom_no
-                    WHERE s.item_code = i.item_code
-                )
-            GROUP BY COALESCE(i.variant_of, i.item_code)
-        ) vc ON vc.group_key = COALESCE(item.variant_of, item.item_code)
-        
-        LEFT JOIN(
-            SELECT
-                sit.parent AS item_code,
-                1 AS is_set_item
-            FROM `tabSet Item Table` sit
-            WHERE sit.parenttype = 'Item'
-              AND sit.parentfield = 'custom_set_item_table'
-              AND EXISTS (
-                  SELECT 1
-                  FROM `tabSerial No` AS s
-                  INNER JOIN `tabBOM` AS b ON b.name = s.custom_bom_no
-                  WHERE s.item_code = sit.item_code
-              )
-            GROUP BY sit.parent
-        ) AS set_check ON set_check.item_code = item.item_code
-        
-        LEFT JOIN(
-            SELECT
-                sit.parent AS item_code,
-                1 AS is_similar_item
-            FROM `tabSimilar Item Table` sit
-            WHERE sit.parenttype = 'Item'
-              AND sit.parentfield = 'custom_similar_item_table'
-              AND EXISTS (
-                  SELECT 1
-                  FROM `tabSerial No` AS s
-                  INNER JOIN `tabBOM` AS b ON b.name = s.custom_bom_no
-                  WHERE s.item_code = sit.item_code
-              )
-            GROUP BY sit.parent
-        ) AS similar_check ON similar_check.item_code = item.item_code
-        
-        INNER JOIN(
-            SELECT 
-                IFNULL(i.variant_of, i.item_code) AS group_key,
-                MIN(i.item_code) AS first_item_code
-            FROM `tabItem` AS i
-            INNER JOIN `tabBOM` AS b ON i.item_code = b.item
-            INNER JOIN `tabItem Default` AS idf3 ON i.item_name = idf3.parent
-            WHERE {sub_where}
-            GROUP BY IFNULL(i.variant_of, i.item_code)
-        ) AS first_variant
-            ON item.item_code = first_variant.first_item_code
-            
-        INNER JOIN `tabSerial No` AS sn
-            ON sn.name = (
-                SELECT sn2.name
-                FROM `tabSerial No` AS sn2
-                WHERE sn2.item_code = item.item_code
-                ORDER BY sn2.creation ASC, sn2.name ASC
-                LIMIT 1
-            )
-            
-        LEFT JOIN `tabCataloge Item Details` AS tci ON tci.item_code = item.name
-        LEFT JOIN `tabCataloge Master` AS tcm ON tcm.name = tci.parent {customer_join}
-        -- CHANGED: BOM ab serial ke custom_bom_no se join ho raha hai
-        LEFT JOIN `tabBOM` AS bom ON bom.name = sn.custom_bom_no
-        LEFT JOIN `tabDesign Attributes` AS td ON item.item_code = td.parent
-        LEFT JOIN `tabBOM Metal Detail` AS mt ON bom.name = mt.parent
-        LEFT JOIN `tabBOM Gemstone Detail` AS gd ON bom.name = gd.parent
-        LEFT JOIN `tabBOM Diamond Detail` AS dd ON bom.name = dd.parent
-        LEFT JOIN `tabBOM Finding Detail` AS fd ON bom.name = fd.parent
-        LEFT JOIN `tabBOM Other Detail` AS od ON bom.name = od.parent
-        LEFT JOIN `tabItem Default` AS idf ON item.item_name = idf.parent
-        
-        WHERE {where_clause}
-        #   AND serial_bom.bom_type = 'Finish Goods'
-        GROUP BY item.item_code, item.variant_of
-        # ORDER BY item.item_code ASC
-        ORDER BY {order_by_final}
-    """
-   
-    db_data = None
-    
-    filters = None
-    
-    page = frappe.form_dict.get("page", page)
-    page_size = frappe.form_dict.get("page_size", page_size)
-    
-    page = int(page)
-    page_size = int(page_size)
-    
-    offset = (page - 1) * page_size
-    
-    values["page_size"] = page_size
-    values["offset"] = offset 
-    
-    if page == 1 and is_filter == 0:
-        db_data = frappe.db.sql(
-            base_query,
-            values,
-            as_dict = True
-        )
-    else:
-        paginated_query = base_query + " LIMIT %(page_size)s OFFSET %(offset)s"
-        
-        db_data = frappe.db.sql(paginated_query, values, as_dict=True)
-        
-    # -------------MULTISELECT ATTRIBUTES-----------
-    item_codes = [row.item_code for row in db_data]
-    
-    if item_codes:
-        db_res = frappe.db.sql("""
-           SELECT parent, parentfield,
-           GROUP_CONCAT(design_attribute ORDER BY design_attribute SEPARATOR ', ') AS design_attributes
-           FROM `tabDesign Attribute - Multiselect`
-           WHERE parent IN %(data)s
-           GROUP BY parent, parentfield
-        """, {"data": tuple(item_codes)}, as_dict=True)
-    else:
-        db_res = []
-        
-    # CHANGED: sn join pehle, phir BOM sn.custom_bom_no se (base_query ke jaisa)
-    count_query = frappe.db.sql(f"""
-    SELECT COUNT(*)
-        FROM(
-            SELECT IFNULL(item.variant_of, item.item_code)
-            FROM `tabItem` item
-            LEFT JOIN `tabItem Default` idf ON item.item_name = idf.parent
-            INNER JOIN `tabSerial No` AS sn
-                ON sn.name = (
-                    SELECT sn2.name
-                    FROM `tabSerial No` AS sn2
-                    WHERE sn2.item_code = item.item_code
-                    ORDER BY sn2.creation ASC, sn2.name ASC
-                    LIMIT 1
-                )
-            LEFT JOIN `tabBOM` bom ON bom.name = sn.custom_bom_no
-            LEFT JOIN `tabCataloge Item Details` tci ON tci.item_code = item.name
-            LEFT JOIN `tabCataloge Master` tcm ON tcm.name = tci.parent {customer_join}
-            WHERE {where_clause}
-            GROUP BY IFNULL(item.variant_of, item.item_code)
-        ) t
-    """, values)
-    
-    total_count = count_query[0][0]
-    
-    attr_map = {}
-    for row in db_res:
-        parent = row["parent"]
-        field = row["parentfield"].replace("custom_", "")
-        value = row["design_attributes"]
-        if parent not in attr_map:
-            attr_map[parent]={}
-        attr_map[parent][field] = value
-        
-    for row in db_data:
-        attrs = attr_map.get(row.item_code, {})
-        for key, value in attrs.items():
-            row[key] = value
-            
-        row["custom_collection"] = row.get("custom_collection") or None
-        row["custom_language"] = row.get("custom_language") or None
-        row["custom_zodiac"] = row.get("custom_zodiac") or None
-        row["custom_animalbirds"] = row.get("custom_animalbirds") or None
-        row["custom_alphabetnumber"] = row.get("custom_alphabetnumber") or None
-        row["religious"] = row.get("religious") or None
-        
-    if page == 1 and is_filter ==0:
-        return {
-            "data": db_data[0:48],
-            "filters":filters,
-            "total_count":total_count,
-            "page":page,
-            "page_size":page_size,
-            "has_more":(offset + page_size) < total_count
-        }
-        
-    return {
-        "data":db_data[0:48],
-        "filters":filters,
-        "total_count": total_count,
-        "page": page,
-        "page_size": page_size,
-        "has_more": (offset + page_size) < total_count,
-    }
 
 
 @frappe.whitelist()
@@ -1246,6 +956,7 @@ def get_variants_by_itemcode(itemCode=None, customer=None):
             item.item_code,
             item.item_category,
             sn.name AS serial_no,
+            sn.custom_bom_no AS bom, #mansi 02-12-2026
             sn.custom_bom_no AS serial_bom_no,
             item.custom_catalogue_image AS custom_catalogue_image,
             item.custom_silver_image AS custom_silver_image,
@@ -1434,18 +1145,54 @@ def get_similar_item(item_code, customer=None, user=None):
         items = frappe.db.sql("""
             SELECT DISTINCT
                 item.item_code,
-                item.image
-
+                
+                #mansi 02-12-2026
+                item.custom_catalogue_image,
+                item.custom_silver_image,
+                COALESCE(
+                    NULLIF(item.custom_catalogue_image, ''),
+                    NULLIF(item.custom_silver_image, '')
+                ) AS image,
+                item.sketch_image,
+                item.front_view AS cad_image,
+                item.item_category,
+                item.item_subcategory,
+                item.setting_type,
+                item.stylebio,
+                item.variant_of,
+            
+                sn.custom_bom_no AS bom,
+                bom.sub_setting_type1,
+                bom.tag_no,
+                bom.diamond_quality,
+            
+                FORMAT(bom.gross_weight,3) AS gross_metal_weight,
+                FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
+                FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.other_weight,3) AS other_weight,
+                FORMAT(bom.finding_weight_,3) AS finding_weight_,
+            
+                bom.metal_colour,
+                bom.metal_touch,
+                bom.metal_purity
+            
             FROM `tabSimilar Item Table` sit
-
+            
             INNER JOIN `tabItem` item
                 ON item.name = sit.item_code
-
+            
             INNER JOIN `tabCataloge Item Details` tci
                 ON tci.item_code = item.name
-
+            
             INNER JOIN `tabCataloge Master` tcm
                 ON tcm.name = tci.parent
+            
+            INNER JOIN `tabSerial No` sn
+                ON sn.item_code = item.item_code
+            
+            INNER JOIN `tabBOM` bom
+                ON bom.name = sn.custom_bom_no
+            #mansi 02-12-2026 changes end
 
             WHERE sit.parent = %(item_code)s
             AND sit.parenttype = 'Item'
@@ -1500,6 +1247,7 @@ def get_similar_item(item_code, customer=None, user=None):
                 item.name,
                 item.item_code,
                 # item.image,
+                sn.custom_bom_no AS bom, #mansi 02-12-2026
                 item.custom_catalogue_image AS custom_catalogue_image,
                 item.custom_silver_image AS custom_silver_image,
                 COALESCE(
@@ -1534,9 +1282,22 @@ def get_similar_item(item_code, customer=None, user=None):
         
             FROM `tabItem` item
         
-            LEFT JOIN `tabBOM` bom
-                ON bom.item = item.item_code
-                AND bom.is_active = 1
+            #mansi 02-12-2026
+            # LEFT JOIN `tabBOM` bom
+            #     ON bom.item = item.item_code
+            #     AND bom.is_active = 1
+                       
+            INNER JOIN `tabSerial No` AS sn
+                ON sn.name = (
+                    SELECT sn2.name
+                    FROM `tabSerial No` AS sn2
+                    WHERE sn2.item_code = item.item_code
+                    ORDER BY sn2.creation ASC, sn2.name ASC
+                    LIMIT 1
+                )
+            INNER JOIN `tabBOM` bom
+                ON bom.name = sn.custom_bom_no
+            #mansi 02-12-2026 changes end
         
             LEFT JOIN `tabItem Default` idf
                 ON idf.parent = item.item_name
@@ -2001,7 +1762,9 @@ def customer_wise_item(selectedSubcategory=None, customer=None, user=None, metal
                     AND b.bom_type = 'Finish Goods'
                     AND b.is_active = 1
                     {_default_bom_cond("b")}
-                LEFT JOIN `tabCataloge Item Details` AS tci2 ON tci2.item_code = i.item_code
+                -- INNER JOIN: only rows with a catalogue can match vc.catalog_parent = tci.parent
+                -- below (NULL never matches). Building it for every item took ~0.4-12 s.
+                INNER JOIN `tabCataloge Item Details` AS tci2 ON tci2.item_code = i.item_code
                 GROUP BY COALESCE(i.variant_of, i.item_code), tci2.parent
             ) vc ON vc.group_key = COALESCE(item.variant_of, item.item_code)
                 AND vc.catalog_parent = tci.parent
@@ -2035,7 +1798,6 @@ def customer_wise_item(selectedSubcategory=None, customer=None, user=None, metal
             LEFT JOIN `tabBOM Gemstone Detail` AS gd ON bom.name = gd.parent
             LEFT JOIN `tabBOM Diamond Detail` AS dd ON bom.name = dd.parent
             LEFT JOIN `tabBOM Finding Detail` AS fd ON bom.name = fd.parent
-            LEFT JOIN `tabBOM Other Detail` AS od ON bom.name = od.parent
             LEFT JOIN `tabItem Default` AS idf ON item.item_name = idf.parent
             WHERE {where_clause}
             GROUP BY COALESCE(item.variant_of, item.item_code), tci.parent
@@ -2324,7 +2086,9 @@ def get_customer_filter(search, values, customer_join, where_clause, page, page_
                     AND b.bom_type = 'Finish Goods'
                     AND b.is_active = 1
                     {_default_bom_cond("b")}
-                LEFT JOIN `tabCataloge Item Details` AS tci2 ON tci2.item_code = i.item_code
+                -- INNER JOIN: only rows with a catalogue can match vc.catalog_parent = tci.parent
+                -- below (NULL never matches). Building it for every item took ~0.4-12 s.
+                INNER JOIN `tabCataloge Item Details` AS tci2 ON tci2.item_code = i.item_code
                 GROUP BY COALESCE(i.variant_of, i.item_code), tci2.parent
             ) vc ON vc.group_key = COALESCE(item.variant_of, item.item_code)
                 AND vc.catalog_parent = tci.parent
@@ -2358,7 +2122,6 @@ def get_customer_filter(search, values, customer_join, where_clause, page, page_
             LEFT JOIN `tabBOM Gemstone Detail` AS gd ON bom.name = gd.parent
             LEFT JOIN `tabBOM Diamond Detail` AS dd ON bom.name = dd.parent
             LEFT JOIN `tabBOM Finding Detail` AS fd ON bom.name = fd.parent
-            LEFT JOIN `tabBOM Other Detail` AS od ON bom.name = od.parent
             LEFT JOIN `tabItem Default` AS idf ON item.item_name = idf.parent
 
             WHERE {where_clause}
