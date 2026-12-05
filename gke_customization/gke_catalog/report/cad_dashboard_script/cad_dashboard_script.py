@@ -24,6 +24,7 @@ TAB_ACCESS_MAP = {
 	"gr@gkexport.com": set(ALL_TABS),
 	"arun_l@gkexport.com": {"nova_glow"},
 	"ashish_m@gkexport.com": {"open_setting", "close_open_setting"},
+	"proson_b@gkexport.com": {"open_setting", "close_open_setting"},
 }
 
 ROLE_TAB_ACCESS = {
