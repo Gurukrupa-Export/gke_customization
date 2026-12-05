@@ -387,6 +387,18 @@ def get_same_ref_doc(self, table_name, type):
 
 
 # import frappe
+# Image fields create_item_kggk sends through sync_attached_file_to_remote. An empty one is left
+# out of the push, so the receiving site keeps the image it has.
+ITEM_IMAGE_FIELDS = (
+    "image",
+    "custom_catalogue_image",
+    "sketch_image",
+    "front_view",
+    "top_view",
+    "finish_front_view",
+)
+
+
 def sync_attached_file_to_remote(local_file_url, to_site, api_key, api_secret):
     """Return a URL usable on the remote site for an Attach Image field value.
 
@@ -574,6 +586,12 @@ def create_item_kggk(doc, method=None):
                     doc.image, to_site, api_key, api_secret
                 ),
             }
+            # Never send an empty image. sync_attached_file_to_remote returns None when this site
+            # has no file for the field, and the target saved that None over its own image (Items
+            # on gkexport lost their images on 2026-12-03/04). Left out, the target keeps its image.
+            for fieldname in ITEM_IMAGE_FIELDS:
+                if not payload.get(fieldname):
+                    payload.pop(fieldname, None)
 
             try:
                 # Try update first
@@ -1330,40 +1348,25 @@ def set_numeric_attribute_values(doc, method=None):
             row.increment = attribute.increment
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @frappe.whitelist()
-def create_bom_gurukrupa(doc,pro_name, method=None):
-    from_site = frappe.db.get_single_value("Data Migration in KGGK","from_site")
-    to_site= frappe.db.get_single_value("Data Migration in KGGK","to_site")
+def create_bom_gurukrupa(doc, pro_name, method=None):
+    from_site = frappe.db.get_single_value("Data Migration in KGGK", "from_site")
+    to_site = frappe.db.get_single_value("Data Migration in KGGK", "to_site")
     api_key = frappe.db.get_single_value("Data Migration in KGGK", "api_key")
     migration_settings = frappe.get_single("Data Migration in KGGK")
     api_secret = migration_settings.get_password("api_secret")
 
     headers = {
         "Authorization": f"token {api_key}:{api_secret}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
     }
     if doc.setting_type == "Nova Glow":
         bom = doc.name
         if from_site and to_site:
             payload = {
                 "item": doc.item,
-                "custom_kggk_source_name":pro_name,
-                "custom_kggk_source_doctype":"BOM",
+                "custom_kggk_source_name": pro_name,
+                "custom_kggk_source_doctype": "BOM",
                 "bom_type": doc.bom_type,
                 "is_default": doc.is_default,
                 "is_active": doc.is_active,
@@ -1406,117 +1409,117 @@ def create_bom_gurukrupa(doc,pro_name, method=None):
                     for row in (doc.metal_detail or [])
                 ],
                 "finding_detail": [
-                {
-                    "amount": row.amount,
-                    "customer_metal_purity": row.customer_metal_purity,
-                    "difference": row.difference,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "finding_category": row.finding_category,
-                    "finding_size": row.finding_size or 0,
-                    "finding_type": row.finding_type,
-                    "ignore_work_order": row.ignore_work_order,
-                    "is_customer_item": row.is_customer_item,
-                    "is_manufacturing_item": row.is_manufacturing_item,
-                    "item": row.item,
-                    "making_amount": row.making_amount,
-                    "making_rate": row.making_rate,
-                    "metal_colour": row.metal_colour,
-                    "metal_purity": row.metal_purity,
-                    "metal_touch": row.metal_touch,
-                    "metal_type": row.metal_type,
-                    "not_finding_rate": row.not_finding_rate,
-                    "purity_percentage": row.purity_percentage,
-                    "qty": row.qty,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "rate": row.rate,
-                    "stock_uom": row.stock_uom,
-                    "wastage_amount": row.wastage_amount,
-                    "wastage_rate": row.wastage_rate
-                }
+                    {
+                        "amount": row.amount,
+                        "customer_metal_purity": row.customer_metal_purity,
+                        "difference": row.difference,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "finding_category": row.finding_category,
+                        "finding_size": row.finding_size or 0,
+                        "finding_type": row.finding_type,
+                        "ignore_work_order": row.ignore_work_order,
+                        "is_customer_item": row.is_customer_item,
+                        "is_manufacturing_item": row.is_manufacturing_item,
+                        "item": row.item,
+                        "making_amount": row.making_amount,
+                        "making_rate": row.making_rate,
+                        "metal_colour": row.metal_colour,
+                        "metal_purity": row.metal_purity,
+                        "metal_touch": row.metal_touch,
+                        "metal_type": row.metal_type,
+                        "not_finding_rate": row.not_finding_rate,
+                        "purity_percentage": row.purity_percentage,
+                        "qty": row.qty,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "rate": row.rate,
+                        "stock_uom": row.stock_uom,
+                        "wastage_amount": row.wastage_amount,
+                        "wastage_rate": row.wastage_rate,
+                    }
                     for row in (doc.finding_detail or [])
                 ],
                 "diamond_detail": [
-                {
-                    "diamond_cut": row.diamond_cut,
-                    "diamond_grade": row.diamond_grade,
-                    "diamond_rate_for_specified_quantity": row.diamond_rate_for_specified_quantity,
-                    "diamond_sieve_size": row.diamond_sieve_size,
-                    "diamond_size_in_mm": row.diamond_size_in_mm,
-                    "diamond_type": row.diamond_type,
-                    "fg_purchase_amount": row.fg_purchase_amount,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "handling_rate": row.handling_rate,
-                    "is_customer_item": row.is_customer_item,
-                    "item": row.item,
-                    "pcs": row.pcs,
-                    "quality": row.quality,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "sieve_size_color": row.sieve_size_color,
-                    "sieve_size_range": row.sieve_size_range,
-                    "size_in_mm": row.size_in_mm,
-                    "size_type": row.size_type,
-                    "stock_uom": row.stock_uom,
-                    "stone_shape": row.stone_shape,
-                    "sub_setting_type": row.sub_setting_type,
-                    "total_diamond_rate": row.total_diamond_rate,
-                    "weight_per_pcs": row.weight_per_pcs
-                }
+                    {
+                        "diamond_cut": row.diamond_cut,
+                        "diamond_grade": row.diamond_grade,
+                        "diamond_rate_for_specified_quantity": row.diamond_rate_for_specified_quantity,
+                        "diamond_sieve_size": row.diamond_sieve_size,
+                        "diamond_size_in_mm": row.diamond_size_in_mm,
+                        "diamond_type": row.diamond_type,
+                        "fg_purchase_amount": row.fg_purchase_amount,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "handling_rate": row.handling_rate,
+                        "is_customer_item": row.is_customer_item,
+                        "item": row.item,
+                        "pcs": row.pcs,
+                        "quality": row.quality,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "sieve_size_color": row.sieve_size_color,
+                        "sieve_size_range": row.sieve_size_range,
+                        "size_in_mm": row.size_in_mm,
+                        "size_type": row.size_type,
+                        "stock_uom": row.stock_uom,
+                        "stone_shape": row.stone_shape,
+                        "sub_setting_type": row.sub_setting_type,
+                        "total_diamond_rate": row.total_diamond_rate,
+                        "weight_per_pcs": row.weight_per_pcs,
+                    }
                     for row in (doc.diamond_detail or [])
                 ],
                 "gemstone_detail": [
-                {
-                    "cut_or_cab": row.cut_or_cab,
-                    "fg_purchase_rate": row.fg_purchase_rate,
-                    "gemstone_code": row.gemstone_code,
-                    "gemstone_grade": row.gemstone_grade,
-                    "gemstone_pr": row.gemstone_pr,
-                    "gemstone_quality": row.gemstone_quality,
-                    "gemstone_rate_for_specified_quantity": row.gemstone_rate_for_specified_quantity,
-                    "gemstone_size": row.gemstone_size,
-                    "gemstone_type": row.gemstone_type,
-                    "is_customer_item": row.is_customer_item,
-                    "item": row.item,
-                    "item_category": row.item_category,
-                    "pcs": row.pcs,
-                    "per_pc_or_per_carat": row.per_pc_or_per_carat,
-                    "price_list_type": row.price_list_type,
-                    "quantity": row.quantity,
-                    "quantity_3": row.quantity_3,
-                    "size_height": row.size_height,
-                    "size_weight": row.size_weight,
-                    "stock_uom": row.stock_uom,
-                    "stone_shape": row.stone_shape,
-                    "sub_setting_type": row.sub_setting_type,
-                    "total_gemstone_rate": row.total_gemstone_rate
-                }
+                    {
+                        "cut_or_cab": row.cut_or_cab,
+                        "fg_purchase_rate": row.fg_purchase_rate,
+                        "gemstone_code": row.gemstone_code,
+                        "gemstone_grade": row.gemstone_grade,
+                        "gemstone_pr": row.gemstone_pr,
+                        "gemstone_quality": row.gemstone_quality,
+                        "gemstone_rate_for_specified_quantity": row.gemstone_rate_for_specified_quantity,
+                        "gemstone_size": row.gemstone_size,
+                        "gemstone_type": row.gemstone_type,
+                        "is_customer_item": row.is_customer_item,
+                        "item": row.item,
+                        "item_category": row.item_category,
+                        "pcs": row.pcs,
+                        "per_pc_or_per_carat": row.per_pc_or_per_carat,
+                        "price_list_type": row.price_list_type,
+                        "quantity": row.quantity,
+                        "quantity_3": row.quantity_3,
+                        "size_height": row.size_height,
+                        "size_weight": row.size_weight,
+                        "stock_uom": row.stock_uom,
+                        "stone_shape": row.stone_shape,
+                        "sub_setting_type": row.sub_setting_type,
+                        "total_gemstone_rate": row.total_gemstone_rate,
+                    }
                     for row in (doc.gemstone_detail or [])
                 ],
                 "other_detail": [
-                {
-                    "amount": row.amount,
-                    # "rate": row.rate,
-                    # "bom_no": row.bom_no,
-                    # "child_docname": row.child_docname,
-                    # "conversion_factor": row.conversion_factor,
-                    # "description": row.description,
-                    # "discount_percentage": row.discount_percentage,
-                    # "has_margin": row.has_margin,
-                    # "image": row.image,
-                    # "include_item_in_manufacturing": row.include_item_in_manufacturing,
-                    "item_code": row.item_code,
-                    # "item_name": row.item_name,
-                    # "price_list_rate": row.price_list_rate,
-                    # "pricing_rules": row.pricing_rules,
-                    "qty": row.qty,
-                    "quantity": row.quantity,
-                    "rate": row.rate,
-                    # "sourced_by_supplier": row.sourced_by_supplier,
-                    # "stock_qty": row.stock_qty,
-                    # "stock_uom": row.stock_uom,
-                    "uom": row.uom
-                }
+                    {
+                        "amount": row.amount,
+                        # "rate": row.rate,
+                        # "bom_no": row.bom_no,
+                        # "child_docname": row.child_docname,
+                        # "conversion_factor": row.conversion_factor,
+                        # "description": row.description,
+                        # "discount_percentage": row.discount_percentage,
+                        # "has_margin": row.has_margin,
+                        # "image": row.image,
+                        # "include_item_in_manufacturing": row.include_item_in_manufacturing,
+                        "item_code": row.item_code,
+                        # "item_name": row.item_name,
+                        # "price_list_rate": row.price_list_rate,
+                        # "pricing_rules": row.pricing_rules,
+                        "qty": row.qty,
+                        "quantity": row.quantity,
+                        "rate": row.rate,
+                        # "sourced_by_supplier": row.sourced_by_supplier,
+                        # "stock_qty": row.stock_qty,
+                        # "stock_uom": row.stock_uom,
+                        "uom": row.uom,
+                    }
                     for row in (doc.other_detail or [])
                 ],
                 "metal_weight": doc.metal_weight,
@@ -1535,128 +1538,128 @@ def create_bom_gurukrupa(doc,pro_name, method=None):
                 "diamond_inclusive": doc.diamond_inclusive,
                 "net_wt": doc.net_wt,
                 "items": [
-                {
-                    "allow_alternative_item": row.allow_alternative_item,
-                    "amount": row.amount,
-                    "base_amount": row.base_amount,
-                    "base_rate": row.base_rate,
-                    "bom_no": row.bom_no,
-                    "conversion_factor": row.conversion_factor,
-                    "description": row.description,
-                    "do_not_explode": row.do_not_explode,
-                    "has_variants": row.has_variants,
-                    "image": row.image,
-                    "include_item_in_manufacturing": row.include_item_in_manufacturing,
-                    "is_stock_item": row.is_stock_item,
-                    "item_code": row.item_code,
-                    "item_name": row.item_name,
-                    "qty": row.qty,
-                    "qty_consumed_per_unit": row.qty_consumed_per_unit,
-                    "rate": row.rate,
-                    "source_warehouse": row.source_warehouse,
-                    "sourced_by_supplier": row.sourced_by_supplier,
-                    "stock_qty": row.stock_qty,
-                    "stock_uom": row.stock_uom,
-                    "uom": row.uom
-                }
+                    {
+                        "allow_alternative_item": row.allow_alternative_item,
+                        "amount": row.amount,
+                        "base_amount": row.base_amount,
+                        "base_rate": row.base_rate,
+                        "bom_no": row.bom_no,
+                        "conversion_factor": row.conversion_factor,
+                        "description": row.description,
+                        "do_not_explode": row.do_not_explode,
+                        "has_variants": row.has_variants,
+                        "image": row.image,
+                        "include_item_in_manufacturing": row.include_item_in_manufacturing,
+                        "is_stock_item": row.is_stock_item,
+                        "item_code": row.item_code,
+                        "item_name": row.item_name,
+                        "qty": row.qty,
+                        "qty_consumed_per_unit": row.qty_consumed_per_unit,
+                        "rate": row.rate,
+                        "source_warehouse": row.source_warehouse,
+                        "sourced_by_supplier": row.sourced_by_supplier,
+                        "stock_qty": row.stock_qty,
+                        "stock_uom": row.stock_uom,
+                        "uom": row.uom,
+                    }
                     for row in (doc.items or [])
                 ],
-                "custom_order_form_type":doc.custom_order_form_type,
-                "custom_cad_order_form_id":doc.custom_cad_order_form_id,
-                "custom_order_id":doc.custom_order_id,
-                "product_size":doc.product_size,
-                "changeable":doc.changeable,
-                "detachable":doc.detachable,
-                "total_length":doc.total_length,
-                "sizer_type":doc.sizer_type,
-                "nakshi_from":doc.nakshi_from,
-                "two_in_one":doc.two_in_one,
-                "back_side_size":doc.back_side_size,
-                "charm":doc.charm,
-                "metal_target":doc.metal_target,
-                "diamond_target":float(doc.diamond_target or 0),
-                "metal_purity":doc.metal_purity,
-                "metal_colour":doc.metal_colour,
-                "metal_touch":doc.metal_touch,
-                "metal_type":doc.metal_type,
-                "sub_setting_type2":doc.sub_setting_type2,
-                "sub_setting_type1":doc.sub_setting_type1,
-                "setting_type":doc.setting_type,
-                "diamond_quality":doc.diamond_quality,
-                "qty":doc.qty,
-                "stone_changeable":doc.stone_changeable,
-                "gemstone_quality":doc.gemstone_quality,
-                "gemstone_type1":doc.gemstone_type1,
-                "lock_type":doc.lock_type,
-                "chain_length":doc.chain_length,
-                "chain_type":doc.chain_type,
-                "finding_metal_type":doc.finding_metal_type,
-                "finding_category":doc.finding_category,
-                "custom_finding_amount":doc.custom_finding_amount,
-                "chain_weight":doc.chain_weight,
-                "chain_thickness":doc.chain_thickness,
-                "chain":doc.chain,
-                "feature":doc.feature,
-                "capganthan":doc.capganthan,
-                "back_chain":doc.back_chain,
-                "back_belt_length":doc.back_belt_length,
-                "back_belt":doc.back_belt,
-                "back_chain_size":doc.back_chain_size,
-                "kadi_to_mugappu":doc.kadi_to_mugappu,
-                "number_of_ant":doc.number_of_ant,
-                "distance_between_kadi_to_mugappu":doc.distance_between_kadi_to_mugappu,
-                "back_belt_patti":doc.back_belt_patti,
-                "space_between_mugappu":doc.space_between_mugappu,
-                "count_of_spiral_turns":doc.count_of_spiral_turns,
-                "rhodium":doc.rhodium,
+                "custom_order_form_type": doc.custom_order_form_type,
+                "custom_cad_order_form_id": doc.custom_cad_order_form_id,
+                "custom_order_id": doc.custom_order_id,
+                "product_size": doc.product_size,
+                "changeable": doc.changeable,
+                "detachable": doc.detachable,
+                "total_length": doc.total_length,
+                "sizer_type": doc.sizer_type,
+                "nakshi_from": doc.nakshi_from,
+                "two_in_one": doc.two_in_one,
+                "back_side_size": doc.back_side_size,
+                "charm": doc.charm,
+                "metal_target": doc.metal_target,
+                "diamond_target": float(doc.diamond_target or 0),
+                "metal_purity": doc.metal_purity,
+                "metal_colour": doc.metal_colour,
+                "metal_touch": doc.metal_touch,
+                "metal_type": doc.metal_type,
+                "sub_setting_type2": doc.sub_setting_type2,
+                "sub_setting_type1": doc.sub_setting_type1,
+                "setting_type": doc.setting_type,
+                "diamond_quality": doc.diamond_quality,
+                "qty": doc.qty,
+                "stone_changeable": doc.stone_changeable,
+                "gemstone_quality": doc.gemstone_quality,
+                "gemstone_type1": doc.gemstone_type1,
+                "lock_type": doc.lock_type,
+                "chain_length": doc.chain_length,
+                "chain_type": doc.chain_type,
+                "finding_metal_type": doc.finding_metal_type,
+                "finding_category": doc.finding_category,
+                "custom_finding_amount": doc.custom_finding_amount,
+                "chain_weight": doc.chain_weight,
+                "chain_thickness": doc.chain_thickness,
+                "chain": doc.chain,
+                "feature": doc.feature,
+                "capganthan": doc.capganthan,
+                "back_chain": doc.back_chain,
+                "back_belt_length": doc.back_belt_length,
+                "back_belt": doc.back_belt,
+                "back_chain_size": doc.back_chain_size,
+                "kadi_to_mugappu": doc.kadi_to_mugappu,
+                "number_of_ant": doc.number_of_ant,
+                "distance_between_kadi_to_mugappu": doc.distance_between_kadi_to_mugappu,
+                "back_belt_patti": doc.back_belt_patti,
+                "space_between_mugappu": doc.space_between_mugappu,
+                "count_of_spiral_turns": doc.count_of_spiral_turns,
+                "rhodium": doc.rhodium,
                 # "black_bead":doc.black_bead,
-                "custom_other_item_2":doc.custom_other_item_2,
-                "custom_other_item_1":doc.custom_other_item_1,
-                "enamal":doc.enamal,
+                "custom_other_item_2": doc.custom_other_item_2,
+                "custom_other_item_1": doc.custom_other_item_1,
+                "enamal": doc.enamal,
                 # "black_bead_line":doc.black_bead_line,
-                "custom_other_wt_2":doc.custom_other_wt_2,
-                "custom_other_wt_1":doc.custom_other_wt_1,
-                "customer_voucher_no":doc.customer_voucher_no,
-                "customer_chain":doc.customer_chain,
-                "customer_stone":doc.customer_stone,
-                "customer_diamond":doc.customer_diamond,
+                "custom_other_wt_2": doc.custom_other_wt_2,
+                "custom_other_wt_1": doc.custom_other_wt_1,
+                "customer_voucher_no": doc.customer_voucher_no,
+                "customer_chain": doc.customer_chain,
+                "customer_stone": doc.customer_stone,
+                "customer_diamond": doc.customer_diamond,
                 # "custom_total_metal_weight2_digits":doc.custom_total_metal_weight2_digits,
-                "total_metal_weight":doc.total_metal_weight,
-                "total_wastage_amount":doc.total_wastage_amount,
-                "total_making_amount":doc.total_making_amount,
-                "total_metal_amount":doc.total_metal_amount,
+                "total_metal_weight": doc.total_metal_weight,
+                "total_wastage_amount": doc.total_wastage_amount,
+                "total_making_amount": doc.total_making_amount,
+                "total_metal_amount": doc.total_metal_amount,
                 # "custom_finding_weight2_digits":doc.custom_finding_weight2_digits,
-                "total_finding_amount":doc.total_finding_amount,
-                "total_finding_weight_per_gram":doc.total_finding_weight_per_gram,
-                "finding_weight":doc.finding_weight,
-                "finding_pcs":doc.finding_pcs,
-                "total_diamond_amount":doc.total_diamond_amount,
-                "total_diamond_pcs":doc.total_diamond_pcs,
-                "total_gemstone_amount":doc.total_gemstone_amount,
-                "total_gemstone_weight_per_gram":doc.total_gemstone_weight_per_gram,
+                "total_finding_amount": doc.total_finding_amount,
+                "total_finding_weight_per_gram": doc.total_finding_weight_per_gram,
+                "finding_weight": doc.finding_weight,
+                "finding_pcs": doc.finding_pcs,
+                "total_diamond_amount": doc.total_diamond_amount,
+                "total_diamond_pcs": doc.total_diamond_pcs,
+                "total_gemstone_amount": doc.total_gemstone_amount,
+                "total_gemstone_weight_per_gram": doc.total_gemstone_weight_per_gram,
                 # "custom_total_gemstone_weight2_digits":doc.custom_total_gemstone_weight2_digits,
-                "total_gemstone_weight":doc.total_gemstone_weight,
-                "total_gemstone_pcs":doc.total_gemstone_pcs,
-                "total_other_weight":doc.total_other_weight,
-                "total_other_pcs":doc.total_other_pcs,
-                "gemstone_bom_amount":doc.gemstone_bom_amount,
-                "diamond_bom_amount":doc.diamond_bom_amount,
-                "gold_bom_amount":doc.gold_bom_amount,
-                "gold_rate_with_gst":doc.gold_rate_with_gst,
-                "total_bom_amount":doc.total_bom_amount,
-                "making_charge":doc.making_charge,
-                "other_bom_amount":doc.other_bom_amount,
-                "finding_bom_amount":doc.finding_bom_amount,
-                "sale_amount":doc.sale_amount,
-                "hallmarking_amount":doc.hallmarking_amount,
-                "certification_amount":doc.certification_amount,
-                "freight_amount":doc.freight_amount,
-                "custom_duty_amount":doc.custom_duty_amount,
-                "gemstone_fg_purchase":doc.gemstone_fg_purchase,
-                "diamond_fg_purchase":doc.diamond_fg_purchase,
-                "making_fg_purchase":doc.making_fg_purchase,
-                "description":doc.description,
-                "item_name":doc.item_name,
+                "total_gemstone_weight": doc.total_gemstone_weight,
+                "total_gemstone_pcs": doc.total_gemstone_pcs,
+                "total_other_weight": doc.total_other_weight,
+                "total_other_pcs": doc.total_other_pcs,
+                "gemstone_bom_amount": doc.gemstone_bom_amount,
+                "diamond_bom_amount": doc.diamond_bom_amount,
+                "gold_bom_amount": doc.gold_bom_amount,
+                "gold_rate_with_gst": doc.gold_rate_with_gst,
+                "total_bom_amount": doc.total_bom_amount,
+                "making_charge": doc.making_charge,
+                "other_bom_amount": doc.other_bom_amount,
+                "finding_bom_amount": doc.finding_bom_amount,
+                "sale_amount": doc.sale_amount,
+                "hallmarking_amount": doc.hallmarking_amount,
+                "certification_amount": doc.certification_amount,
+                "freight_amount": doc.freight_amount,
+                "custom_duty_amount": doc.custom_duty_amount,
+                "gemstone_fg_purchase": doc.gemstone_fg_purchase,
+                "diamond_fg_purchase": doc.diamond_fg_purchase,
+                "making_fg_purchase": doc.making_fg_purchase,
+                "description": doc.description,
+                "item_name": doc.item_name,
             }
 
             try:
@@ -1674,7 +1677,7 @@ def create_bom_gurukrupa(doc,pro_name, method=None):
                     f"{to_site}/api/resource/BOM",
                     headers=headers,
                     json=payload,
-                    timeout=15
+                    timeout=15,
                 )
 
                 # Log full response for debugging
@@ -1696,7 +1699,7 @@ def create_bom_gurukrupa(doc,pro_name, method=None):
 
                         Payload:
                         {frappe.as_json(payload)}
-                        """
+                        """,
                     )
 
                     frappe.throw(
