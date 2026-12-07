@@ -8,6 +8,11 @@ fields; Frappe leaves them on the request. This puts that person in place of the
 
 When that person has no enabled user here, the API user stays and a timeline comment names them,
 so who made the change is still on the record.
+
+Only the sync's own API user may name somebody else as the editor. A System Manager picks that
+user in Data Migration in KGGK > Sync API User; while it is empty nothing is credited. Without that
+check anybody who can edit an Item could send the key and have their change recorded as somebody
+else's.
 """
 
 import frappe
@@ -23,24 +28,36 @@ SOURCE_SITE = "custom_kggk_source_site"
 SOURCE_DOCTYPE = "custom_kggk_source_doctype"
 SOURCE_NAME = "custom_kggk_source_name"
 
-# Users every site has, who are not one person: crediting KGGK's would name the wrong somebody.
+# Users every site has, who are not one person: crediting KGGK's would name the wrong somebody,
+# and a note naming them says nothing - GK's imports and scheduler save as Administrator.
 SHARED_USERS = {"Administrator", "Guest"}
+
+# Where a System Manager sets the user the GK sync logs in as here: the only one whose requests
+# may name the editor.
+SETTINGS = "Data Migration in KGGK"
+SYNC_USER_FIELD = "sync_api_user"
 
 
 def credit_gk_editor(doc, method=None):
 	"""Item / BOM ``on_change``: after the save, and after Frappe wrote its Version row.
 
-	Does nothing unless this save is the sync's: an API-token request that names a GK editor and
-	is addressed to this very record. A save made here, or a record some other hook saves during
-	the sync's request, is left alone. Never fails the save - the record is already right, and who
-	it is credited to is not worth losing it over.
+	Does nothing unless this save is the sync's: a request made as the sync's API user, naming a GK
+	editor and addressed to this very record. A save made here, or a record some other hook saves
+	during the sync's request, is left alone.
+
+	A failure is logged, not raised: the record is already right, and who it is credited to is not
+	worth refusing it over. Except when the database has given up the transaction (deadlock, lock
+	timeout) - the record's own save went with it, and swallowing that would answer the sync with a
+	success for a change that was never kept.
 	"""
 	pushed = _pushed_by_gk(doc)
 	if not pushed:
 		return
 	try:
 		_credit(doc, **pushed)
-	except Exception:
+	except Exception as error:
+		if _transaction_lost(error):
+			raise
 		frappe.log_error(
 			title=f"KGGK sync: could not credit the GK editor for {doc.doctype} {doc.name}"[:140],
 			message=frappe.get_traceback(),
@@ -54,13 +71,15 @@ def _pushed_by_gk(doc):
 	user = form.get(EDITOR_USER_KEY)
 	if not request or not user:
 		return None
-	if not (request.headers.get("Authorization") or "").lower().startswith("token "):
+	# Who the request is from, not how it says it authenticated: Frappe ignores a malformed
+	# `Authorization: token ...` header and keeps a browser session's user.
+	if frappe.session.user != _sync_user():
 		return None
 
 	addressed = _addressed(request)
 	if not addressed or addressed[0] != doc.doctype:
 		return None
-	doctype, name = addressed
+	name = addressed[1]
 
 	if name is not None:
 		# PUT /api/resource/<doctype>/<name>: an update of exactly this record.
@@ -83,6 +102,20 @@ def _pushed_by_gk(doc):
 	}
 
 
+def _sync_user():
+	"""The user the GK sync logs in as, from Data Migration in KGGK; ``None`` until it is set."""
+	# Uncached: asked only of requests that name an editor, and the request cache would keep an
+	# answer that a System Manager has since changed.
+	return frappe.db.get_single_value(SETTINGS, SYNC_USER_FIELD, cache=False) or None
+
+
+def _transaction_lost(error):
+	"""Has the database rolled the whole transaction back - the record's save included?"""
+	if isinstance(error, (frappe.QueryDeadlockError, frappe.QueryTimeoutError)):
+		return True
+	return bool(frappe.db.is_deadlocked(error) or frappe.db.is_timedout(error))
+
+
 def _addressed(request):
 	"""``(doctype, name)`` of a ``/api/resource`` request; ``name`` is ``None`` for a create."""
 	parts = [part for part in (request.path or "").split("/") if part]
@@ -99,7 +132,9 @@ def _addressed(request):
 def _credit(doc, user, owner, source_site, created):
 	local = _local_user(user)
 	if not local:
-		_note_editor(doc, user, source_site, created)
+		# A shared account names nobody: a note would only repeat on every push of the record.
+		if user not in SHARED_USERS:
+			_note_editor(doc, user, source_site, created)
 		return
 
 	values = {"modified_by": local}

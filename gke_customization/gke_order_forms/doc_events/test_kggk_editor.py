@@ -28,17 +28,20 @@ class _CreditTest(unittest.TestCase):
 		self.addCleanup(local.stop)
 		self.addCleanup(self._forget_request)
 		self.addCleanup(frappe.db.rollback)
+		# The test session's user is the sync's API user here. Rolled back with the rest.
+		self._sync_user(API_USER)
+
+	def _sync_user(self, user):
+		frappe.db.set_single_value(e.SETTINGS, e.SYNC_USER_FIELD, user)
 
 	def _forget_request(self):
 		frappe.local.request = None
 		frappe.local.form_dict = frappe._dict()
 		frappe.local.flags.pop("kggk_editor_noted", None)
 
-	def _request(self, method="PUT", path=None, token=True, **form):
+	def _request(self, method="PUT", path=None, **form):
 		path = path or f"/api/resource/ToDo/{self.record.name}"
-		frappe.local.request = SimpleNamespace(
-			path=path, method=method, headers={"Authorization": "token key:secret"} if token else {}
-		)
+		frappe.local.request = SimpleNamespace(path=path, method=method, headers={})
 		frappe.local.form_dict = frappe._dict(form)
 
 	def _gk_edit(self, user=RAMESH, owner=SURESH, **request):
@@ -46,7 +49,8 @@ class _CreditTest(unittest.TestCase):
 		self._request(**{"kggk_source_user": user, "kggk_source_owner": owner, e.SOURCE_SITE: GK, **request})
 		self.record.reload()
 		self.record.description = "changed on GK"
-		self.record.save()
+		# Under tests Frappe writes no Version row unless asked: the credit is checked on that row.
+		self.record.save(ignore_version=False)
 		e.credit_gk_editor(self.record)
 
 	def _value(self, field):
@@ -89,7 +93,7 @@ class TestTheGkEditorIsCredited(_CreditTest):
 
 	def test_only_this_saves_version_row_changes(self):
 		self.record.description = "an earlier edit made here"
-		self.record.save()
+		self.record.save(ignore_version=False)
 		frappe.db.sql("update `tabVersion` set creation = '2020-01-01' where docname = %s", self.record.name)
 		self._gk_edit()
 		self.assertEqual(sorted(self._versions()), sorted([API_USER, RAMESH]))
@@ -111,19 +115,44 @@ class TestAnEditorWhoIsNotHere(_CreditTest):
 		e.credit_gk_editor(self.record)  # a db_set later in the same request runs on_change again
 		self.assertEqual(len(self._notes()), 1)
 
+	def test_a_shared_account_gets_no_note(self):
+		"""GK's imports and scheduler save as Administrator: a note on every push would say nothing."""
+		self._gk_edit(user="Administrator")
+		self.assertEqual(self._value("modified_by"), API_USER)
+		self.assertEqual(self._notes(), [])
+
+
+class TestOnlyTheSyncUserMayNameTheEditor(_CreditTest):
+	"""Anybody who can edit an Item can send the key. Only the sync's own requests may use it."""
+
+	def _assert_untouched(self):
+		self.assertEqual(self._value("modified_by"), API_USER)
+		self.assertEqual(self._versions(), [API_USER])
+		self.assertEqual(self._notes(), [])
+
+	def test_a_kggk_user_cannot_record_their_edit_as_somebody_elses(self):
+		self._sync_user("gk.sync@example.com")
+		self._gk_edit()  # made as the test session's user, who is not the sync user
+		self._assert_untouched()
+
+	def test_nothing_is_credited_until_a_system_manager_picks_the_sync_user(self):
+		self._sync_user(None)
+		self._gk_edit()
+		self._assert_untouched()
+
+	def test_a_change_of_sync_user_applies_at_once(self):
+		self._sync_user("gk.sync@example.com")
+		self.assertEqual(e._sync_user(), "gk.sync@example.com")
+		self._sync_user(API_USER)
+		self._gk_edit()
+		self.assertEqual(self._value("modified_by"), RAMESH)
+
 
 class TestOnlyTheSyncsSaveIsTouched(_CreditTest):
 	def _assert_untouched(self):
 		self.assertEqual(self._value("modified_by"), API_USER)
 		self.assertEqual(self._versions(), [API_USER])
 		self.assertEqual(self._notes(), [])
-
-	def test_a_save_made_here_is_left_alone(self):
-		self._request(token=False, kggk_source_user=RAMESH)
-		self.record.description = "edited in the KGGK form"
-		self.record.save()
-		e.credit_gk_editor(self.record)
-		self._assert_untouched()
 
 	def test_a_request_that_names_nobody_is_left_alone(self):
 		self._gk_edit(user=None)
@@ -149,15 +178,23 @@ class TestOnlyTheSyncsSaveIsTouched(_CreditTest):
 	def test_no_request_no_credit(self):
 		"""Workers, patches and the console."""
 		self.record.description = "changed by a job"
-		self.record.save()
+		self.record.save(ignore_version=False)
 		e.credit_gk_editor(self.record)
 		self._assert_untouched()
 
-	def test_a_failure_never_fails_the_save(self):
+	def test_a_failure_is_logged_not_raised(self):
 		with patch.object(e, "_credit", side_effect=Exception("boom")), patch.object(frappe, "log_error") as logged:
-			self._gk_edit()
+			self._gk_edit()  # would raise if the failure escaped
 		logged.assert_called_once()
-		self.assertEqual(self._value("description"), "changed on GK")
+
+	def test_a_lost_transaction_is_raised_so_the_sync_hears_of_it(self):
+		"""A deadlock rolled the record's save back too: answering 200 would mark a lost edit synced."""
+		for error in (frappe.QueryDeadlockError("deadlock"), frappe.QueryTimeoutError("lock wait")):
+			with self.subTest(error=type(error).__name__):
+				with patch.object(e, "_credit", side_effect=error), patch.object(frappe, "log_error") as logged:
+					with self.assertRaises(type(error)):
+						self._gk_edit()
+				logged.assert_not_called()
 
 
 class TestPieces(unittest.TestCase):
@@ -181,6 +218,23 @@ class TestPieces(unittest.TestCase):
 		method = "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
 		for doctype in ("Item", "BOM"):
 			self.assertEqual(hooks.doc_events[doctype]["on_change"], method)
+
+	def test_a_lost_transaction_is_told_from_an_ordinary_failure(self):
+		self.assertTrue(e._transaction_lost(frappe.QueryDeadlockError()))
+		self.assertFalse(e._transaction_lost(Exception("boom")))
+		self.assertFalse(e._transaction_lost(frappe.ValidationError("not a database failure")))
+		if frappe.db.db_type == "mariadb":
+			# What the driver raises: ER_LOCK_DEADLOCK 1213, ER_LOCK_WAIT_TIMEOUT 1205.
+			self.assertTrue(e._transaction_lost(Exception(1213, "Deadlock found")))
+			self.assertTrue(e._transaction_lost(Exception(1205, "Lock wait timeout exceeded")))
+
+	def test_only_a_system_manager_can_pick_the_sync_user(self):
+		"""Whoever can set it can name any editor: it must stay a System Manager's setting."""
+		meta = frappe.get_meta(e.SETTINGS)
+		field = meta.get_field(e.SYNC_USER_FIELD)
+		self.assertEqual((field.fieldtype, field.options), ("Link", "User"))
+		writers = {p.role for p in meta.permissions if p.write}
+		self.assertEqual(writers, {"System Manager"})
 
 	def test_the_keys_match_what_the_gk_site_sends(self):
 		self.assertEqual((e.EDITOR_USER_KEY, e.EDITOR_OWNER_KEY), ("kggk_source_user", "kggk_source_owner"))
