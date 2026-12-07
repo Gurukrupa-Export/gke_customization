@@ -334,6 +334,14 @@ doc_events = {
     # "BOM": {
     #     "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
     # },
+    # Items and BOMs the Gurukrupa sync pushes here: credit the GK editor, not the API user.
+    # `on_change`, because it runs after Frappe has written the save's Version row.
+    "Item": {
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
+    },
+    "BOM": {
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
+    },
     # "Department IR": {
     #     "autoname": "gke_customization.gke_order_forms.doc_events.department_ir.autoname"
     # },
