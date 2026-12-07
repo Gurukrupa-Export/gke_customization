@@ -27,6 +27,29 @@ frappe.ui.form.on("Product Return Order Form", {
 
 		set_tag_no_mandatory(frm);
 
+		// The push to KGGK runs once, after approval. When KGGK refused it, the form stayed
+		// approved here and missing there; this sends it again (safe to repeat).
+		if (frm.doc.docstatus === 1 && frm.doc.ref_company === "KG" && frappe.user.has_role("System Manager")) {
+			frm.add_custom_button(__("Retry KGGK Sync"), function () {
+				frappe.call({
+					method: "gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form.retry_kggk_sync",
+					args: { name: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Sending to KGGK..."),
+					callback: function (r) {
+						if (!r.message) return;
+						frappe.msgprint({
+							title: __("KGGK Sync"),
+							indicator: "green",
+							message: r.message.created
+								? __("{0} was created and submitted on KGGK.", [frm.doc.name])
+								: __("{0} is on KGGK and submitted.", [frm.doc.name]),
+						});
+					},
+				});
+			});
+		}
+
 		if (!frm.is_new()) {
 			frm.add_custom_button(__("Excel Preview"), function () {
 				let url = `/api/method/gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form_api.xl_preview_product_return_order_form?docname=${frm.doc.name}`;
