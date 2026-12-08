@@ -125,13 +125,15 @@ def get_approved_ot(employee, attendance_date):
 
 
 def get_active_ot_logs(employee, attendance_date):
-    """Uncancelled OT Log names for the day, approved or not."""
+    """Uncancelled manual OT Log names for the day, approved or not.
+    System generated logs are excluded since they are rebuilt automatically."""
     return frappe.get_all(
         "OT Log",
         filters={
             "employee": employee,
             "attendance_date": getdate(attendance_date),
             "is_cancelled": 0,
+            "is_system_generated": 0,
         },
         pluck="name",
     )
@@ -561,6 +563,21 @@ def _resolve_by_setting_out(
         remarks,
     )
     return {"status": "resolved", "out_time": out_time, "hours": hours}
+
+
+def _sync_ot_log_for_day(employee, attendance_date) -> dict:
+    """Create or refresh the system OT Log once the OUT time is set and
+    return its name and hours when one was created or updated."""
+    from gke_customization.gke_hrms.ot_log_auto import sync_ot_logs_safely
+
+    company = frappe.db.get_value("Employee", employee, "company")
+    if not company:
+        return {}
+
+    ot_log = sync_ot_logs_safely(company, attendance_date, employee).get(employee)
+    if not ot_log:
+        return {}
+    return {"ot_log": ot_log["ot_log"], "ot_hours": str(ot_log["ot_hours"])}
 
 
 def try_resolve_with_approved_ot(
@@ -1311,9 +1328,11 @@ def resolve_error_day(
             ).format(max_min // 60)
         )
 
-    return _resolve_by_setting_out(
+    result = _resolve_by_setting_out(
         attendance, new_out, RES_HR, user, f"OUT set to {new_out}", remarks
     )
+    result.update(_sync_ot_log_for_day(attendance.employee, attendance.attendance_date))
+    return result
 
 
 # ---------------------------------------------------------------------------
