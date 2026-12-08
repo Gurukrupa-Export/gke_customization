@@ -82,7 +82,7 @@ def create_cad_mwo(data):
 				"CAD/CAM Department is not configured on this site (manufacturer: {0}, department sent: {1})"
 			).format(doc.get("manufacturer"), doc.get("department"))
 		)
-
+	doc.company="Gurukrupa Export Private Limited"
 	doc.for_cad_cam = 1
 	doc.auto_created = 1
 	doc.flags.ignore_links = True
