@@ -1,6 +1,10 @@
 import frappe
 import requests, json
 from frappe.utils import flt
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+    is_demo_customer,
+    zero_sales_document,
+)
 from frappe.utils import now_datetime , add_days, get_datetime
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
@@ -205,6 +209,14 @@ def trigger_pricing_calculation(doc):
         ("Consignment", "Finish Goods-Consignment"): _calc_bom_pcpm,
         ("Consignment", "Raw Material-Consignment"): _calc_bom_raw_material_consignment,
     }
+
+    if is_demo_customer(doc.customer):
+        # Demo customer: the pieces went out at 0, so they come back at 0. Nothing is
+        # priced, so no Making Charge Price / Metal Criteria / gemstone price list is needed.
+        zero_sales_document(doc, "credit_note_invoice_item")
+        doc.calculate_taxes_and_totals()
+        doc.set_total_in_words()
+        return
 
     calc_fn = calc_mapping.get(credit_note_key)
     if not calc_fn:
