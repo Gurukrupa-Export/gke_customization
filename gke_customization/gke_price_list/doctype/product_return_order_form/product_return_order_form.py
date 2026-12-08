@@ -11,7 +11,10 @@ import requests
 from pypika import Order
 from frappe.query_builder import DocType
 from frappe.model.document import Document
-from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import is_demo_customer
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+	is_demo_customer,
+	zero_sales_document,
+)
 from urllib.parse import quote
 from gke_customization.gke_price_list.kggk_push import push_after_commit, remote_error_text
 from frappe.utils import flt
@@ -697,6 +700,12 @@ class ProductReturnOrderForm(Document):
 		self.total_amount = sum(flt(row.amount) for row in self.items)
 
 		validate_e_invoice_items(self)
+
+		if is_demo_customer(self.customer):
+			# Hallmarking, certification and the Hybrid making charge above are re-read from the
+			# BOM; a piece made before the customer was flagged still carries them. A demo return is 0.
+			zero_sales_document(self, "credit_note_invoice_item")
+			self.total_amount = 0
 
 		self.calculate_taxes_and_totals()
 		self.set_total_in_words()
