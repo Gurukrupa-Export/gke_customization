@@ -211,38 +211,39 @@ class ProductReturnOrderForm(Document):
 		# 		row.rate = certi_rate
 		# 	else:
 		# 		row.rate += certi_rate
-		for row in self.items:
-			hallmarking_amount = frappe.db.get_value(
-				"BOM", row.bom, "hallmarking_amount"
-			) or 0
+		if self.credit_note_type != "Repair":
+			for row in self.items:
+				hallmarking_amount = frappe.db.get_value(
+					"BOM", row.bom, "hallmarking_amount"
+				) or 0
 
-			certification_amount = frappe.db.get_value(
-				"BOM", row.bom, "certification_amount"
-			) or 0
-			# frappe.throw(f"{certification_amount}")
-			# Store original values only once
-			if not row.base_rate:
-				row.base_rate = row.rate
-			else:
-				row.rate=row.base_rate
+				certification_amount = frappe.db.get_value(
+					"BOM", row.bom, "certification_amount"
+				) or 0
+				# frappe.throw(f"{certification_amount}")
+				# Store original values only once
+				if not row.base_rate:
+					row.base_rate = row.rate
+				else:
+					row.rate=row.base_rate
 
-			if not row.base_amount:
-				row.base_amount = row.amount
+				if not row.base_amount:
+					row.base_amount = row.amount
 
-			rate = row.base_rate
-			amount = row.base_amount
+				rate = row.base_rate
+				amount = row.base_amount
 
-			# Remove unchecked charges
-			if not self.product_hallmarking:
-				rate -= hallmarking_amount
-				amount -= hallmarking_amount * row.qty
+				# Remove unchecked charges
+				if not self.product_hallmarking:
+					rate -= hallmarking_amount
+					amount -= hallmarking_amount * row.qty
 
-			if not self.product_certification:
-				rate -= certification_amount
-				amount -= certification_amount * row.qty
+				if not self.product_certification:
+					rate -= certification_amount
+					amount -= certification_amount * row.qty
 
-			row.rate = rate
-			row.amount = amount
+				row.rate = rate
+				row.amount = amount
 			# row.rate = rate
 			# row.amount = rate
 			# frappe.throw(f"{row.amount}")
