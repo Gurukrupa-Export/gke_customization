@@ -1,11 +1,17 @@
-import frappe
-import requests, json
-from frappe.utils import flt
-from frappe.utils import now_datetime , add_days, get_datetime
-from openpyxl import Workbook
-from openpyxl.utils import get_column_letter
-from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+import json
 from io import BytesIO
+
+import frappe
+import requests
+from frappe.utils import add_days, flt, get_datetime, now_datetime
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+    is_demo_customer,
+    zero_sales_document,
+)
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
 
 # ------------------------------------------------------------------
 # Stage 1: Send to Item & BOM Creation
@@ -27,7 +33,9 @@ def send_to_item_bom_creation(docname):
     doc = frappe.get_doc("Product Return Order Form", docname)
 
     if doc.status != "Draft":
-        frappe.throw(f"Status must be Draft to send to Item & BOM Creation. Current status: {frappe.bold(doc.status)}")
+        frappe.throw(
+            f"Status must be Draft to send to Item & BOM Creation. Current status: {frappe.bold(doc.status)}"
+        )
 
     if not doc.is_jewlex_credit_note:
         frappe.throw("This action is only available for Jewlex Credit Notes.")
@@ -38,47 +46,46 @@ def send_to_item_bom_creation(docname):
 
     doc.status = "Item & BOM Creation"
 
-#     error_dict = {}
-#     success_dict = {}
-#     repair_order = frappe.new_doc("Repair Order Form")
+    #     error_dict = {}
+    #     success_dict = {}
+    #     repair_order = frappe.new_doc("Repair Order Form")
 
-#     repair_order.source_prf = doc.name
-#     repair_order.company = doc.company
-#     repair_order.branch = doc.branch
-#     repair_order.customer_code = doc.customer
-#     repair_order.department ='Information Technology - GEPL'
-#     repair_order.salesman_name='Chintankumar Dilipbhai Ramani'
-#     repair_order.order_date=now_datetime()
-#     repair_order.delivery_date = get_datetime(
-#     add_days(repair_order.order_date.date(), 1).strftime("%Y-%m-%d") + " 11:00:00"
-# )
-#     repair_order.due_days=1
-#     repair_order.status = "Draft"
-#     repair_order.items = []
+    #     repair_order.source_prf = doc.name
+    #     repair_order.company = doc.company
+    #     repair_order.branch = doc.branch
+    #     repair_order.customer_code = doc.customer
+    #     repair_order.department ='Information Technology - GEPL'
+    #     repair_order.salesman_name='Chintankumar Dilipbhai Ramani'
+    #     repair_order.order_date=now_datetime()
+    #     repair_order.delivery_date = get_datetime(
+    #     add_days(repair_order.order_date.date(), 1).strftime("%Y-%m-%d") + " 11:00:00"
+    # )
+    #     repair_order.due_days=1
+    #     repair_order.status = "Draft"
+    #     repair_order.items = []
 
-    
-#     for row in doc.items:   # Replace 'items' with your source child table fieldname
-#         repair_order.append("order_details", {
-#             "tag_no1": row.tag_no,
-#             "item_code": row.item_code,
-#             "category": row.item_category,
-#             "subcategory": row.item_subcategory,
-#             "metal_target": row.gold_rate,
-#             "diamond_target": row.diamond_weight,
-#             "metal_touch":row.metal_touch,
-#             "metal_purity":row.metal_purity,
-#             "metal_colour":row.metal_colour,
-#             "setting_type":row.setting_type
-            
-#             # Add any other fields you want to copy
-#         })
-#     repair_order.flags.ignore_mandatory = True
-#     repair_order.insert(ignore_permissions=True)
+    #     for row in doc.items:   # Replace 'items' with your source child table fieldname
+    #         repair_order.append("order_details", {
+    #             "tag_no1": row.tag_no,
+    #             "item_code": row.item_code,
+    #             "category": row.item_category,
+    #             "subcategory": row.item_subcategory,
+    #             "metal_target": row.gold_rate,
+    #             "diamond_target": row.diamond_weight,
+    #             "metal_touch":row.metal_touch,
+    #             "metal_purity":row.metal_purity,
+    #             "metal_colour":row.metal_colour,
+    #             "setting_type":row.setting_type
+
+    #             # Add any other fields you want to copy
+    #         })
+    #     repair_order.flags.ignore_mandatory = True
+    #     repair_order.insert(ignore_permissions=True)
 
     doc.save(ignore_permissions=True)
-#     frappe.msgprint(
-#     f'Repair Order Form is Created <a href="/app/repair-order-form/{repair_order.name}" target="_blank">{repair_order.name}</a>'
-# )
+    #     frappe.msgprint(
+    #     f'Repair Order Form is Created <a href="/app/repair-order-form/{repair_order.name}" target="_blank">{repair_order.name}</a>'
+    # )
     return doc.status
 
 
@@ -139,11 +146,9 @@ def update_items_from_tag(docname):
             )
             if default_bom:
                 master_bom = default_bom
-        
+
         if not master_bom:
-            frappe.throw(
-                f"No BOM found for Item {frappe.bold(item_name)}"
-            )
+            frappe.throw(f"No BOM found for Item {frappe.bold(item_name)}")
         row.bom = master_bom
 
         updated_count += 1
@@ -206,6 +211,14 @@ def trigger_pricing_calculation(doc):
         ("Consignment", "Raw Material-Consignment"): _calc_bom_raw_material_consignment,
     }
 
+    if is_demo_customer(doc.customer):
+        # Demo customer: the pieces went out at 0, so they come back at 0. Nothing is
+        # priced, so no Making Charge Price / Metal Criteria / gemstone price list is needed.
+        zero_sales_document(doc, "credit_note_invoice_item")
+        doc.calculate_taxes_and_totals()
+        doc.set_total_in_words()
+        return
+
     calc_fn = calc_mapping.get(credit_note_key)
     if not calc_fn:
         frappe.throw(
@@ -250,7 +263,7 @@ def _calc_jewelex_row_amounts(doc, row):
         return False
 
     jewelex_company = "KGPL" if doc.ref_company == "KG" else "GEPL"
-    data = get_data_from_jwelex(row.jewelex_tag,jewelex_company,row.is_sale)
+    data = get_data_from_jwelex(row.jewelex_tag, jewelex_company, row.is_sale)
     if not data:
         frappe.throw(f"No JWELEX data found for Tag No {frappe.bold(row.jewelex_tag)}")
 
@@ -258,7 +271,9 @@ def _calc_jewelex_row_amounts(doc, row):
     charges_info = data.get("charges_info", {})
     summary_totals = data.get("summary_totals", {})
 
-    making_amount = flt(charges_info.get("metal_making_amount")) + flt(charges_info.get("chain_making_amount"))
+    making_amount = flt(charges_info.get("metal_making_amount")) + flt(
+        charges_info.get("chain_making_amount")
+    )
     if doc.making_charges_type == "Without":
         making_amount = 0
     elif doc.making_charges_type == "Half":
@@ -344,9 +359,9 @@ def _calc_metal_amount(doc, bom_doc, mc_name, gold_gst_rate):
         if not customer_metal_purity:
             frappe.throw("Metal Purity not found for Customer")
 
-        calculated_gold_rate = (
-            flt(customer_metal_purity) * doc.gold_rate_with_gst
-        ) / (100 + gold_gst_rate)
+        calculated_gold_rate = (flt(customer_metal_purity) * doc.gold_rate_with_gst) / (
+            100 + gold_gst_rate
+        )
 
         line_gold_amt = round(calculated_gold_rate * md_row.quantity, 2)
         line_wastage_amt = line_gold_amt * wastage_rate
@@ -392,9 +407,7 @@ def _calc_finding_amount(doc, bom_doc, mc_name, gold_gst_rate):
             )
 
         if not find:
-            frappe.throw(
-                f"Finding rate not found for {fd_row.finding_type}"
-            )
+            frappe.throw(f"Finding rate not found for {fd_row.finding_type}")
 
         find_info = find[0]
 
@@ -545,8 +558,7 @@ def _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=Fals
         }
 
         weight_per_piece = (
-            diamond_row.quantity / diamond_row.pcs
-            if diamond_row.pcs else 0
+            diamond_row.quantity / diamond_row.pcs if diamond_row.pcs else 0
         )
         weight_per_piece = round(weight_per_piece, 3)
 
@@ -568,9 +580,7 @@ def _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=Fals
             )
 
         elif diamond_price_list == "Weight (in cts)":
-            filter_conditions = " AND ".join(
-                [f"{key} = %s" for key in common_filters]
-            )
+            filter_conditions = " AND ".join([f"{key} = %s" for key in common_filters])
             rate_result = frappe.db.sql(
                 f"""
                 SELECT
@@ -594,7 +604,10 @@ def _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=Fals
         elif diamond_price_list == "Size (in mm)":
             diamond_price_row = frappe.db.get_value(
                 "Diamond Price List",
-                {**common_filters, "diamond_size_in_mm": diamond_row.diamond_sieve_size},
+                {
+                    **common_filters,
+                    "diamond_size_in_mm": diamond_row.diamond_sieve_size,
+                },
                 [
                     "rate",
                     "outright_handling_charges_rate",
@@ -617,7 +630,9 @@ def _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=Fals
         if use_handling_charges:
             # Physical-Repair: apply outright/outwork handling
             outright_rate = diamond_price_row.get("outright_handling_charges_rate", 0)
-            outright_pct = diamond_price_row.get("outright_handling_charges_in_percentage", 0)
+            outright_pct = diamond_price_row.get(
+                "outright_handling_charges_in_percentage", 0
+            )
             is_customer_item = getattr(diamond_row, "is_customer_item", False)
 
             if is_customer_item:
@@ -671,14 +686,19 @@ def _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type
         return round((flt(rate) / 100) * flt(base_value), 2)
 
     for gs_row in bom_doc.gemstone_detail:
-
         # Internal customer – Company specific
-        if doc.company == "Gurukrupa Export Private Limited" and customer_group == "Internal":
+        if (
+            doc.company == "Gurukrupa Export Private Limited"
+            and customer_group == "Internal"
+        ):
             rate = gs_row.fg_purchase_rate
             row_gemstone_amt_total += calculate_percentage_amount(rate, gs_row.quantity)
             continue
 
-        if doc.company == "KG GK Jewellers Private Limited" and customer_group == "Internal":
+        if (
+            doc.company == "KG GK Jewellers Private Limited"
+            and customer_group == "Internal"
+        ):
             rate = gs_row.se_rate
             row_gemstone_amt_total += calculate_percentage_amount(rate, gs_row.quantity)
             continue
@@ -756,10 +776,9 @@ def _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type
 
             rate = 0.0
             for mul in price_list_doc.gemstone_multiplier:
-                if (
-                    mul.gemstone_type == gs_row.gemstone_type
-                    and flt(mul.from_weight) <= flt(gs_row.gemstone_pr) <= flt(mul.to_weight)
-                ):
+                if mul.gemstone_type == gs_row.gemstone_type and flt(
+                    mul.from_weight
+                ) <= flt(gs_row.gemstone_pr) <= flt(mul.to_weight):
                     if gs_row.is_customer_item:
                         rate = {
                             "Precious": mul.outwork_precious_percentage,
@@ -774,7 +793,9 @@ def _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type
                         }.get(gs_row.gemstone_quality, 0)
                     break
 
-            row_gemstone_amt_total += calculate_percentage_amount(rate, gs_row.gemstone_pr)
+            row_gemstone_amt_total += calculate_percentage_amount(
+                rate, gs_row.gemstone_pr
+            )
             continue
 
         # Diamond Range – Retail
@@ -800,10 +821,9 @@ def _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type
 
             rate = 0.0
             for mul in price_list_doc.get("gemstone_multiplier", []):
-                if (
-                    mul.gemstone_type == gs_row.gemstone_type
-                    and flt(mul.from_weight) <= flt(gs_row.gemstone_pr) <= flt(mul.to_weight)
-                ):
+                if mul.gemstone_type == gs_row.gemstone_type and flt(
+                    mul.from_weight
+                ) <= flt(gs_row.gemstone_pr) <= flt(mul.to_weight):
                     rate = {
                         "Precious": mul.precious_percentage,
                         "Semi-Precious": mul.semi_precious_percentage,
@@ -811,7 +831,9 @@ def _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type
                     }.get(gs_row.gemstone_quality, 0)
                     break
 
-            row_gemstone_amt_total += calculate_percentage_amount(rate, gs_row.gemstone_pr)
+            row_gemstone_amt_total += calculate_percentage_amount(
+                rate, gs_row.gemstone_pr
+            )
 
     return row_gemstone_amt_total
 
@@ -869,8 +891,12 @@ def _calc_bom_bbpm(doc):
 
         row_metal_amt, _ = _calc_metal_amount(doc, bom_doc, mc_name, gold_gst_rate)
         row_finding_amt, _ = _calc_finding_amount(doc, bom_doc, mc_name, gold_gst_rate)
-        row_diamond_amt = _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=False)
-        row_gemstone_amt = _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type)
+        row_diamond_amt = _calc_diamond_amount(
+            doc, bom_doc, customer_group, use_handling_charges=False
+        )
+        row_gemstone_amt = _calc_gemstone_amount(
+            doc, bom_doc, customer_group, gemstone_price_list_type
+        )
 
         row.metal_amount = row_metal_amt
         row.finding_amount = row_finding_amt
@@ -892,6 +918,7 @@ def _calc_bom_bbpm(doc):
     doc.total_taxes_and_charges = total_gst
     doc.grand_total = total_taxable + total_gst
 
+
 # ==================================================================
 # CALCULATION TYPE: PCPM, QC Fail-Repair, Finish Goods-Consignment
 # ==================================================================
@@ -902,6 +929,7 @@ def _calc_bom_pcpm(doc):
     """
     for row_item in doc.items:
         _calc_jewelex_row_amounts(doc, row_item)
+
 
 # ==================================================================
 # CALCULATION TYPE: PHYSICAL REPAIR
@@ -931,8 +959,12 @@ def _calc_bom_physical_repair(doc):
 
         row_metal_amt, _ = _calc_metal_amount(doc, bom_doc, mc_name, gold_gst_rate)
         row_finding_amt, _ = _calc_finding_amount(doc, bom_doc, mc_name, gold_gst_rate)
-        row_diamond_amt = _calc_diamond_amount(doc, bom_doc, customer_group, use_handling_charges=True)
-        row_gemstone_amt = _calc_gemstone_amount(doc, bom_doc, customer_group, gemstone_price_list_type)
+        row_diamond_amt = _calc_diamond_amount(
+            doc, bom_doc, customer_group, use_handling_charges=True
+        )
+        row_gemstone_amt = _calc_gemstone_amount(
+            doc, bom_doc, customer_group, gemstone_price_list_type
+        )
 
         row.metal_amount = row_metal_amt
         row.finding_amount = row_finding_amt
@@ -990,31 +1022,35 @@ def _calc_bom_raw_material_consignment(doc):
 
     jwelex_data = doc.get("jwelex_credit_note_data")
     if not jwelex_data:
-        frappe.throw(f"JWELEX Data is required for {frappe.bold(doc.credit_note_subtype)} calculation")
-    
+        frappe.throw(
+            f"JWELEX Data is required for {frappe.bold(doc.credit_note_subtype)} calculation"
+        )
+
     jwelex_data = json.loads(jwelex_data)
 
     # TODO: Implement PCPM calculation logic
     # Use jwelex_data to calculate rates
     # Apply same product rate as invoice
     # No new or revised rates
-    
+
     for row_item in doc.items:
         factor = flt(row_item.qty)
         tag_no = row_item.get("tag_no")
         if not tag_no:
             continue
-        
+
         # Find matching item in jwelex_data
         matching_item = jwelex_data.get(tag_no)
-        
+
         if not matching_item:
             frappe.throw(f"Tag No {tag_no} not found in JWELEX Data")
-        
+
         # frappe.throw(f"Matching Item: {matching_item}")
 
         charges_info = matching_item.get("charges_info", {})
-        making_amount = charges_info.get("chain_making_amount", 0) + charges_info.get("metal_making_amount", 0)
+        making_amount = charges_info.get("chain_making_amount", 0) + charges_info.get(
+            "metal_making_amount", 0
+        )
         hm_charges = charges_info.get("hm_charges", 0)
         certificate_charges = charges_info.get("certificate_charges", 0)
 
@@ -1025,27 +1061,25 @@ def _calc_bom_raw_material_consignment(doc):
         other_details = materials.get("other_details", [])
         stone_details = materials.get("stone_details", [])
 
-
         metal_amount = 0
         for metal in metal_details:
             metal_amount += metal.get("Amount", 0)
-            
+
         diamon_amount = 0
         for diamond in diamond_details:
             diamon_amount += diamond.get("Amount", 0)
-        
+
         finding_amount = 0
         for finding in finding_details:
             finding_amount += finding.get("Amount", 0)
-        
+
         stone_amount = 0
         for stone in stone_details:
             stone_amount += stone.get("Amount", 0)
-        
+
         other_amount = 0
         for other in other_details:
             other_amount += other.get("Amount", 0)
-
 
         # Making charges Type
         if doc.making_charges_type == "Without":
@@ -1056,7 +1090,7 @@ def _calc_bom_raw_material_consignment(doc):
             making_amount = making_amount * 0.5
         else:
             making_amount = 0
-        
+
         proportional_fields = [
             "amount",
             "base_amount",
@@ -1071,16 +1105,14 @@ def _calc_bom_raw_material_consignment(doc):
             "hallmarking_amount",
             "custom_duty_amount",
             "other_amount",
-            ]
+        ]
 
         for field in proportional_fields:
             row_item.set(field, 0)
-        
-        
 
         # makeing charge: 50% labour charges
         row_item.set("making_amount", making_amount * factor * 0.5)
-        
+
         # diamond and gemstone amount as invoice item amount
         row_item.set("diamond_amount", diamon_amount * factor)
         row_item.set("gemstone_amount", stone_amount * factor)
@@ -1092,22 +1124,26 @@ def _calc_bom_raw_material_consignment(doc):
             row_item.set("metal_amount", 0)
             row_item.set("finding_amount", 0)
 
-        total_amount = row_item.diamond_amount + row_item.gemstone_amount + row_item.making_amount - row_item.custom_duty_amount
+        total_amount = (
+            row_item.diamond_amount
+            + row_item.gemstone_amount
+            + row_item.making_amount
+            - row_item.custom_duty_amount
+        )
         # frappe.msgprint(f"Total Amount: {total_amount}")
-        
+
         row_item.rate = total_amount / row_item.get("qty", 1)
         row_item.amount = total_amount
 
 
 @frappe.whitelist()
-def get_data_from_jwelex(tag_no,company,is_sale):
-
+def get_data_from_jwelex(tag_no, company, is_sale):
     url = f"http://3.108.219.130:8001//credit-note?tag_no={tag_no}&company={company}&is_sale={is_sale}"
-    
+
     try:
         response = requests.get(url, timeout=10)
         response.raise_for_status()  # raises exception for 4xx/5xx
-        
+
         data = response.json()
         # frappe.msgprint(frappe.as_json(data))
         return data
@@ -1115,10 +1151,10 @@ def get_data_from_jwelex(tag_no,company,is_sale):
         return None
     except ValueError:
         return None
-    
-    
-    
+
+
 import frappe
+
 
 @frappe.whitelist()
 def create_credit_note_orders(source_doctype, source_name, child_fieldname):
@@ -1140,7 +1176,9 @@ def create_credit_note_orders(source_doctype, source_name, child_fieldname):
             continue
 
         try:
-            data = get_data_from_jwelex(tag_no=tag_no, company=jewelex_company, is_sale=row.get("is_sale"))  # reuse existing function directly
+            data = get_data_from_jwelex(
+                tag_no=tag_no, company=jewelex_company, is_sale=row.get("is_sale")
+            )  # reuse existing function directly
             if not data:
                 errors.append({"tag_no": tag_no, "error": "No data found"})
                 continue
@@ -1161,25 +1199,41 @@ def create_credit_note_orders(source_doctype, source_name, child_fieldname):
             cno.total_metal_weight = totals.get("metal_totals", {}).get("total_weight")
 
             cno.total_finding_pcs = len(finding_details)
-            cno.total_finding_weightin_gms = totals.get("finding_totals", {}).get("total_weight")
+            cno.total_finding_weightin_gms = totals.get("finding_totals", {}).get(
+                "total_weight"
+            )
 
             total_dia_pcs = sum((d.get("Pcs") or 0) for d in diamond_details)
             cno.total_diamond_pcs = total_dia_pcs
-            cno.total_diamond_weight = totals.get("diamond_totals", {}).get("total_weight")
-            cno.total_diamond_weightin_gms = totals.get("diamond_totals", {}).get("total_gross_wt")
-            cno.total_diamond_weight_in_gram = totals.get("diamond_totals", {}).get("total_gross_wt")
+            cno.total_diamond_weight = totals.get("diamond_totals", {}).get(
+                "total_weight"
+            )
+            cno.total_diamond_weightin_gms = totals.get("diamond_totals", {}).get(
+                "total_gross_wt"
+            )
+            cno.total_diamond_weight_in_gram = totals.get("diamond_totals", {}).get(
+                "total_gross_wt"
+            )
 
             cno.total_gemstone_pcs = len(stone_details)
-            cno.total_gemstone_weight = totals.get("stone_totals", {}).get("total_weight")
-            cno.total_gemstone_weightin_gms = totals.get("stone_totals", {}).get("total_gross_wt")
-            cno.total_gemstone_weight_in_gram = totals.get("stone_totals", {}).get("total_gross_wt")
+            cno.total_gemstone_weight = totals.get("stone_totals", {}).get(
+                "total_weight"
+            )
+            cno.total_gemstone_weightin_gms = totals.get("stone_totals", {}).get(
+                "total_gross_wt"
+            )
+            cno.total_gemstone_weight_in_gram = totals.get("stone_totals", {}).get(
+                "total_gross_wt"
+            )
 
             cno.total_other_pcs = len(other_details)
             cno.total_other_weight = totals.get("other_totals", {}).get("total_weight")
 
             cno.metal_weight_in_gram = summary.get("metal_weight")
             cno.gross_weight_in_gram = summary.get("gross_wt")
-            cno.net_weight_in_gram = (summary.get("metal_weight") or 0) + (summary.get("chain_weight") or 0)
+            cno.net_weight_in_gram = (summary.get("metal_weight") or 0) + (
+                summary.get("chain_weight") or 0
+            )
             cno.diamond_weight_in_carat = summary.get("diamond_weight")
             cno.gemstone_weight_in_carat = summary.get("stone_weight")
             cno.other_weight_in_gram = summary.get("other_weight")
@@ -1199,7 +1253,10 @@ def create_credit_note_orders(source_doctype, source_name, child_fieldname):
             created.append({"tag_no": tag_no, "name": cno.name})
 
         except Exception as e:
-            frappe.log_error(frappe.get_traceback(), f"Credit Note Order creation failed for {tag_no}")
+            frappe.log_error(
+                frappe.get_traceback(),
+                f"Credit Note Order creation failed for {tag_no}",
+            )
             errors.append({"tag_no": tag_no, "error": str(e)})
 
     frappe.db.commit()
@@ -1209,88 +1266,103 @@ def create_credit_note_orders(source_doctype, source_name, child_fieldname):
 def _append_metal_detail(cno, items):
     """Table: metal_detail -> Order BOM Metal Detail"""
     for m in items:
-        cno.append("metal_detail", {
-            "metal_type": m.get("Meterial"),
-            "shape": m.get("Shape_Name"),
-            "metal_purity": "76.0",
-            "metal_colour": "Yellow",
-            "size": m.get("Size_Name"),
-            "code": m.get("Code_Name"),
-            "pcs": m.get("Pcs"),
-            "finish_product_weight": m.get("Weight"),
-            "gross_weight": m.get("Gross_Wt"),
-            "rate": m.get("Rate"),
-            "amount": m.get("Amount"),
-        })
+        cno.append(
+            "metal_detail",
+            {
+                "metal_type": m.get("Meterial"),
+                "shape": m.get("Shape_Name"),
+                "metal_purity": "76.0",
+                "metal_colour": "Yellow",
+                "size": m.get("Size_Name"),
+                "code": m.get("Code_Name"),
+                "pcs": m.get("Pcs"),
+                "finish_product_weight": m.get("Weight"),
+                "gross_weight": m.get("Gross_Wt"),
+                "rate": m.get("Rate"),
+                "amount": m.get("Amount"),
+            },
+        )
 
 
 def _append_diamond_detail(cno, items):
     """Table: diamond_detail -> Order BOM Diamond Detail"""
     for d in items:
-        cno.append("diamond_detail", {
-            "material": d.get("Meterial"),
-            "stone_shape": d.get("Shape_Name"),
-            "sub_setting_type": "Prong Setting",
-            "purity": d.get("Purity_Name"),
-            "size": d.get("Size_Name"),
-            "code": d.get("Code_Name"),
-            "pcs": d.get("Pcs"),
-            "weight": d.get("Weight"),
-            "gross_weight": d.get("Gross_Wt"),
-            "rate": d.get("Rate"),
-            "amount": d.get("Amount"),
-        })
+        cno.append(
+            "diamond_detail",
+            {
+                "material": d.get("Meterial"),
+                "stone_shape": d.get("Shape_Name"),
+                "sub_setting_type": "Prong Setting",
+                "purity": d.get("Purity_Name"),
+                "size": d.get("Size_Name"),
+                "code": d.get("Code_Name"),
+                "pcs": d.get("Pcs"),
+                "weight": d.get("Weight"),
+                "gross_weight": d.get("Gross_Wt"),
+                "rate": d.get("Rate"),
+                "amount": d.get("Amount"),
+            },
+        )
 
 
 def _append_finding_detail(cno, items):
     """Table: finding_detail -> Order BOM Finding Detail"""
     for f in items:
-        cno.append("finding_detail", {
-            "material": f.get("Meterial"),
-            "shape": f.get("Shape_Name"),
-            "purity": f.get("Purity_Name"),
-            "size": f.get("Size_Name"),
-            "code": f.get("Code_Name"),
-            "pcs": f.get("Pcs"),
-            "weight": f.get("Weight"),
-            "gross_weight": f.get("Gross_Wt"),
-            "rate": f.get("Rate"),
-            "amount": f.get("Amount"),
-        })
+        cno.append(
+            "finding_detail",
+            {
+                "material": f.get("Meterial"),
+                "shape": f.get("Shape_Name"),
+                "purity": f.get("Purity_Name"),
+                "size": f.get("Size_Name"),
+                "code": f.get("Code_Name"),
+                "pcs": f.get("Pcs"),
+                "weight": f.get("Weight"),
+                "gross_weight": f.get("Gross_Wt"),
+                "rate": f.get("Rate"),
+                "amount": f.get("Amount"),
+            },
+        )
 
 
 def _append_gemstone_detail(cno, items):
     """Table: gemstone_detail -> Order BOM Gemstone Detail (source: stone_details)"""
     for s in items:
-        cno.append("gemstone_detail", {
-            "material": s.get("Meterial"),
-            "shape": s.get("Shape_Name"),
-            "purity": s.get("Purity_Name"),
-            "size": s.get("Size_Name"),
-            "code": s.get("Code_Name"),
-            "pcs": s.get("Pcs"),
-            "weight": s.get("Weight"),
-            "gross_weight": s.get("Gross_Wt"),
-            "rate": s.get("Rate"),
-            "amount": s.get("Amount"),
-        })
+        cno.append(
+            "gemstone_detail",
+            {
+                "material": s.get("Meterial"),
+                "shape": s.get("Shape_Name"),
+                "purity": s.get("Purity_Name"),
+                "size": s.get("Size_Name"),
+                "code": s.get("Code_Name"),
+                "pcs": s.get("Pcs"),
+                "weight": s.get("Weight"),
+                "gross_weight": s.get("Gross_Wt"),
+                "rate": s.get("Rate"),
+                "amount": s.get("Amount"),
+            },
+        )
 
 
 def _append_other_detail(cno, items):
     """Table: other_detail -> Order BOM Other Detail"""
     for o in items:
-        cno.append("other_detail", {
-            "material": o.get("Meterial"),
-            "shape": o.get("Shape_Name"),
-            "purity": o.get("Purity_Name"),
-            "size": o.get("Size_Name"),
-            "code": o.get("Code_Name"),
-            "pcs": o.get("Pcs"),
-            "weight": o.get("Weight"),
-            "gross_weight": o.get("Gross_Wt"),
-            "rate": o.get("Rate"),
-            "amount": o.get("Amount"),
-        })
+        cno.append(
+            "other_detail",
+            {
+                "material": o.get("Meterial"),
+                "shape": o.get("Shape_Name"),
+                "purity": o.get("Purity_Name"),
+                "size": o.get("Size_Name"),
+                "code": o.get("Code_Name"),
+                "pcs": o.get("Pcs"),
+                "weight": o.get("Weight"),
+                "gross_weight": o.get("Gross_Wt"),
+                "rate": o.get("Rate"),
+                "amount": o.get("Amount"),
+            },
+        )
 
 
 # ==================================================================
@@ -1308,12 +1380,34 @@ def xl_preview_product_return_order_form(docname):
         "Product Return Order",
         filters={"product_return_order_form": docname},
         fields=[
-            "name", "workflow_state", "index", "item_code", "serial_no", "jewelex_tag",
-            "bom", "item_category", "item_subcategory", "metal_touch", "metal_purity",
-            "metal_colour", "setting_type", "net_weight", "gross_weight", "diamond_weight",
-            "total_diamond_pcs", "total_gemstone_pcs", "total_finding_pcs",
-            "metal_amount", "diamond_amount", "finding_amount", "gemstone_amount",
-            "making_amount", "hallmarking_amount", "certification_amount", "rate", "amount",
+            "name",
+            "workflow_state",
+            "index",
+            "item_code",
+            "serial_no",
+            "jewelex_tag",
+            "bom",
+            "item_category",
+            "item_subcategory",
+            "metal_touch",
+            "metal_purity",
+            "metal_colour",
+            "setting_type",
+            "net_weight",
+            "gross_weight",
+            "diamond_weight",
+            "total_diamond_pcs",
+            "total_gemstone_pcs",
+            "total_finding_pcs",
+            "metal_amount",
+            "diamond_amount",
+            "finding_amount",
+            "gemstone_amount",
+            "making_amount",
+            "hallmarking_amount",
+            "certification_amount",
+            "rate",
+            "amount",
         ],
         order_by="`index` asc",
     )
@@ -1328,25 +1422,66 @@ def xl_preview_product_return_order_form(docname):
             )
 
     columns = [
-        "Index", "Item Code", "Serial No", "Jewelex Tag", "BOM", "Item Category",
-        "Item Subcategory", "Metal Touch", "Metal Purity", "Metal Colour", "Setting Type",
-        "Net Weight", "Gross Weight", "Diamond Weight", "Diamond Pcs", "Gemstone Pcs",
-        "Finding Pcs", "Metal Amount", "Diamond Amount", "Finding Amount", "Gemstone Amount",
-        "Making Amount", "Hallmarking Amount", "Certification Amount", "Rate", "Amount",
+        "Index",
+        "Item Code",
+        "Serial No",
+        "Jewelex Tag",
+        "BOM",
+        "Item Category",
+        "Item Subcategory",
+        "Metal Touch",
+        "Metal Purity",
+        "Metal Colour",
+        "Setting Type",
+        "Net Weight",
+        "Gross Weight",
+        "Diamond Weight",
+        "Diamond Pcs",
+        "Gemstone Pcs",
+        "Finding Pcs",
+        "Metal Amount",
+        "Diamond Amount",
+        "Finding Amount",
+        "Gemstone Amount",
+        "Making Amount",
+        "Hallmarking Amount",
+        "Certification Amount",
+        "Rate",
+        "Amount",
     ]
 
     data_rows = []
     for row in rows:
-        data_rows.append([
-            row.index, row.item_code, row.serial_no, row.jewelex_tag, row.bom,
-            row.item_category, row.item_subcategory, row.metal_touch, row.metal_purity,
-            row.metal_colour, row.setting_type,
-            flt(row.net_weight), flt(row.gross_weight), flt(row.diamond_weight),
-            flt(row.total_diamond_pcs), flt(row.total_gemstone_pcs), flt(row.total_finding_pcs),
-            flt(row.metal_amount), flt(row.diamond_amount), flt(row.finding_amount),
-            flt(row.gemstone_amount), flt(row.making_amount), flt(row.hallmarking_amount),
-            flt(row.certification_amount), flt(row.rate), flt(row.amount),
-        ])
+        data_rows.append(
+            [
+                row.index,
+                row.item_code,
+                row.serial_no,
+                row.jewelex_tag,
+                row.bom,
+                row.item_category,
+                row.item_subcategory,
+                row.metal_touch,
+                row.metal_purity,
+                row.metal_colour,
+                row.setting_type,
+                flt(row.net_weight),
+                flt(row.gross_weight),
+                flt(row.diamond_weight),
+                flt(row.total_diamond_pcs),
+                flt(row.total_gemstone_pcs),
+                flt(row.total_finding_pcs),
+                flt(row.metal_amount),
+                flt(row.diamond_amount),
+                flt(row.finding_amount),
+                flt(row.gemstone_amount),
+                flt(row.making_amount),
+                flt(row.hallmarking_amount),
+                flt(row.certification_amount),
+                flt(row.rate),
+                flt(row.amount),
+            ]
+        )
 
     sum_row = [""] * len(columns)
     for idx in range(11, len(columns)):
@@ -1357,7 +1492,9 @@ def xl_preview_product_return_order_form(docname):
     ws = wb.active
     ws.title = "Product Return Order"
 
-    company_name = frappe.db.get_value("Product Return Order Form", docname, "company") or ""
+    company_name = (
+        frappe.db.get_value("Product Return Order Form", docname, "company") or ""
+    )
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(columns))
     cell = ws.cell(row=1, column=1, value=company_name)
     cell.font = Font(bold=True, size=15)
@@ -1402,7 +1539,9 @@ def get_print_formats_for_product_return_order_form():
 
 _HEADING_SIZE = {"h1": 16, "h2": 15, "h3": 14, "h4": 13, "h5": 12, "h6": 11}
 _THIN_SIDE = Side(style="thin", color="999999")
-_CELL_BORDER = Border(left=_THIN_SIDE, right=_THIN_SIDE, top=_THIN_SIDE, bottom=_THIN_SIDE)
+_CELL_BORDER = Border(
+    left=_THIN_SIDE, right=_THIN_SIDE, top=_THIN_SIDE, bottom=_THIN_SIDE
+)
 _HEADER_FILL = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
 
 
@@ -1463,7 +1602,10 @@ def xl_from_print_format(docname, print_format):
         frappe.throw(f"Print Format {frappe.bold(print_format)} is disabled")
 
     html = frappe.get_print(
-        doctype="Product Return Order Form", name=docname, print_format=print_format, as_pdf=False
+        doctype="Product Return Order Form",
+        name=docname,
+        print_format=print_format,
+        as_pdf=False,
     )
     soup = BeautifulSoup(html, "html.parser")
     # frappe.get_print(as_pdf=False) returns the full print-preview page
@@ -1477,12 +1619,12 @@ def xl_from_print_format(docname, print_format):
 
     wb = Workbook()
     ws = wb.active
-    safe_title = "".join(c for c in print_format if c not in '/\\?*[]:') or "Sheet1"
+    safe_title = "".join(c for c in print_format if c not in "/\\?*[]:") or "Sheet1"
     ws.title = safe_title[:31]
 
     cursor = {"row": 1}
-    heading_rows = []   # (row_num, align) — merged/centered once we know sheet width
-    table_ranges = []   # (start_row, end_row, start_col, end_col)
+    heading_rows = []  # (row_num, align) — merged/centered once we know sheet width
+    table_ranges = []  # (start_row, end_row, start_col, end_col)
     table_counter = {"count": 0}
     # The first table (item details) starts at column A. Any table after
     # that (totals/summary) is positioned to the right of the page in the
@@ -1513,7 +1655,8 @@ def xl_from_print_format(docname, print_format):
         # all (Jinja {% set %} accumulators with nothing rendered inside) —
         # skip those instead of letting them consume a blank grid row.
         rows_html = [
-            tr for tr in table.find_all("tr")
+            tr
+            for tr in table.find_all("tr")
             if tr.find_all(["td", "th"], recursive=False)
         ]
         col_offset = SUMMARY_TABLE_COL_OFFSET if table_counter["count"] > 0 else 0
@@ -1549,16 +1692,22 @@ def xl_from_print_format(docname, print_format):
                     align = "left" if colspan > 1 else "right"
                 else:
                     align = "left"
-                cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+                cell.alignment = Alignment(
+                    horizontal=align, vertical="center", wrap_text=True
+                )
                 if is_numeric and not is_header_row:
-                    cell.number_format = "#,##0" if isinstance(value, int) else "#,##0.00"
+                    cell.number_format = (
+                        "#,##0" if isinstance(value, int) else "#,##0.00"
+                    )
                 if is_header_row:
                     cell.fill = _HEADER_FILL
 
                 if colspan > 1 or rowspan > 1:
                     ws.merge_cells(
-                        start_row=target_row, start_column=target_col,
-                        end_row=target_row + rowspan - 1, end_column=target_col + colspan - 1,
+                        start_row=target_row,
+                        start_column=target_col,
+                        end_row=target_row + rowspan - 1,
+                        end_column=target_col + colspan - 1,
                     )
                 for rr in range(rowspan):
                     for cc in range(colspan):
@@ -1594,7 +1743,9 @@ def xl_from_print_format(docname, print_format):
             for c in range(1 + col_offset, max_col_used + 1 + col_offset):
                 ws.cell(row=r, column=c).border = _CELL_BORDER
 
-        table_ranges.append((start_row, end_row, 1 + col_offset, max_col_used + col_offset))
+        table_ranges.append(
+            (start_row, end_row, 1 + col_offset, max_col_used + col_offset)
+        )
         table_counter["count"] += 1
         cursor["row"] = end_row + 2
 
@@ -1616,8 +1767,12 @@ def xl_from_print_format(docname, print_format):
     # reads as a banner instead of text stuck in column A.
     for row_num, align in heading_rows:
         if max_col > 1:
-            ws.merge_cells(start_row=row_num, start_column=1, end_row=row_num, end_column=max_col)
-        ws.cell(row=row_num, column=1).alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+            ws.merge_cells(
+                start_row=row_num, start_column=1, end_row=row_num, end_column=max_col
+            )
+        ws.cell(row=row_num, column=1).alignment = Alignment(
+            horizontal=align, vertical="center", wrap_text=True
+        )
 
     # Auto-size columns to their content, capped so one long cell can't
     # blow out the whole sheet.
@@ -1630,7 +1785,9 @@ def xl_from_print_format(docname, print_format):
             col_widths[cell.column] = max(col_widths.get(cell.column, 0), length)
     for col_num in range(1, max_col + 1):
         width = col_widths.get(col_num, 10)
-        ws.column_dimensions[get_column_letter(col_num)].width = min(max(width + 2, 10), 35)
+        ws.column_dimensions[get_column_letter(col_num)].width = min(
+            max(width + 2, 10), 35
+        )
 
     output = BytesIO()
     wb.save(output)
