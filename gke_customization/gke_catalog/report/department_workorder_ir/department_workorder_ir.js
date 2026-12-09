@@ -6,10 +6,26 @@ frappe.query_reports["Department Workorder IR"] = {
         init_user_dept_permissions(report);
         show_missing_filters_by_name(report);
     },
+    formatter: function (value, row, column, data, default_formatter) {
+        value = default_formatter(value, row, column, data);
+
+        if (data && data.jangad_total) {
+                value = `<div style="
+                    font-weight: 700;
+                    background-color: rgba(206, 205, 200, 0.3);
+                    border-top: 1px solid rgba(116, 116, 114, 0.8);
+                    border-bottom: 1px solid rgba(21, 21, 21, 0.8);
+                    margin: -6px -10px;
+                    padding: 6px 10px;
+                    min-height: 100%;
+                ">${value || "&nbsp;"}</div>`;
+            }
+        return value;
+    },
 
     filters: [
         {
-            fieldname: "department_ir",
+            fieldname: "jangad_no",
             label: __("Department IR"),
             fieldtype: "Link",
             options: "Department IR",
@@ -58,11 +74,21 @@ frappe.query_reports["Department Workorder IR"] = {
             options: "Department",
             reqd: 0,
             get_query: function() {
-                // Department has no "branch" field, so filter by company only
                 let company = frappe.query_report.get_filter_value("company");
+                let branch = frappe.query_report.get_filter_value("branch");
+
+                let filters = {};
+
+                if (company) {
+                    filters.company = company;
+                }
+
+                if (branch) {
+                    filters.branch = branch;
+                }
 
                 return {
-                    filters: company ? { company: company } : {}
+                    filters: filters
                 };
             }
         },
@@ -80,11 +106,21 @@ frappe.query_reports["Department Workorder IR"] = {
             options: "Department",
             reqd: 0,
             get_query: function() {
-                // Department has no "branch" field, so filter by company only
                 let company = frappe.query_report.get_filter_value("company");
+                let branch = frappe.query_report.get_filter_value("branch");
+
+                let filters = {};
+
+                if (company) {
+                    filters.company = company;
+                }
+
+                if (branch) {
+                    filters.branch = branch;
+                }
 
                 return {
-                    filters: company ? { company: company } : {}
+                    filters: filters
                 };
             }
         },
