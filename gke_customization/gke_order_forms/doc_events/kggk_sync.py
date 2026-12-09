@@ -2196,8 +2196,11 @@ def _value_differs(current, wanted):
 	return str(current) != str(wanted)
 
 
-def _submitted_update(config, doctype, target_id, path, update_data, refusal, run=None):
+def _submitted_update(config, doctype, target_id, path, update_data, refusal, run=None, editor=None):
 	"""Apply what a submitted record on the target still allows, and name the rest.
+
+	``editor`` goes on the retry only, and only when there is something to retry with: it is
+	not a field, so it is no change, and the target does not refuse it.
 
 	Compared against what the target holds now, so only fields that would actually *change*
 	count: an unchanged frozen field is not a blocked change. If the target's after-submit rules
@@ -2244,7 +2247,7 @@ def _submitted_update(config, doctype, target_id, path, update_data, refusal, ru
 	blocked = sorted(set(changed) - set(reduced))
 	if not reduced:
 		return refusal, "updated", target_id, blocked
-	retry = api_put(config, path, json=reduced)
+	retry = api_put(config, path, json={**reduced, **(editor or {})})
 	action = "updated (submitted on target)" if retry.ok else "updated"
 	return retry, action, target_id, blocked
 
@@ -3011,7 +3014,10 @@ def _apply_deferred_links(config, run):
 
 		run.heartbeat()
 		response = api_put(
-			config, f"/api/resource/{segment(doctype)}/{segment(known)}", json=fields
+			config,
+			f"/api/resource/{segment(doctype)}/{segment(known)}",
+			# The link completes the change somebody made here, so it is theirs on KGGK too.
+			json={**fields, **_editor_values(_editor_of_record(doctype, name))},
 		)
 		if response.ok:
 			run.line("RELINKED", doctype, name, ", ".join(sorted(fields)))
@@ -3198,10 +3204,13 @@ def _record_lock(config, doctype, name):
 				pass
 
 
-def _send(config, doctype, name, data, lookup=None, run=None, clears=None, version=None):
+def _send(config, doctype, name, data, lookup=None, run=None, clears=None, version=None, editor=None):
 	"""Upsert one record on the target, addressed by where it came from.
 
 	Returns ``(response, action, target_name, blocked_fields)``.
+
+	``editor`` (from `_editor_of`) says who made the change here. The REST requests carry it so
+	KGGK can credit that person instead of the API user these requests run as.
 
 	When the target runs `kggk_receiver`, this is one atomic call there: it locks the record's
 	origin, finds or creates it, and commits - so concurrent pushes and a retried 502 land on
@@ -3224,7 +3233,40 @@ def _send(config, doctype, name, data, lookup=None, run=None, clears=None, versi
 			)
 		if identified and receiver_available(config):
 			return _send_via_receiver(config, doctype, name, data, clears, version, run)
-		return _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
+		return _send_via_rest(
+			config, doctype, name, data, lookup, run, clears, identified, editor=_editor_values(editor)
+		)
+
+
+# Who made the change being pushed. Not fields: KGGK reads them off the request (see
+# `kggk_editor.credit_gk_editor` on KGGK) to credit that person in Modified By, Created By and the
+# Version row, instead of the API user the request runs as. Frappe ignores keys that are not fields.
+EDITOR_USER_KEY = "kggk_source_user"
+EDITOR_OWNER_KEY = "kggk_source_owner"
+
+
+def _editor_of(doc):
+	"""Who last saved this record here, and who created it.
+
+	From the record, not the session: the push runs in a worker, or from the hourly reconcile, as
+	Administrator. ``modified_by`` is whoever saved the version that is being sent.
+	"""
+	return {"user": doc.modified_by, "owner": doc.owner}
+
+
+def _editor_of_record(doctype, name):
+	"""`_editor_of` for a record known only by name. ``None`` if it is no longer here."""
+	return frappe.db.get_value(doctype, name, ["modified_by as user", "owner"], as_dict=True)
+
+
+def _editor_values(editor):
+	"""The request keys for ``editor``; empty when there is nobody to name."""
+	if not editor or not editor.get("user"):
+		return {}
+	values = {EDITOR_USER_KEY: editor["user"]}
+	if editor.get("owner"):
+		values[EDITOR_OWNER_KEY] = editor["owner"]
+	return values
 
 
 def _send_via_receiver(config, doctype, name, data, clears, version, run=None):
@@ -3267,10 +3309,13 @@ def _send_via_receiver(config, doctype, name, data, clears, version, run=None):
 	)
 
 
-def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified):
+def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified, editor=None):
 	"""Lookup, then PUT or POST - for a target without the receiver.
 
 	``data`` already carries the identity stamp.
+
+	``editor`` (`_editor_values`) rides on every PUT and POST but is kept out of ``data``: it is
+	not a field, so it must never count as a change or as a field the target refused.
 
 	``data`` is the create payload. An update sends it minus `_update_exclusions`, plus
 	``clears`` - the fields emptied here, see `explicit_clears` - so a removal reaches the
@@ -3322,7 +3367,7 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 		update_data.update({k: v for k, v in data.items() if k not in excluded})
 		_merge_company_defaults(config, doctype, target_id, update_data, run=run)
 		path = f"/api/resource/{segment(doctype)}/{segment(target_id)}"
-		response = api_put(config, path, json=update_data)
+		response = api_put(config, path, json={**update_data, **(editor or {})})
 
 		if response.ok:
 			return response, "updated", target_id, []
@@ -3337,7 +3382,9 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 		# that would overwrite the record if it went wrong. Records land as drafts and KGGK
 		# submits them.
 		if response.exc_type == "UpdateAfterSubmitError":
-			return _submitted_update(config, doctype, target_id, path, update_data, response, run=run)
+			return _submitted_update(
+				config, doctype, target_id, path, update_data, response, run=run, editor=editor
+			)
 
 		if not response.not_found:
 			return response, "updated", target_id, []
@@ -3357,7 +3404,7 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 	# either: a proxy can answer 502 for a create the target committed, and sending it again is
 	# how one BOM became two. An unclear answer is settled by asking the target instead.
 	response = api_post(
-		config, f"/api/resource/{segment(doctype)}", json=data, attempts=1
+		config, f"/api/resource/{segment(doctype)}", json={**data, **(editor or {})}, attempts=1
 	)
 
 	# The target has a record of this name already and the identity lookup did not find it, so
@@ -3599,6 +3646,7 @@ def push_item(item_code, config, run, seen=None):
 		run=run,
 		clears=explicit_clears(doc, allowed),
 		version=sent_version,
+		editor=_editor_of(doc),
 	)
 	if blocked:
 		run.mismatch(
@@ -3629,8 +3677,12 @@ def push_item(item_code, config, run, seen=None):
 		if not_sent:
 			run.unfinished("Item", item_code, "attachment(s) not transferred: " + ", ".join(not_sent))
 		if resolved:
+			# Its own save on KGGK, after the push: without the editor it would be the API user's,
+			# and the last word in the item's history and Modified By.
 			follow_up = api_put(
-				config, f"/api/resource/Item/{segment(target_id)}", json=resolved
+				config,
+				f"/api/resource/Item/{segment(target_id)}",
+				json={**resolved, **_editor_values(_editor_of(doc))},
 			)
 			if follow_up.ok:
 				note = f"{note}, {len(resolved)} attachment(s)"
@@ -3727,6 +3779,7 @@ def _push_bom(bom_name, config, run):
 		run=run,
 		clears=explicit_clears(doc, allowed),
 		version=sent_version,
+		editor=_editor_of(doc),
 	)
 	if blocked:
 		run.mismatch(
@@ -3760,7 +3813,12 @@ def _push_bom(bom_name, config, run):
 		if not_sent:
 			run.unfinished("BOM", bom_name, "attachment(s) not transferred: " + ", ".join(not_sent))
 		if resolved:
-			follow_up = api_put(config, f"/api/resource/BOM/{segment(target_id)}", json=resolved)
+			# Its own save on KGGK, after the push: carries the editor for the same reason as an Item's.
+			follow_up = api_put(
+				config,
+				f"/api/resource/BOM/{segment(target_id)}",
+				json={**resolved, **_editor_values(_editor_of(doc))},
+			)
 			if follow_up.ok:
 				note = f"{note}, {len(resolved)} attachment(s)"
 			else:

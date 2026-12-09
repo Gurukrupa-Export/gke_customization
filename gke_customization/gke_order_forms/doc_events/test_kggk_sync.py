@@ -9,6 +9,7 @@ Runs that would otherwise open a KGGK Sync Log pass ``log=k.LOG_NEVER``, so the 
 tests stay pure and do not litter the database with documents.
 """
 
+import inspect
 import io
 import json
 import unittest
@@ -4271,3 +4272,88 @@ class TestLegacyHooksStayUnwired(unittest.TestCase):
 		self.assertNotIn("create_bom_kggk", wired)
 		self.assertIn("kggk_sync.item_on_update", wired)
 		self.assertIn("kggk_sync.bom_on_update", wired)
+
+
+class TestTheEditorTravelsWithThePush(unittest.TestCase):
+	"""KGGK credits the API user unless the request says who made the change here."""
+
+	EDITOR = {"user": "ramesh@example.com", "owner": "suresh@example.com"}
+	SENT = {k.EDITOR_USER_KEY: "ramesh@example.com", k.EDITOR_OWNER_KEY: "suresh@example.com"}
+
+	def setUp(self):
+		self.cfg = frappe._dict(to_site="https://t", headers={})
+
+	def test_the_editor_comes_from_the_record_not_the_worker_session(self):
+		"""The push runs in a worker as Administrator; the record knows who saved it."""
+		doc = frappe._dict(modified_by="ramesh@example.com", owner="suresh@example.com")
+		self.assertNotEqual(frappe.session.user, "ramesh@example.com")
+		self.assertEqual(k._editor_of(doc), self.EDITOR)
+
+	def test_nobody_to_name_sends_nothing_extra(self):
+		self.assertEqual(k._editor_values(None), {})
+		self.assertEqual(k._editor_values({"user": None, "owner": "x@example.com"}), {})
+		self.assertEqual(k._editor_values({"user": "r@example.com", "owner": None}), {k.EDITOR_USER_KEY: "r@example.com"})
+
+	def test_an_update_carries_the_editor(self):
+		with patch.object(k, "api_put", return_value=k.Response(status_code=200)) as put, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		):
+			k._send(self.cfg, "Item", "I-1", {"item_name": "Ring"}, lookup="I-1", editor=self.EDITOR)
+		sent = put.call_args.kwargs["json"]
+		self.assertEqual(sent["item_name"], "Ring")
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def test_a_create_carries_the_editor(self):
+		with patch.object(k, "api_post", return_value=k.Response(status_code=200, data={"data": {"name": "I-1"}})) as post, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		), patch.object(k, "lookup_by_identity", return_value=None):
+			k._send(self.cfg, "Item", "I-1", {"item_code": "I-1"}, editor=self.EDITOR)
+		sent = post.call_args.kwargs["json"]
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def _submitted(self, data, current, allowed):
+		refusal = k.Response(
+			status_code=417, data={"exc_type": "UpdateAfterSubmitError", "exception": "Cannot Update After Submit"}
+		)
+		with patch.object(k, "api_put", side_effect=[refusal, k.Response(status_code=200)]) as put, patch.object(
+			k, "get_target_submit_fields", return_value=allowed
+		), patch.object(k, "ensure_identity_fields", return_value=True), patch.object(
+			k, "api_get", return_value=k.Response(status_code=200, data={"data": dict(current, **k._identity_values("BOM", "B-1"))})
+		):
+			result = k._send(self.cfg, "BOM", "B-1", data, lookup="B-1", editor=self.EDITOR)
+		return result, put
+
+	def test_a_submitted_record_gets_the_editor_with_what_it_still_allows(self):
+		(response, action, target, blocked), put = self._submitted(
+			{"is_active": 1, "quantity": 5}, {"is_active": 0, "quantity": 1}, {"is_active"}
+		)
+		self.assertEqual(put.call_args.kwargs["json"], {"is_active": 1, **self.SENT})
+		self.assertEqual(blocked, ["quantity"])
+
+	def test_the_editor_is_never_a_change_or_a_refused_field(self):
+		"""Not a field: it must not turn an unchanged submitted record into a blocked one."""
+		(response, action, target, blocked), put = self._submitted({"quantity": 5}, {"quantity": 5}, set())
+		self.assertEqual(put.call_count, 1)
+		self.assertIn("unchanged", action)
+		self.assertEqual(blocked, [])
+
+	def test_push_item_and_push_bom_name_the_editor(self):
+		source = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(source.count("editor=_editor_of(doc)"), 2)
+
+	def test_the_follow_up_saves_name_the_editor_too(self):
+		"""Each is a save of its own on KGGK. Without the editor the API user would be the last to
+		touch the record - in Modified By and in the history - whenever it has an image."""
+		attachments = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(attachments.count("**_editor_values(_editor_of(doc))"), 2)
+		self.assertIn("**_editor_values(_editor_of_record(doctype, name))", inspect.getsource(k._apply_deferred_links))
+
+	def test_a_record_known_by_name_is_read_for_its_editor(self):
+		row = frappe._dict(user="ramesh@example.com", owner="suresh@example.com")
+		with patch.object(frappe.db, "get_value", return_value=row) as get_value:
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "I-1")), self.SENT)
+		self.assertEqual(get_value.call_args.args[:2], ("Item", "I-1"))
+
+	def test_a_record_gone_from_here_names_nobody(self):
+		with patch.object(frappe.db, "get_value", return_value=None):
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "GONE")), {})
