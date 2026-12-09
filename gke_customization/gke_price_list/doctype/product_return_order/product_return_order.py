@@ -185,61 +185,60 @@ def build_other_detail(doc, new_bom):
 
 
 class ProductReturnOrder(Document):
-    pass
-	# def validate(self):
-	# 	if self.is_jewelex_tag:
-	# 		return
+	def validate(self):
+		if self.is_jewelex_tag:
+			return
 		
-	# 	if self.workflow_state=='BOM Calculated':
-	# 		if self.bom:
-	# 			bom_doc = frappe.get_doc("BOM", self.bom)
-	# 			new_bom = frappe.copy_doc(bom_doc)
-	# 		else:
-	# 			# Jewelex-tag rows have no source BOM to copy from - build a fresh one.
-	# 			new_bom = frappe.new_doc("BOM")
-	# 			new_bom.company = self.company
-	# 			new_bom.currency = frappe.get_cached_value("Company", self.company, "default_currency")
-	# 			new_bom.append("items", {
-	# 				"item_code": self.item_code,
-	# 				"qty": 1,
-	# 				"uom": self.uom,
-	# 				"rate": 0,
-	# 			})
+		if self.workflow_state=='BOM Calculated':
+			if self.bom:
+				bom_doc = frappe.get_doc("BOM", self.bom)
+				new_bom = frappe.copy_doc(bom_doc)
+			else:
+				# Jewelex-tag rows have no source BOM to copy from - build a fresh one.
+				new_bom = frappe.new_doc("BOM")
+				new_bom.company = self.company
+				new_bom.currency = frappe.get_cached_value("Company", self.company, "default_currency")
+				new_bom.append("items", {
+					"item_code": self.item_code,
+					"qty": 1,
+					"uom": self.uom,
+					"rate": 0,
+				})
 	
-	# 		# Comment out any line below to skip that table's rebuild/calculation
-	# 		# (the table then keeps whatever rows copy_doc pulled from the source BOM).
-	# 		build_metal_detail(self, new_bom)
-	# 		build_finding_detail(self, new_bom)
-	# 		build_diamond_detail(self, new_bom)
-	# 		build_gemstone_detail(self, new_bom)
-	# 		build_other_detail(self, new_bom)
+			# Comment out any line below to skip that table's rebuild/calculation
+			# (the table then keeps whatever rows copy_doc pulled from the source BOM).
+			build_metal_detail(self, new_bom)
+			build_finding_detail(self, new_bom)
+			build_diamond_detail(self, new_bom)
+			build_gemstone_detail(self, new_bom)
+			build_other_detail(self, new_bom)
 	
-	# 		new_bom.total_metal_weight = sum(row.quantity for row in new_bom.metal_detail)
-	# 		new_bom.total_metal_amount = sum(row.amount for row in new_bom.metal_detail)
-	# 		new_bom.total_making_amount = sum(row.making_amount for row in new_bom.metal_detail)
-	# 		new_bom.total_wastage_amount = sum(row.wastage_amount for row in new_bom.metal_detail)
-	# 		new_bom.total_finding_amount = sum(row.amount for row in new_bom.finding_detail)
-	# 		new_bom.total_diamond_amount = sum(row.diamond_rate_for_specified_quantity for row in new_bom.diamond_detail)
-	# 		new_bom.total_gemstone_amount = sum(row.gemstone_rate_for_specified_quantity for row in new_bom.gemstone_detail)
-	# 		new_bom.gemstone_bom_amount = new_bom.total_gemstone_amount
-	# 		new_bom.diamond_bom_amount = new_bom.total_diamond_amount
-	# 		new_bom.gold_bom_amount=new_bom.total_metal_amount 
-	# 		new_bom.finding_bom_amount=new_bom.total_finding_amount
-	# 		new_bom.total_bom_amount = (new_bom.diamond_bom_amount+ new_bom.gold_bom_amount+ new_bom.gemstone_bom_amount+ new_bom.finding_bom_amount)
-	# 		new_bom.making_charge = (sum(r.making_amount for r in new_bom.metal_detail)+ sum(r.making_amount for r in new_bom.finding_detail) )
-	# 		new_bom.finding_pcs = self.total_finding_pcs
-	# 		new_bom.finding_weight = sum(row.quantity for row in new_bom.finding_detail)
-	# 		new_bom.total_gemstone_pcs = self.total_gemstone_pcs
-	# 		new_bom.total_gemstone_weight_per_gram = self.total_gemstone_weightin_gms
-	# 		# new_bom.total_gemstone_amount = self.total_gemstone_amount
-	# 		# new_bom.total_diamond_amount = self.total_diamond_amount
-	# 		new_bom.total_diamond_pcs = self.total_diamond_pcs
-	# 		new_bom.total_diamond_weight_in_gms = self.total_diamond_weight_in_gram
-	# 		new_bom.bom_type = "Finish Goods"
-	# 		new_bom.item = self.item_code
-	# 		new_bom.insert(ignore_permissions=True)
-	# 		# new_bom.save()
-	# 		self.db_set("new_bom", new_bom.name, update_modified=False)
+			new_bom.total_metal_weight = sum(row.quantity for row in new_bom.metal_detail)
+			new_bom.total_metal_amount = sum(row.amount for row in new_bom.metal_detail)
+			new_bom.total_making_amount = sum(row.making_amount for row in new_bom.metal_detail)
+			new_bom.total_wastage_amount = sum(row.wastage_amount for row in new_bom.metal_detail)
+			new_bom.total_finding_amount = sum(row.amount for row in new_bom.finding_detail)
+			new_bom.total_diamond_amount = sum(row.diamond_rate_for_specified_quantity for row in new_bom.diamond_detail)
+			new_bom.total_gemstone_amount = sum(row.gemstone_rate_for_specified_quantity for row in new_bom.gemstone_detail)
+			new_bom.gemstone_bom_amount = new_bom.total_gemstone_amount
+			new_bom.diamond_bom_amount = new_bom.total_diamond_amount
+			new_bom.gold_bom_amount=new_bom.total_metal_amount 
+			new_bom.finding_bom_amount=new_bom.total_finding_amount
+			new_bom.total_bom_amount = (new_bom.diamond_bom_amount+ new_bom.gold_bom_amount+ new_bom.gemstone_bom_amount+ new_bom.finding_bom_amount)
+			new_bom.making_charge = (sum(r.making_amount for r in new_bom.metal_detail)+ sum(r.making_amount for r in new_bom.finding_detail) )
+			new_bom.finding_pcs = self.total_finding_pcs
+			new_bom.finding_weight = sum(row.quantity for row in new_bom.finding_detail)
+			new_bom.total_gemstone_pcs = self.total_gemstone_pcs
+			new_bom.total_gemstone_weight_per_gram = self.total_gemstone_weightin_gms
+			# new_bom.total_gemstone_amount = self.total_gemstone_amount
+			# new_bom.total_diamond_amount = self.total_diamond_amount
+			new_bom.total_diamond_pcs = self.total_diamond_pcs
+			new_bom.total_diamond_weight_in_gms = self.total_diamond_weight_in_gram
+			new_bom.bom_type = "Finish Goods"
+			new_bom.item = self.item_code
+			new_bom.insert(ignore_permissions=True)
+			# new_bom.save()
+			self.db_set("new_bom", new_bom.name, update_modified=False)
 	# def on_submit(self):
 	# 	if self.is_jewelex_tag:
 	# 		return
