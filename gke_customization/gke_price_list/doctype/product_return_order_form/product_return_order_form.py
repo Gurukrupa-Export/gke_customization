@@ -505,6 +505,10 @@ class ProductReturnOrderForm(Document):
 	# def calculate_taxes_and_totals(self):
 	# 	self.calculate_sales_taxes_and_charges()
 	def validate(self):
+		# The "Product Return Order Form" Server Script (Before Validate) resets every row's
+		# BOM to the serial's FG BOM. It runs after before_validate, so the sold BOM has to
+		# be set again here, before the pricing below reads row.bom.
+		self.set_sold_bom_for_repair()
 		# frappe.throw("hiii")
 		# self.calculate_taxes_and_totals()
 		gold_gst_rate = frappe.db.get_single_value(
