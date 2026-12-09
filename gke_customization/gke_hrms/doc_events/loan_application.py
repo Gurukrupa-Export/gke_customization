@@ -108,7 +108,14 @@ def validate(self, method=None):
 
         WHERE lg.employee IN %(employees)s
         AND lg.parent != %(current_parent)s
+        AND la.docstatus != 2
         AND la.workflow_state NOT IN ('Rejected', 'Cancelled')
+        AND NOT EXISTS (
+            SELECT 1
+            FROM `tabLoan` l
+            WHERE l.loan_application = la.name
+            AND l.status = 'Closed'
+        )
     """, {
         "employees": tuple(guarantor_ids),
         "current_parent": self.name
@@ -118,7 +125,7 @@ def validate(self, method=None):
     if existing:
 
         used = [
-            f"{row.employee} (Loan: {row.name}, Status: {row.workflow_state})"
+            f"{row.employee} (Loan Application: {row.name}, Status: {row.workflow_state})"
             for row in existing
         ]
 
