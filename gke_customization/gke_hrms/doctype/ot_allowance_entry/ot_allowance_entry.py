@@ -63,9 +63,7 @@ class OTAllowanceEntry(Document):
     def make_ot_logs(self):
         logged_days = self.get_days_with_active_ot_log()
         for log in self.ot_details:
-            if not log.allow_excess_ot and get_timedelta(
-                log.allowed_ot
-            ) > get_timedelta(log.attn_ot_hrs):
+            if get_timedelta(log.allowed_ot) > get_timedelta(log.attn_ot_hrs):
                 frappe.throw(_("Allowed OT cannot be greater than Attendance OT Hours"))
 
             if (
@@ -296,37 +294,34 @@ class OTAllowanceEntry(Document):
         return {employee.name: employee.employee_name for employee in employee_records}
 
     def get_ot_request_hrs(self, employee, attendance_date):
-        """Fetch ot_hours from Overtime Request Details child table of a submitted OT Request.
+        """Fetch ot_hours from Overtime Request Details of a submitted OT Request.
 
         Conditions:
-        - Parent OT Request: workflow_state = 'Create Checkin', docstatus = 1 (submitted)
-        - Child Overtime Request Details: enable_ot_duration = 1
-        - Child: employee_id matches the given employee
-        - Child: DATE(work_start_date) matches attendance_date
+        - Parent OT Request: docstatus = 1 (submitted) and date matches attendance_date
+        - Child Overtime Request Details: employee_id matches the given employee
         """
         if not employee or not attendance_date:
             return None
 
         OTRequest = frappe.qb.DocType("OT Request")
         OTRequestDetail = frappe.qb.DocType("Overtime Request Details")
-        DateFunc = CustomFunction("DATE", ["dt"])
+        TimeToSeconds = CustomFunction("TIME_TO_SEC", ["time"])
+        SecondsToTime = CustomFunction("SEC_TO_TIME", ["seconds"])
 
         result = (
             frappe.qb.from_(OTRequestDetail)
             .inner_join(OTRequest)
             .on(OTRequestDetail.parent == OTRequest.name)
-            .select(OTRequestDetail.ot_hours)
-            .where(
-                (OTRequest.docstatus == 1)
-                & (OTRequest.workflow_state == "Create Checkin")
-                & (OTRequestDetail.enable_ot_duration == 1)
-                & (OTRequestDetail.employee_id == employee)
-                & (
-                    DateFunc(OTRequestDetail.work_start_date)
-                    == getdate(attendance_date)
+            .select(
+                SecondsToTime(Sum(TimeToSeconds(OTRequestDetail.ot_hours))).as_(
+                    "ot_hours"
                 )
             )
-            .limit(1)
+            .where(
+                (OTRequest.docstatus == 1)
+                & (OTRequest.date == getdate(attendance_date))
+                & (OTRequestDetail.employee_id == employee)
+            )
             .run(as_dict=True)
         )
 
