@@ -158,14 +158,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Frappe v16 only - the line this is deployed to (gk_prod), against GK live's
-          # jewellery.
+          # Frappe v16 only, against the UAT line's jewellery (gurukrupa-uat).
           - frappe: version-16
             python: "3.14"
             node: "24"
             mariadb: "11.8"
-            jewellery_branch: gurukrupa-prod
-            jewellery_sha: 8c1357a81d9c5f83975c3a2a47b0ed972adeb541
+            jewellery_branch: gurukrupa-uat
     env:
       # Pinned, so that a push to a sibling app's branch cannot change this run's answer.
       # Move a pin deliberately, in its own commit, when the sync needs the newer revision.
@@ -246,8 +244,9 @@ jobs:
           bench get-app --branch ${{ matrix.frappe }} erpnext https://github.com/frappe/erpnext.git
           bench get-app --branch ${{ matrix.frappe }} hrms https://github.com/frappe/hrms.git
           bench get-app --branch ${{ matrix.frappe }} india_compliance https://github.com/resilient-tech/india-compliance.git
+          # jewellery_erpnext is not pinned: this app imports from it as soon as a module lands
+          # there, so the run takes the branch tip, as the deployed site does.
           bench get-app --branch ${{ matrix.jewellery_branch }} jewellery_erpnext "$(auth Gurukrupa-Export/jewellery-erpnext.git)"
-          pin jewellery_erpnext "${{ matrix.jewellery_sha }}"
           bench get-app --branch main gurukrupa_customizations "$(auth Gurukrupa-Export/gurukrupa_customizations.git)"
           pin gurukrupa_customizations "$GURUKRUPA_CUSTOMIZATIONS_SHA"
           bench get-app gke_customization "${GITHUB_WORKSPACE}/gke_customization"
