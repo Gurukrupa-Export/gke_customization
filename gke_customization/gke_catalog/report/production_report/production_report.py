@@ -1,3 +1,4 @@
+# Report: Production Report
 # Copyright (c) 2025, Gurukrupa Export and contributors
 # For license information, please see license.txt
 
@@ -9,9 +10,46 @@ from frappe.utils import getdate, today, flt
 from gke_customization.gke_catalog.report.mfg_dashboard_script.mfg_dashboard_script import (
     DEPARTMENT_SEQUENCE,
 )
+# Departments shown as Gross Wt pivot columns.
+#   - Non-empty list  -> ONLY these departments are shown (whitelist).
+#   - Empty list/None -> every department in DEPARTMENT_SEQUENCE is shown except EXCLUDED_DEPARTMENTS.
+INCLUDED_DEPARTMENTS = ["Tagging"]
 
-# Departments excluded from the Gross Wt pivot columns on this report only.
+# Used only when INCLUDED_DEPARTMENTS is empty.
 EXCLUDED_DEPARTMENTS = ["Manufacturing Plan & Management", "Computer Aided Designing", "Sales"]
+
+# Only jewellery items - items whose Item Group sits anywhere under this group in the tree.
+#   - Set to None/"" to fall back to the legacy filter (hide item groups containing
+#     "sample" or "consumable").
+JEWELLERY_ITEM_GROUP = "Designs"
+
+# Show the Manufacturer column (it is hidden in the Tagging/jewellery version).
+SHOW_MANUFACTURER = False
+
+
+
+def get_item_filter_condition(item_alias):
+    """Return (sql_condition, params) restricting which items appear on the report.
+
+    - If JEWELLERY_ITEM_GROUP is set: keep only items whose item group is a descendant of
+      that group (nested set lft/rgt).
+    - Otherwise: legacy behaviour - exclude item groups containing 'sample' / 'consumable'.
+    """
+    if JEWELLERY_ITEM_GROUP:
+        condition = """{item_alias}.item_group IN (
+            SELECT child_ig.name
+            FROM `tabItem Group` child_ig
+            INNER JOIN `tabItem Group` root_ig
+                ON child_ig.lft >= root_ig.lft AND child_ig.rgt <= root_ig.rgt
+            WHERE root_ig.name = %s
+        )""".format(item_alias=item_alias)
+        return condition, [JEWELLERY_ITEM_GROUP]
+
+    condition = (
+        "({a}.item_group IS NULL OR LOWER({a}.item_group) NOT LIKE %s) "
+        "AND ({a}.item_group IS NULL OR LOWER({a}.item_group) NOT LIKE %s)"
+    ).format(a=item_alias)
+    return condition, ['%sample%', '%consumable%']
 
 
 
@@ -33,11 +71,14 @@ def execute(filters=None):
 def get_department_name_map():
     """Map each actual Department record (name, which may carry a ' - <company abbr>' suffix)
     to its base department_name, so departments from different companies collapse into one column."""
-    included_departments = [d for d in DEPARTMENT_SEQUENCE if d not in EXCLUDED_DEPARTMENTS]
+    if INCLUDED_DEPARTMENTS:
+        allowed_departments = [d for d in DEPARTMENT_SEQUENCE if d in INCLUDED_DEPARTMENTS]
+    else:
+        allowed_departments = [d for d in DEPARTMENT_SEQUENCE if d not in EXCLUDED_DEPARTMENTS]
 
     department_records = frappe.get_all(
         "Department",
-        filters={"department_name": ["in", included_departments], "disabled": 0},
+        filters={"department_name": ["in", allowed_departments], "disabled": 0},
         fields=["name", "department_name"],
         ignore_permissions=True,
         ignore_user_permissions=True
@@ -116,13 +157,21 @@ def get_columns(departments=None):
         {"fieldname": "view_details", "label": _("View"), "fieldtype": "HTML", "width": 80},
         {"fieldname": "category", "label": _("Category"), "fieldtype": "Data", "width": 100},
         {"fieldname": "item_subcategory", "label": _("Sub Category"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "with_chain", "label": _("With Chain"), "fieldtype": "Data", "width": 100},
         {"fieldname": "customer", "label": _("Customer"), "fieldtype": "Link", "options": "Customer", "width": 120},
         {"fieldname": "order_type", "label": _("Order Type"), "fieldtype": "Data", "width": 100},
         {"fieldname": "customer_po_no", "label": _("Customer PO No."), "fieldtype": "Data", "width": 120},
         {"fieldname": "warehouse", "label": _("Warehouse"), "fieldtype": "Link", "options": "Warehouse", "width": 120},
-        {"fieldname": "manufacturer", "label": _("Manufacturer"), "fieldtype": "Link", "options": "Manufacturer", "width": 120},
-        {"fieldname": "metal_touch", "label": _("Metal Touch"), "fieldtype": "Data", "width": 100},
-        {"fieldname": "finding_touch", "label": _("Finding Touch"), "fieldtype": "Data", "width": 100},
+    ]
+
+    if SHOW_MANUFACTURER:
+        columns.append(
+            {"fieldname": "manufacturer", "label": _("Manufacturer"), "fieldtype": "Link", "options": "Manufacturer", "width": 120}
+        )
+
+    columns += [
+        {"fieldname": "metal_touch", "label": _("Metal Purity"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "finding_touch", "label": _("Finding Purity"), "fieldtype": "Data", "width": 100},
     ]
 
     for department in (departments or []):
@@ -154,7 +203,8 @@ def get_columns(departments=None):
 
 def get_data(filters, departments=None, department_name_map=None):
     conditions = get_conditions(filters)
-    
+    item_condition, item_params = get_item_filter_condition("item")
+
     base_query = """
     SELECT 
         sn.item_code,
@@ -203,12 +253,11 @@ def get_data(filters, departments=None, department_name_map=None):
     ) pmo3 ON pmo3.serial_no = sn.name
     LEFT JOIN `tabOrder` ord3 ON pmo3.order_form_id = ord3.name
     WHERE sn.item_code NOT LIKE %s
-    AND (item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)
-    AND (item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)
-    """
-    
-    base_params = ['SN%', '%sample%', '%consumable%']
-    
+    AND {item_condition}
+    """.format(item_condition=item_condition)
+
+    base_params = ['SN%'] + item_params
+
     if conditions:
         base_query = base_query + " AND " + conditions
         if filters.get("from_date"):
@@ -217,9 +266,9 @@ def get_data(filters, departments=None, department_name_map=None):
             base_params.append(filters["to_date"])
         if filters.get("order_type"):
             base_params.append(filters["order_type"])
-    
+
     final_query = base_query + " ORDER BY sn.creation DESC LIMIT 10000"
-    
+
     try:
         data = frappe.db.sql(final_query, base_params, as_dict=True)
 
@@ -264,17 +313,17 @@ def get_data(filters, departments=None, department_name_map=None):
                     gemstone_wt = flt(bom_data.get('total_gemstone_weight', 0))
                     gemstone_pcs = int(bom_data.get('total_gemstone_pcs', 0))
                     other_wt = flt(bom_data.get('other_weight', 0))
-                    
+
                     metal_details = bom_data.get('metal_details', [])
                     metal_touch_display, metal_wt, metal_pure_wt = calculate_multi_purity_weights(metal_details)
-                    
+
                     finding_details = bom_data.get('finding_details', [])
                     finding_touch_display, finding_wt, finding_pure_wt = calculate_multi_purity_weights(finding_details)
-                    
+
                     net_wt = metal_wt + finding_wt
                     total_pure_wt = metal_pure_wt + finding_pure_wt
                     total_alloy_wt = net_wt - total_pure_wt if net_wt > 0 else 0
-                    
+
                     if gross_wt_fieldname:
                         row[gross_wt_fieldname] = round(gross_wt, 3)
                     row.update({
@@ -291,7 +340,8 @@ def get_data(filters, departments=None, department_name_map=None):
                         'metal_touch': metal_touch_display,
                         'finding_touch': finding_touch_display,
                         'category': bom_data.get('item_category', row.get('category', '')),
-                        'item_subcategory': bom_data.get('item_subcategory', '')
+                        'item_subcategory': bom_data.get('item_subcategory', ''),
+                        'with_chain': 'No' if (bom_data.get('chain_type') or '').strip().lower() == 'no' else 'Yes'
                     })
                 else:
                     row.update({
@@ -299,7 +349,7 @@ def get_data(filters, departments=None, department_name_map=None):
                         'gemstone_wt': 0, 'gemstone_pcs': 0, 'other_wt': 0,
                         'metal_wt': 0, 'finding_wt': 0, 'net_wt': 0,
                         'metal_touch': '', 'finding_touch': '', 'pure_wt': 0, 'alloy_wt': 0,
-                        'item_subcategory': ''
+                        'item_subcategory': '', 'with_chain': ''
                     })
 
                 if pmo_data:
@@ -313,7 +363,7 @@ def get_data(filters, departments=None, department_name_map=None):
                     row.update({
                         'order_type': order_type, 'customer_po_no': '', 'parent_manufacturing_order': ''
                     })
-            
+
             else:
                 row.update({
                     'diamond_wt': 0, 'diamond_pcs': 0,
@@ -321,9 +371,9 @@ def get_data(filters, departments=None, department_name_map=None):
                     'metal_wt': 0, 'finding_wt': 0, 'net_wt': 0,
                     'metal_touch': '', 'finding_touch': '', 'pure_wt': 0, 'alloy_wt': 0,
                     'order_type': order_type, 'customer_po_no': '', 'parent_manufacturing_order': '',
-                    'item_subcategory': ''
+                    'item_subcategory': '', 'with_chain': ''
                 })
-            
+
             final_data.append(row)
 
         final_data.extend(get_wip_mwo_rows(filters, departments, department_name_map))
@@ -372,12 +422,12 @@ def get_wip_mwo_rows(filters, departments=None, department_name_map=None):
         conditions.append("DATE(raw_mwo.creation) <= %s")
         params.append(filters["to_date"])
 
+    item_condition, item_params = get_item_filter_condition("item")
     exclusion_conditions = [
         "mwo.item_code NOT LIKE %s",
-        "(item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)",
-        "(item.item_group IS NULL OR LOWER(item.item_group) NOT LIKE %s)"
+        item_condition
     ]
-    params.extend(['SN%', '%sample%', '%consumable%'])
+    params.extend(['SN%'] + item_params)
 
     order_type_conditions = []
     if filters.get("order_type"):
@@ -438,6 +488,7 @@ def get_wip_mwo_rows(filters, departments=None, department_name_map=None):
             'view_details': '',
             'category': m.get('category', ''),
             'item_subcategory': '',
+            'with_chain': '',
             'customer': '',
             'order_type': m.get('order_type', ''),
             'customer_po_no': '',
@@ -481,10 +532,10 @@ def get_multi_purity_metal_data(bom_name):
         GROUP BY bmd.metal_touch
         ORDER BY bmd.metal_touch
         """
-        
+
         result = frappe.db.sql(metal_query, (bom_name,), as_dict=True)
         return result if result else []
-        
+
     except Exception as e:
         return []
 
@@ -502,10 +553,10 @@ def get_multi_purity_finding_data(bom_name):
         GROUP BY bfd.metal_touch
         ORDER BY bfd.metal_touch
         """
-        
+
         result = frappe.db.sql(finding_query, (bom_name,), as_dict=True)
         return result if result else []
-        
+
     except Exception as e:
         return []
 
@@ -515,7 +566,7 @@ def calculate_multi_purity_weights(purity_details):
     """Calculate total weight and touch display for multi-purity materials"""
     if not purity_details:
         return '', 0, 0
-    
+
     if len(purity_details) == 1:
         detail = purity_details[0]
         touch = detail.get('metal_touch', '')
@@ -523,27 +574,27 @@ def calculate_multi_purity_weights(purity_details):
         touch_percent = convert_metal_touch_to_percent(touch)
         pure_weight = (weight * touch_percent) / 100 if touch_percent > 0 else 0
         return touch, weight, pure_weight
-    
+
     touch_list = []
     total_weight = 0
     total_pure_weight = 0
-    
+
     for detail in purity_details:
         touch = detail.get('metal_touch', '')
         weight = flt(detail.get('total_weight', 0))
-        
+
         if touch and touch not in touch_list:
             touch_list.append(touch)
-        
+
         total_weight += weight
-        
+
         touch_percent = convert_metal_touch_to_percent(touch)
         if touch_percent > 0:
             pure_weight = (weight * touch_percent) / 100
             total_pure_weight += pure_weight
-    
+
     touch_display = ','.join(sorted(set(touch_list))) if touch_list else ''
-    
+
     return touch_display, total_weight, total_pure_weight
 
 
@@ -557,11 +608,11 @@ def get_manufacturer_from_snc(serial_no, parent_manufacturing_order):
         WHERE snc.serial_no = %s
         LIMIT 1
         """
-        
+
         result = frappe.db.sql(snc_query, (serial_no,), as_dict=True)
         if result and result[0].get('manufacturer'):
             return result[0]['manufacturer']
-        
+
         if parent_manufacturing_order:
             pmo_snc_query = """
             SELECT COALESCE(snc.manufacturer, '') as manufacturer
@@ -569,13 +620,13 @@ def get_manufacturer_from_snc(serial_no, parent_manufacturing_order):
             WHERE snc.parent_manufacturing_order = %s
             LIMIT 1
             """
-            
+
             result = frappe.db.sql(pmo_snc_query, (parent_manufacturing_order,), as_dict=True)
             if result and result[0].get('manufacturer'):
                 return result[0]['manufacturer']
-        
+
         return ''
-        
+
     except Exception as e:
         return ''
 
@@ -590,11 +641,11 @@ def get_company_from_snc(serial_no, parent_manufacturing_order):
         WHERE snc.serial_no = %s
         LIMIT 1
         """
-        
+
         result = frappe.db.sql(snc_query, (serial_no,), as_dict=True)
         if result and result[0].get('company'):
             return result[0]['company']
-        
+
         if parent_manufacturing_order:
             pmo_snc_query = """
             SELECT COALESCE(snc.company, '') as company
@@ -602,13 +653,13 @@ def get_company_from_snc(serial_no, parent_manufacturing_order):
             WHERE snc.parent_manufacturing_order = %s
             LIMIT 1
             """
-            
+
             result = frappe.db.sql(pmo_snc_query, (parent_manufacturing_order,), as_dict=True)
             if result and result[0].get('company'):
                 return result[0]['company']
-        
+
         return ''
-        
+
     except Exception as e:
         return ''
 
@@ -644,23 +695,24 @@ def get_serial_specific_bom_data(serial_no, custom_bom_no):
                 bom.finding_metal_touch,
                 bom.item_category,
                 bom.item_subcategory,
-                bom.setting_type
+                bom.setting_type,
+                bom.chain_type
             FROM `tabBOM` bom
             WHERE bom.name = %s
             LIMIT 1
             """
-            
+
             result = frappe.db.sql(bom_query, (custom_bom_no,), as_dict=True)
-            
+
             if result and result[0]:
                 bom_data = result[0]
-                
+
                 metal_details = get_multi_purity_metal_data(custom_bom_no)
                 bom_data['metal_details'] = metal_details
-                
+
                 finding_details = get_multi_purity_finding_data(custom_bom_no)
                 bom_data['finding_details'] = finding_details
-                
+
                 return bom_data
         else:
             item_query = """
@@ -668,13 +720,13 @@ def get_serial_specific_bom_data(serial_no, custom_bom_no):
             FROM `tabSerial No` sn
             WHERE sn.name = %s
             """
-            
+
             item_result = frappe.db.sql(item_query, (serial_no,), as_dict=True)
             if not item_result:
                 return None
-            
+
             item_code = item_result[0]['item_code']
-            
+
             bom_query = """
             SELECT name
             FROM `tabBOM` bom
@@ -682,13 +734,13 @@ def get_serial_specific_bom_data(serial_no, custom_bom_no):
             ORDER BY bom.creation DESC
             LIMIT 1
             """
-            
+
             bom_result = frappe.db.sql(bom_query, (item_code,), as_dict=True)
             if bom_result:
                 return get_serial_specific_bom_data(serial_no, bom_result[0]['name'])
-        
+
         return None
-        
+
     except Exception as e:
         return None
 
@@ -710,11 +762,11 @@ def get_correct_bom_snc_pmo_data(serial_no, custom_bom_no):
         WHERE snc.serial_no = %s
         LIMIT 1
         """
-        
+
         result = frappe.db.sql(direct_snc_query, (serial_no,), as_dict=True)
         if result and result[0] and result[0].get('parent_manufacturing_order'):
             return result[0]
-        
+
         if custom_bom_no:
             correct_bom_snc_query = """
             SELECT
@@ -730,11 +782,11 @@ def get_correct_bom_snc_pmo_data(serial_no, custom_bom_no):
             WHERE bom.name = %s
             LIMIT 1
             """
-            
+
             result = frappe.db.sql(correct_bom_snc_query, (custom_bom_no,), as_dict=True)
             if result and result[0] and result[0].get('parent_manufacturing_order'):
                 return result[0]
-        
+
         direct_pmo_query = """
         SELECT
             pmo.name as parent_manufacturing_order,
@@ -747,11 +799,11 @@ def get_correct_bom_snc_pmo_data(serial_no, custom_bom_no):
         WHERE pmo.serial_no = %s
         LIMIT 1
         """
-        
+
         result = frappe.db.sql(direct_pmo_query, (serial_no,), as_dict=True)
         if result and result[0]:
             return result[0]
-        
+
         sales_query = """
         SELECT 
             si.customer,
@@ -764,13 +816,13 @@ def get_correct_bom_snc_pmo_data(serial_no, custom_bom_no):
         ORDER BY si.creation DESC
         LIMIT 1
         """
-        
+
         result = frappe.db.sql(sales_query, ('Sales', '', serial_no), as_dict=True)
         if result and result[0] and result[0].get('customer'):
             return result[0]
-        
+
         return None
-        
+
     except Exception as e:
         return None
 
@@ -793,9 +845,9 @@ def get_serial_drill_down_details(serial_no):
         WHERE sn.name = %s
         LIMIT 1
         """
-        
+
         detail_result = frappe.db.sql(detail_query, (serial_no,), as_dict=True)
-        
+
         if not detail_result:
             return {
                 "serial_no": serial_no,
@@ -809,10 +861,10 @@ def get_serial_drill_down_details(serial_no):
                 "product_image": "",
                 "bom_name": "Serial Not Found"
             }
-        
+
         details = detail_result[0]
         custom_bom_no = details.get('custom_bom_no', '')
-        
+
         if custom_bom_no:
             bom_data = get_serial_specific_bom_data(serial_no, custom_bom_no)
             if bom_data:
@@ -822,7 +874,7 @@ def get_serial_drill_down_details(serial_no):
             else:
                 details['sub_category'] = ''
                 details['setting_type'] = ''
-            
+
             pmo_data = get_correct_bom_snc_pmo_data(serial_no, custom_bom_no)
             if pmo_data:
                 details['customer'] = details.get('customer') or pmo_data.get('customer', '')
@@ -833,13 +885,13 @@ def get_serial_drill_down_details(serial_no):
             details['sub_category'] = ''
             details['setting_type'] = ''
             details['customer_po_no'] = ''
-        
+
         raw_material_data = get_raw_material_details(serial_no, details['item_code'])
         details['raw_materials'] = raw_material_data.get('raw_materials', [])
         details['bom_name'] = raw_material_data.get('bom_name', 'No BOM Found')
-        
+
         return details
-        
+
     except Exception as e:
         return {
             "serial_no": serial_no,
@@ -859,7 +911,7 @@ def get_serial_drill_down_details(serial_no):
 @frappe.whitelist()
 def get_raw_material_details(serial_no, item_code=None):
     """Get raw material details from BOM Detail tables"""
-    
+
     try:
         serial_info = frappe.db.sql("""
         SELECT 
@@ -872,7 +924,7 @@ def get_raw_material_details(serial_no, item_code=None):
         LEFT JOIN `tabItem` i ON sn.item_code = i.name
         WHERE sn.name = %s
         """, (serial_no,), as_dict=True)
-        
+
         if not serial_info:
             return {
                 "raw_materials": [{"type": "Debug", "display": "Serial number {} not found".format(serial_no)}],
@@ -880,13 +932,13 @@ def get_raw_material_details(serial_no, item_code=None):
                 "bom_name": "Serial Not Found",
                 "item_image": ""
             }
-        
+
         serial_data = serial_info[0]
         item_code = serial_data.item_code
         bom_name = serial_data.custom_bom_no
-        
+
         item_image = ""
-        
+
         if not bom_name:
             bom_info = frappe.db.sql("""
             SELECT name 
@@ -895,10 +947,10 @@ def get_raw_material_details(serial_no, item_code=None):
             ORDER BY creation DESC 
             LIMIT 1
             """, (item_code,), as_dict=True)
-            
+
             if bom_info:
                 bom_name = bom_info[0].name
-        
+
         if not bom_name:
             return {
                 "raw_materials": [{"type": "Debug", "display": "No BOM found for item {}".format(item_code)}],
@@ -906,9 +958,9 @@ def get_raw_material_details(serial_no, item_code=None):
                 "bom_name": "No BOM Found",
                 "item_image": item_image
             }
-        
+
         raw_materials = []
-        
+
         metal_details = frappe.db.sql("""
         SELECT 
             bmd.item,
@@ -925,7 +977,7 @@ def get_raw_material_details(serial_no, item_code=None):
         WHERE bmd.parent = %s
         ORDER BY bmd.idx
         """, (bom_name,), as_dict=True)
-        
+
         for metal in metal_details:
             display = "{0}<br>Metal = {1}<br>Metal Touch = {2}<br>Metal Purity = {3}<br>Metal Color = {4}<br>Qty = {5:.3f}<br>Pcs = 1<br>UOM = {6}".format(
                 metal.get('item_variant') or metal.get('item', ''),
@@ -940,7 +992,7 @@ def get_raw_material_details(serial_no, item_code=None):
                 "type": "Metal",
                 "display": display
             })
-        
+
         diamond_details = frappe.db.sql("""
         SELECT 
             bdd.item,
@@ -958,7 +1010,7 @@ def get_raw_material_details(serial_no, item_code=None):
         WHERE bdd.parent = %s
         ORDER BY bdd.idx
         """, (bom_name,), as_dict=True)
-        
+
         for diamond in diamond_details:
             display = "{0}<br>Diamond Type = {1}<br>Stone Shape = {2}<br>Diamond Grade = {3}<br>Diamond Sieve Size = {4}<br>Qty = {5:.3f}<br>Pcs = {6}<br>UOM = {7}".format(
                 diamond.get('item_variant') or diamond.get('item', ''),
@@ -974,7 +1026,7 @@ def get_raw_material_details(serial_no, item_code=None):
                 "type": "Diamond",
                 "display": display
             })
-        
+
         gemstone_details = frappe.db.sql("""
         SELECT 
             bgd.item,
@@ -994,7 +1046,7 @@ def get_raw_material_details(serial_no, item_code=None):
         WHERE bgd.parent = %s
         ORDER BY bgd.idx
         """, (bom_name,), as_dict=True)
-        
+
         for gemstone in gemstone_details:
             display = "{0}<br>Gemstone Type = {1}<br>Stone Shape = {2}<br>Gemstone Grade = {3}<br>Gemstone Size = {4}<br>Cut = {5}<br>Gemstone Quality = {6}<br>Qty = {7:.3f}<br>Pcs = {8}<br>UOM = {9}".format(
                 gemstone.get('item_variant') or gemstone.get('item', ''),
@@ -1032,7 +1084,7 @@ def get_raw_material_details(serial_no, item_code=None):
         WHERE bfd.parent = %s
         ORDER BY bfd.idx
         """, (bom_name,), as_dict=True)
-        
+
         for finding in finding_details:
             display = "{0}<br>Finding Category = {1}<br>Finding Sub-Category = {2}<br>Metal = {3}<br>Metal Touch = {4}<br>Metal Purity = {5}<br>Metal Color = {6}<br>Size = {7}<br>Qty = {8:.3f}<br>Pcs = 1<br>UOM = {9}".format(
                 finding.get('item_variant') or finding.get('item', ''),
@@ -1050,7 +1102,7 @@ def get_raw_material_details(serial_no, item_code=None):
                 "type": "Finding",
                 "display": display
             })
-        
+
         other_details = frappe.db.sql("""
         SELECT 
             bod.item_code,
@@ -1062,7 +1114,7 @@ def get_raw_material_details(serial_no, item_code=None):
         WHERE bod.parent = %s
         ORDER BY bod.idx
         """, (bom_name,), as_dict=True)
-        
+
         for other in other_details:
             display = "{0}<br>Other Item<br>Qty = {1:.3f}<br>Pcs = 1<br>UOM = {2}".format(
                 other.get('item_code', ''),
@@ -1073,14 +1125,14 @@ def get_raw_material_details(serial_no, item_code=None):
                 "type": "Other",
                 "display": display
             })
-        
+
         return {
             "raw_materials": raw_materials,
             "casting_info": {},
             "bom_name": bom_name,
             "item_image": item_image
         }
-    
+
     except Exception as e:
         return {
             "raw_materials": [{"type": "Error", "display": "Error: {}".format(str(e))}],
@@ -1095,7 +1147,7 @@ def convert_metal_touch_to_percent(metal_touch):
     """Convert metal touch values like 10KT, 14KT, 18KT, 22KT to percentage"""
     if not metal_touch:
         return 0
-    
+
     kt_to_percent = {
         '10KT': 41.7,
         '14KT': 58.6,
@@ -1103,12 +1155,12 @@ def convert_metal_touch_to_percent(metal_touch):
         '20KT': 83.3,
         '22KT': 91.75
     }
-    
+
     metal_touch_str = str(metal_touch).upper().strip()
-    
+
     if metal_touch_str in kt_to_percent:
         return kt_to_percent[metal_touch_str]
-    
+
     try:
         numeric_val = flt(metal_touch_str)
         if 0 < numeric_val <= 100:
@@ -1117,7 +1169,7 @@ def convert_metal_touch_to_percent(metal_touch):
             return numeric_val / 10 if numeric_val < 1000 else numeric_val / 1000 * 100
     except:
         pass
-    
+
     return 0
 
 

@@ -1,6 +1,5 @@
 // Copyright (c) 2025, Gurukrupa Export and contributors
 // For license information, please see license.txt
-
 frappe.query_reports["Order Detail Report"] = {
     filters: [
         // {
@@ -104,8 +103,9 @@ frappe.query_reports["Order Detail Report"] = {
     ],
 
     onload: function (report) {
-    //Report Loader Function
+        //Report Loader Function
         setup_prepared_report_loader(report);
+
     // ✅ Clear Filter button
     report.page.add_inner_button(__("Clear Filter"), function () {
         report.filters.forEach(function (filter) {
@@ -229,6 +229,7 @@ frappe.query_reports["Order Detail Report"] = {
         return options;
     },
 };
+
 // Report Loader Function
 const Report_Name = "Order Detail Report"; // change the Report Name as per the Report you want to update
  
