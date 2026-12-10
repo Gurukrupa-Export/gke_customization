@@ -28,6 +28,8 @@ class CustomShiftType(ShiftType):
         finally:
             self.process_attendance_after = original_start
 
+        # Reached only when super()._process finished without raising, so a failed run
+        # never moves the watermark.
         self.update_absent_reconciled_till()
 
     def get_absent_marking_start_date(self):
@@ -45,7 +47,14 @@ class CustomShiftType(ShiftType):
         return max(getdate(self.process_attendance_after), getdate(start_date))
 
     def update_absent_reconciled_till(self):
+        if not self.last_sync_of_checkin:
+            return
+
         reconciled_till = add_days(getdate(self.last_sync_of_checkin), -1)
+        current_value = self.get("custom_absent_reconciled_till")
+        if current_value and getdate(current_value) >= reconciled_till:
+            return
+
         self.custom_absent_reconciled_till = reconciled_till
         frappe.db.set_value(
             "Shift Type",
@@ -75,5 +84,12 @@ def process_full_absent_reconciliation():
         shift.flags.full_absent_reconciliation = True
         try:
             shift.process_auto_attendance()
+        except Exception:
+            # The watermark was not advanced for this shift. Continue with the others.
+            frappe.log_error(
+                title="Full absent reconciliation failed for Shift Type {0}".format(
+                    shift_name
+                )
+            )
         finally:
             shift.flags.full_absent_reconciliation = False

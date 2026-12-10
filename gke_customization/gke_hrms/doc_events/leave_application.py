@@ -556,3 +556,296 @@ def _create_attendance_records(doc, dates, sandwich_dates):
 
 
 ####################################################################################################
+
+
+def send_leave_application_mail(doc, method=None):
+    assignees = []
+
+    def get_manager_user(employee_id):
+        manager_employee = frappe.db.get_value("Employee", employee_id, "reports_to")
+        if not manager_employee:
+            frappe.log_error(
+                f"Employee {employee_id} has no reporting manager",
+                "Leave Application Manager Notification",
+            )
+            return None
+
+        manager_data = frappe.db.get_value(
+            "Employee", manager_employee, ["user_id", "company_email"], as_dict=True
+        )
+        if not manager_data:
+            frappe.log_error(
+                f"Manager {manager_employee} has no user_id",
+                "Leave Application Manager Notification",
+            )
+            return None
+
+        user_id = manager_data.user_id
+        email = manager_data.company_email
+        if not user_id:
+            frappe.log_error(
+                f"Manager employee {manager_employee} has no user_id",
+                "Leave Application Manager Notification",
+            )
+            return None
+
+        return email or user_id
+
+    if doc.workflow_state == "Send to Manager":
+        try:
+            manager_user_id = get_manager_user(doc.employee)
+            if manager_user_id:
+                assignees.append(manager_user_id)
+                form_url = f"{frappe.utils.get_url()}/app/{doc.doctype.replace(' ', '-').lower()}/{doc.name}"
+                subject = f"Leave Application: {doc.employee_name}"
+                content = f"""
+                    <h3>Leave Request: {doc.employee_name}</h3>
+                    <p><b>Type:</b> { doc.leave_type }</p>
+                    <p><b>Period:</b> { doc.from_date } to { doc.to_date }</p>
+                    <p><b>Total Days:</b> { doc.total_leave_days }</p>
+                    <p><b>Reason:</b> { doc.description or '-' }</p>
+                    <p><strong>Application Status:</strong> {doc.workflow_state}</p>
+                    <p><a href="{form_url}">Open {doc.name}</a></p>
+                    <br>
+                    <p>Please review and take further action.</p>
+                """
+                frappe.sendmail(
+                    recipients=[manager_user_id],
+                    sender="alerts@gkexport.com",
+                    subject=subject,
+                    message=content,
+                    now=True,
+                )
+                frappe.get_doc(
+                    {
+                        "doctype": "Communication",
+                        "subject": subject,
+                        "content": content,
+                        "sent_or_received": "Sent",
+                        "reference_doctype": doc.doctype,
+                        "reference_name": doc.name,
+                        "communication_type": "Automated Message",
+                        "sender": "alerts@gkexport.com",
+                        "recipients": manager_user_id,
+                        "read_by_recipient": 0,
+                    }
+                ).insert(ignore_permissions=True)
+            else:
+                frappe.log_error(
+                    f"Manager user {manager_user_id} has no email",
+                    "Leave Application Manager Notification",
+                )
+        except Exception as e:
+            frappe.log_error(str(e), "Leave Application Manager Notification")
+
+
+def get_permission_query_conditions(user=None):
+    user = user or frappe.session.user
+    allowed_roles = ["System Manager", "GK HR Hod", "HR Manager", "GK Travel Desk"]
+    user_roles = frappe.db.get_all(
+        "Has Role",
+        filters={"parent": user, "role": ["in", allowed_roles]},
+        pluck="role",
+    )
+    if user_roles:
+        conditions = ""
+    else:
+        escaped_user = frappe.db.escape(user)
+        escaped_user_stripped = escaped_user[1:-1]
+        conditions = (
+            "owner = {user} or JSON_CONTAINS(_assign, '\"{user_stripped}\"')".replace(
+                "{user}", escaped_user
+            ).replace("{user_stripped}", escaped_user_stripped)
+        )
+    return conditions
+
+
+def assign_approved_leave_to_hr(doc, method=None):
+    HR_USERS = ["darpan_p@gkexport.com"]
+    assignees = []
+
+    if doc.workflow_state == "Approved" and doc.custom_branch == "GEPL-KL-0010":
+        assignees = HR_USERS
+
+    for user in assignees:
+        existing_todo = frappe.get_all(
+            "ToDo",
+            filters={
+                "reference_type": doc.doctype,
+                "reference_name": doc.name,
+                "allocated_to": user,
+                "status": "Open",
+            },
+            limit=1,
+        )
+
+        if not existing_todo:
+            frappe.get_doc(
+                {
+                    "doctype": "ToDo",
+                    "owner": user,
+                    "allocated_to": user,
+                    "reference_type": doc.doctype,
+                    "reference_name": doc.name,
+                    "description": f"Assignment for {doc.doctype} {doc.name}",
+                    "status": "Open",
+                }
+            ).insert(ignore_permissions=True)
+            frappe.msgprint(f"Assigned to {user}")
+
+
+def validate_manager_decision_and_resignation(doc, method=None):
+    if doc.workflow_state in ["Approved", "Rejected"]:
+        assigned_manager = frappe.db.get_value(
+            "ToDo",
+            {
+                "reference_type": doc.doctype,
+                "reference_name": doc.name,
+                "status": "Open",
+                "allocated_to": frappe.session.user,
+            },
+            "allocated_to",
+        )
+        if not assigned_manager:
+            frappe.throw("This request has not been assigned to any manager.")
+
+        if frappe.session.user != assigned_manager:
+            frappe.throw("Only assigned manager can perform this action this request.")
+
+    if doc.workflow_state == "Approved":
+        doc.status = "Approved"
+
+    if doc.workflow_state == "Rejected":
+        doc.status = "Rejected"
+
+    if doc.employee and doc.leave_type in ["Casual Leave", "Sick Leave"]:
+        resignation_date = frappe.db.get_value(
+            "Employee Resignation",
+            {"employee": doc.employee, "workflow_state": "Approved"},
+            "date_resignation",
+        )
+        if resignation_date:
+            resignation_date = frappe.utils.getdate(resignation_date)
+            from_date = frappe.utils.getdate(doc.from_date)
+            to_date = frappe.utils.getdate(doc.to_date)
+            if from_date >= resignation_date or to_date >= resignation_date:
+                frappe.throw(
+                    f"You cannot apply for {doc.leave_type} after your resignation date."
+                )
+
+
+def validate_past_leave_dates(doc, method=None):
+    def get_last_working_day(employee, from_date, max_lookback=30):
+        """
+        Walk backwards from the day before from_date to find
+        the last day that is NOT in the employee's holiday list.
+        max_lookback prevents an infinite loop.
+        """
+        holiday_list = frappe.db.get_value("Employee", employee, "holiday_list")
+
+        check_date = frappe.utils.add_days(from_date, -1)
+
+        for _attempt in range(max_lookback):
+            if not holiday_list:
+                return check_date
+
+            is_holiday = frappe.db.exists(
+                "Holiday",
+                {
+                    "parent": holiday_list,
+                    "holiday_date": check_date,
+                },
+            )
+
+            if not is_holiday:
+                return check_date
+
+            check_date = frappe.utils.add_days(check_date, -1)
+
+        return frappe.utils.add_days(from_date, -1)
+
+    def has_hr_role(user=None):
+        user = user or frappe.session.user
+        allowed_roles = ["GK HR Hod"]
+
+        user_roles = frappe.db.get_all(
+            "Has Role",
+            filters={"parent": user, "role": ["in", allowed_roles]},
+            pluck="role",
+        )
+
+        return bool(user_roles)
+
+    if not has_hr_role() and doc.is_new():
+        today = frappe.utils.getdate()
+        leave_from = frappe.utils.getdate(doc.from_date)
+        leave_to = frappe.utils.getdate(doc.to_date)
+
+        if leave_from >= today:
+            pass
+        else:
+            yesterday = frappe.utils.add_days(today, -1)
+            last_working_day = get_last_working_day(doc.employee, today)
+
+            allowed_dates = set()
+            allowed_dates.add(yesterday)
+            allowed_dates.add(last_working_day)
+
+            num_days = frappe.utils.date_diff(leave_to, leave_from) + 1
+            for i in range(num_days):
+                check = frappe.utils.getdate(frappe.utils.add_days(leave_from, i))
+                if check < today and check not in allowed_dates:
+                    frappe.throw(
+                        f"""
+                        <b>You can only apply leave for:</b><br><br>
+
+                        • Future dates<br>
+                        • Yesterday ({yesterday})<br>
+                        • Last working day before a holiday/weekoff ({last_working_day})<br><br>
+
+                        <b>The date {check} is not permitted.</b><br>
+
+                        Holiday List assigned to the employee has been checked.
+                        """
+                    )
+
+
+def validate_leave_type_for_user(doc, method=None):
+    leave_type = ["Marriage leave", "Earned Leave", "Sick Leave"]
+    allowed_roles = ["GK HR Hod"]
+    user_roles = frappe.db.get_all(
+        "Has Role",
+        filters={"parent": frappe.session.user, "role": ["in", allowed_roles]},
+        pluck="role",
+    )
+    if not user_roles and doc.leave_type in leave_type:
+        frappe.throw("You can only apply this Casual Leave and Leave Without Pay")
+
+
+def cancel_monthly_in_out_logs_of_leave(doc, method=None):
+    if doc.employee or (doc.from_date and doc.to_date):
+        attendance_list = frappe.get_all(
+            "Attendance",
+            filters={"leave_application": doc.name},
+            fields=["name", "attendance_date"],
+        )
+        try:
+            for attendance in attendance_list:
+                monthly_log_name = frappe.db.get_value(
+                    "Monthly In-Out Log",
+                    {
+                        "attendance": attendance.name,
+                        "attendance_date": attendance.attendance_date,
+                        "docstatus": 1,
+                    },
+                    "name",
+                )
+                if monthly_log_name:
+                    frappe.db.set_value(
+                        "Monthly In-Out Log", monthly_log_name, "docstatus", 2
+                    )
+        except Exception as e:
+            frappe.log_error(
+                message=f"Error cancelling Monthly In-Out Log: \n\n{e}",
+                title=f"Monthly In-Out Log Cancellation Error {doc.name}",
+            )

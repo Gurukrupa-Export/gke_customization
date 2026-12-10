@@ -104,6 +104,11 @@ jinja = {
 # -----------
 # Permissions evaluated in scripted ways
 
+permission_query_conditions = {
+    "Attendance Request": "gke_customization.gke_hrms.doc_events.attendance_request.get_permission_query_conditions",
+    "Leave Application": "gke_customization.gke_hrms.doc_events.leave_application.get_permission_query_conditions",
+}
+
 # permission_query_conditions = {
 # "Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
 # }
@@ -154,16 +159,19 @@ scheduler_events = {
         "gke_customization.gke_hrms.doc_events.leave_allocation.infirmary_leave_allocation",
         "gke_customization.gke_hrms.doc_events.leave_allocation.compOff_leave_allocation",
     ],
-    "hourly": [
-        "gke_customization.gke_hrms.sync_checkin.sync_biometric_checkins"  # new script for Sync biometric checkins
-    ],
-    "hourly_long": [
+    "cron": {
+        # Offset from :00 so these do not start together with the hourly HRMS jobs.
+        "10 * * * *": [
+            "gke_customization.gke_hrms.sync_checkin.sync_biometric_checkins"  # new script for Sync biometric checkins
+        ],
         # Catches what the save hooks could not: an edit made while KGGK was down, a job lost
         # to a worker restart, a record changed by a patch or a bulk import. Reads and
         # enqueues only, and does nothing at all unless "Hourly Change Check" is ticked.
-        "gke_customization.gke_order_forms.doc_events.kggk_sync.reconcile_changes"
-    ],
-    "cron": {
+        # A Cron frequency runs on the default queue, so this entry only enqueues the job on
+        # the long queue.
+        "40 * * * *": [
+            "gke_customization.gke_order_forms.doc_events.kggk_sync.enqueue_reconcile_changes"
+        ],
         # Sweeping stranded sync runs is deliberately NOT on `hourly_long`. A run is usually
         # stranded because the long queue is wedged or a worker died, and a reaper queued
         # behind that jam cannot clear it. Frappe puts a Cron frequency on the `default`
@@ -171,9 +179,11 @@ scheduler_events = {
         "*/10 * * * *": [
             "gke_customization.gke_order_forms.doc_events.kggk_sync.reap_stale_runs"
         ],
+        "0 3 * * *": [
+            "gke_customization.gke_hrms.punch_pairing.run_nightly_punch_reconciliation",
+        ],
         "0 4 * * *": [
             "gke_customization.overrides.shift_type.process_full_absent_reconciliation",
-            "gke_customization.gke_hrms.punch_pairing.run_nightly_punch_reconciliation",
         ],
         "5 8 * * *": [
             "gke_customization.gke_hrms.attendance_flags.flag_recent_attendances"
@@ -212,6 +222,7 @@ override_whitelisted_methods = {
     "erpnext.selling.doctype.sales_order.sales_order.make_delivery_note": "gke_customization.gke_customization.doc_events.sales_order.make_delivery_note",
     "erpnext.selling.doctype.delivery_note.delivery_note.make_sales_invoice": "gke_customization.gke_customization.doc_events.delivery_note.make_sales_invoice",
     "hrms.hr.doctype.employee_attendance_tool.employee_attendance_tool.mark_employee_attendance": "gke_customization.gke_hrms.api.attendance_tool.mark_employee_attendance",
+    "employee_checkin": "gke_customization.gke_hrms.api.employee_checkin.get_employee_checkin_summary",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -293,23 +304,47 @@ doc_events = {
         "validate": "gke_customization.gke_hrms.doc_events.employee_advance.calculate_working_days"
     },
     "Attendance": {
+        "on_update": "gke_customization.gke_hrms.doc_events.attendance.clear_shift_for_leave_attendance",
+        "before_submit": "gke_customization.gke_hrms.doc_events.attendance.create_checkins_from_attendance_tool",
         "on_submit": [
             "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
             "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
+            "gke_customization.gke_hrms.doc_events.attendance.create_monthly_in_out_log",
         ],
         "on_cancel": [
             "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
             "gke_customization.gke_hrms.ot_log_auto.cancel_auto_ot_logs",
+            "gke_customization.gke_hrms.doc_events.attendance.cancel_monthly_in_out_log",
         ],
         "on_trash": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
     },
     "Attendance Request": {
+        "before_validate": "gke_customization.gke_hrms.doc_events.attendance_request.validate_approval_window",
+        "before_save": "gke_customization.gke_hrms.doc_events.attendance_request.validate_assigned_manager",
+        "on_update": [
+            "gke_customization.gke_hrms.doc_events.attendance_request.assign_attendance_request_to_manager",
+            "gke_customization.gke_hrms.doc_events.attendance_request.send_attendance_request_mail",
+        ],
         "validate": "gke_customization.gke_hrms.doc_events.attendance_request.validate",
         "on_submit": "gke_customization.gke_hrms.doc_events.attendance_request.on_submit",
+        "on_cancel": "gke_customization.gke_hrms.doc_events.attendance_request.delete_draft_checkins",
+    },
+    "Employee Checkin": {
+        "before_save": "gke_customization.gke_hrms.doc_events.employee_checkin.update_leave_on_early_return",
     },
     "Leave Application": {
+        "before_validate": "gke_customization.gke_hrms.doc_events.leave_application.validate_past_leave_dates",
+        "before_save": [
+            "gke_customization.gke_hrms.doc_events.leave_application.validate_leave_type_for_user",
+            "gke_customization.gke_hrms.doc_events.leave_application.validate_manager_decision_and_resignation",
+        ],
         "validate": "gke_customization.gke_hrms.doc_events.leave_application.validate",
+        "on_update": [
+            "gke_customization.gke_hrms.doc_events.leave_application.send_leave_application_mail",
+            "gke_customization.gke_hrms.doc_events.leave_application.assign_approved_leave_to_hr",
+        ],
         "on_submit": "gke_customization.gke_hrms.doc_events.leave_application.on_submit",
+        "on_cancel": "gke_customization.gke_hrms.doc_events.leave_application.cancel_monthly_in_out_logs_of_leave",
     },
     "Loan Application": {
         "validate": "gke_customization.gke_hrms.doc_events.loan_application.validate"

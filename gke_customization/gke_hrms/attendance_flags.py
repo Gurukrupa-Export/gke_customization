@@ -156,7 +156,22 @@ def flag_recent_attendances(days: int = 3):
 
     flagged = 0
 
+    flagged_names = set(
+        frappe.get_all(
+            "Attendance",
+            filters={"name": ["in", names], "punch_error": ["is", "set"]},
+            pluck="name",
+        )
+    )
+    log_types_by_attendance = get_log_types_by_attendance(names)
+
     for name in names:
+        # Clean, unflagged days need no document load.
+        if name not in flagged_names and not _detect_punch_error(
+            log_types_by_attendance.get(name, [])
+        ):
+            continue
+
         doc = frappe.get_doc("Attendance", name)
 
         if doc.get("punch_error"):
@@ -179,6 +194,25 @@ def flag_recent_attendances(days: int = 3):
         "checked": len(names),
         "flagged": flagged,
     }
+
+
+def get_log_types_by_attendance(attendance_names):
+    """Return {attendance: [log_type, ...]} ordered by punch time, in one query."""
+    if not attendance_names:
+        return {}
+
+    checkins = frappe.get_all(
+        "Employee Checkin",
+        filters={"attendance": ["in", attendance_names]},
+        fields=["attendance", "log_type"],
+        order_by="time asc",
+    )
+    log_types_by_attendance = {}
+    for checkin in checkins:
+        log_types_by_attendance.setdefault(checkin.attendance, []).append(
+            checkin.log_type
+        )
+    return log_types_by_attendance
 
 
 def _retry_ot_resolution(doc):

@@ -532,7 +532,7 @@ def reclassify_recent_checkins(employee: str, from_dt: datetime = None) -> dict:
 
 
 def run_nightly_punch_reconciliation():
-    """Scheduled daily (04:00): reprocess recent punches, correct delayed or
+    """Scheduled daily (03:00): reprocess recent punches, correct delayed or
     out-of-order biometric data, and flag mismatched attendances."""
     if not is_session_pairing_enabled():
         return
@@ -549,19 +549,19 @@ def run_nightly_punch_reconciliation():
 
     totals = {"employees": len(employees), "checked": 0, "corrected": 0, "flagged": 0}
     for i, employee in enumerate(employees):
+        savepoint = "nightly_punch_reconciliation"
+        frappe.db.savepoint(savepoint)
         try:
             stats = reclassify_employee_checkins(employee, from_dt, now)
             for k in ("checked", "corrected", "flagged"):
                 totals[k] += stats[k]
         except Exception:
+            frappe.db.rollback(save_point=savepoint)
             _log(f"Reconciliation failed for {employee}.\n" f"{frappe.get_traceback()}")
         if i % 100 == 99:
             frappe.db.commit()
 
-    # flag attendances whose linked punch sequence is not a clean IN..OUT chain
-    from gke_customization.gke_hrms.attendance_flags import flag_recent_attendances
-
-    flag_recent_attendances()
+    # Attendance punch flagging runs in its own 08:05 cron (flag_recent_attendances).
     # surface orphan punches (R5) that belong to no session/shift so they
     # reach the regularization queue instead of being silently invisible
     _create_todos_for_unpaired_checkins(from_dt)

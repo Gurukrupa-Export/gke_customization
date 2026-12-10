@@ -9,11 +9,7 @@ from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift
 
 
 def _log_error(title, message):
-    debug = False  # Set to True to print errors instead of logging them
-    if debug:
-        print(f"{title} -- {message}")
-    else:
-        frappe.log_error(title=title, message=message)
+    frappe.log_error(title=title, message=message)
 
 
 # ---------------------------------------------------------------------------
@@ -24,7 +20,7 @@ def sync_biometric_checkins():
     """Fetch biometric check-in logs from the Biomatrix API and sync them
     into the Employee Checkin DocType.
 
-    * Shift-aware Log Type (IN / OUT) — works for day *and* night shifts
+    * Shift-aware Log Type (IN / OUT), works for day *and* night shifts
     * Duplicate prevention via (employee, timestamp) uniqueness
     * Time-threshold filtering to ignore rapid successive punches
     * Comprehensive error logging
@@ -60,14 +56,14 @@ def sync_biometric_checkins():
         response = requests.get(url, headers=headers, timeout=60)
     except requests.exceptions.RequestException as exc:
         _log_error(
-            title="Biometric Sync — API Request Failed",
+            title="Biometric Sync - API Request Failed",
             message=frappe.get_traceback(),
         )
         return {"status": "error", "message": str(exc)}
 
     if response.status_code != 200:
         _log_error(
-            title=f"Biometric Sync — HTTP {response.status_code}",
+            title=f"Biometric Sync - HTTP {response.status_code}",
             message=response.text[:2000],
         )
         return {"status": "error", "message": f"HTTP {response.status_code}"}
@@ -76,7 +72,7 @@ def sync_biometric_checkins():
         data = response.json().get("event-ta", [])
     except Exception:
         _log_error(
-            title="Biometric Sync — Invalid JSON",
+            title="Biometric Sync - Invalid JSON",
             message=response.text[:2000],
         )
         return {"status": "error", "message": "Invalid JSON response"}
@@ -89,6 +85,7 @@ def sync_biometric_checkins():
     created = 0
     skipped = 0
     errors = 0
+    unknown_device_users = {}
 
     for log in data:
         try:
@@ -97,19 +94,44 @@ def sync_biometric_checkins():
             )
             if result == "created":
                 created += 1
+            elif result == "unknown_device":
+                skipped += 1
+                unknown_device_users.setdefault(
+                    str(log.get("userid", "")), log.get("username") or ""
+                )
             else:
                 skipped += 1
         except Exception:
             errors += 1
             _log_error(
-                title=f"Biometric Sync — Error processing log {log.get('indexno', '?')}",
+                title=f"Biometric Sync - Error processing log {log.get('indexno', '?')}",
                 message=frappe.get_traceback(),
             )
 
+    if unknown_device_users:
+        _log_unknown_device_ids(unknown_device_users)
+
     frappe.db.commit()
 
-    # summary = f"Sync complete: {created} created, {skipped} skipped, {errors} errors"
-    return {"status": "ok", "created": created, "skipped": skipped, "errors": errors}
+    return {
+        "status": "partial" if errors else "ok",
+        "created": created,
+        "skipped": skipped,
+        "errors": errors,
+        "unknown_device_ids": len(unknown_device_users),
+    }
+
+
+def _log_unknown_device_ids(unknown_device_users):
+    """Log every device user id without an active employee as one Error Log per run."""
+    lines = [
+        f"{userid} (username={username})"
+        for userid, username in sorted(unknown_device_users.items())
+    ]
+    _log_error(
+        title=f"Biometric Sync - {len(lines)} device user id(s) without an active employee",
+        message="\n".join(lines),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -119,14 +141,15 @@ def _process_single_log(log, existing, last_punch_map, time_threshold, employee_
     """Process a single biometric log entry.
 
     Returns:
-        "created" if an Employee Checkin was inserted, "skipped" otherwise.
+        "created" if an Employee Checkin was inserted, "unknown_device" if no
+        active employee has the punch's device user id, "skipped" otherwise.
     """
     # ── Parse datetime ────────────────────────────────────────────────
     raw_dt = log.get("edatetime_e", "")
     log_dt = _parse_datetime(raw_dt)
     if log_dt is None:
         _log_error(
-            title="Biometric Sync — Invalid datetime",
+            title="Biometric Sync - Invalid datetime",
             message=f"Could not parse '{raw_dt}' for userid={log.get('userid')} indexno={log.get('indexno')}",
         )
         return "skipped"
@@ -139,11 +162,7 @@ def _process_single_log(log, existing, last_punch_map, time_threshold, employee_
     employee = employee_map.get(userid)
 
     if not employee:
-        # _log_error(
-        #     title="Biometric Sync — Employee not found",
-        #     message=f"No active employee with attendance_device_id='{userid}' (username={log.get('username')})",
-        # )
-        return "skipped"
+        return "unknown_device"
 
     # ── Duplicate check ───────────────────────────────────────────────
     checkin_key = f"{employee}/{log_dt.strftime('%Y-%m-%d %H:%M')}"
@@ -209,7 +228,7 @@ def _determine_log_type(employee, log_dt):
             return result.get("log_type") or "IN"
         except Exception:
             _log_error(
-                title="Biometric Sync — session pairing failed, using legacy",
+                title="Biometric Sync - session pairing failed, using legacy",
                 message=frappe.get_traceback(),
             )
 
@@ -221,12 +240,12 @@ def _determine_log_type_legacy(employee, log_dt):
     assignment and prior checkins within the same shift window.
 
     Handles:
-      ✅ Day shifts      (e.g. 09:00 – 18:00)
-      ✅ Night shifts     (e.g. 21:00 – 06:00)
-      ✅ After-midnight punches for previous-day night shifts
-      ✅ Multiple punches — toggles IN→OUT→IN→OUT
-      ✅ Missing OUT — next shift window starts fresh with IN
-      ✅ Late entry / early exit within grace window
+      - Day shifts (e.g. 09:00 to 18:00)
+      - Night shifts (e.g. 21:00 to 06:00)
+      - After-midnight punches for previous-day night shifts
+      - Multiple punches, toggling IN, OUT, IN, OUT
+      - Missing OUT: the next shift window starts fresh with IN
+      - Late entry / early exit within the grace window
     """
     try:
         _prev_shift, curr_shift, _next_shift = get_employee_shift_timings(
@@ -235,7 +254,7 @@ def _determine_log_type_legacy(employee, log_dt):
     except Exception:
         # If shift lookup fails, default to IN
         _log_error(
-            title="Biometric Sync — Shift lookup failed",
+            title="Biometric Sync - Shift lookup failed",
             message=f"employee={employee}, time={log_dt}\n{frappe.get_traceback()}",
         )
         return "IN"
@@ -247,53 +266,8 @@ def _determine_log_type_legacy(employee, log_dt):
     actual_start = curr_shift.get("actual_start")
     actual_end = curr_shift.get("actual_end")
 
-    # old
-    # if actual_start and actual_end:
-    #     punch_dt = get_datetime(log_dt)
-    #     if not (actual_start <= punch_dt <= actual_end):
-    #         # Outside the shift window — treat as a standalone IN
-    #         return "IN"
-
-    # ── Query last checkin within this shift's actual window ─────────
-    # Use actual_start/actual_end (which include the grace period) so that
-    # early-arrival punches (e.g. 20:59 for a 21:00 shift) are included
-    # in the lookup.  This is critical for correct IN/OUT toggling.
-    # query_start = actual_start or curr_shift.get("start_datetime")
-    # query_end = actual_end or curr_shift.get("end_datetime")
-
-    # if query_start and query_end:
-    #     last_log = frappe.db.sql(
-    #         """
-    #         SELECT log_type
-    #         FROM `tabEmployee Checkin`
-    #         WHERE employee = %s
-    #           AND time >= %s
-    #           AND time <= %s
-    #           AND time < %s
-    #         ORDER BY time DESC
-    #         LIMIT 1
-    #         """,
-    #         (employee, query_start, query_end, log_dt),
-    #         as_dict=True,
-    #     )
-    # else:
-    #     # Fallback: look at same calendar day
-    #     log_date_str = log_dt.strftime("%Y-%m-%d")
-    #     last_log = frappe.db.sql(
-    #         """
-    #         SELECT log_type
-    #         FROM `tabEmployee Checkin`
-    #         WHERE employee = %s
-    #           AND DATE(time) = %s
-    #           AND time < %s
-    #         ORDER BY time DESC
-    #         LIMIT 1
-    #         """,
-    #         (employee, log_date_str, log_dt),
-    #         as_dict=True,
-    #     )
-
-    # new 11-05-2026
+    # actual_start/actual_end include the grace period, so early-arrival
+    # punches (e.g. 20:59 for a 21:00 shift) are part of the lookup window.
     punch_dt = get_datetime(log_dt)
 
     # Do not force IN for outside-shift punches.
@@ -380,9 +354,6 @@ def _resolve_date_range(settings):
         day_threshold = cint(settings.day_threshold) or 1
         from_date = today - timedelta(days=day_threshold)
         to_date = today
-
-    # from_date = getdate("2026-01-01")
-    # to_date = getdate("2026-01-31")
 
     return from_date, to_date
 
@@ -476,7 +447,7 @@ def _parse_datetime(raw):
 
 
 def _parse_datetime_for_sort(raw):
-    """Parse for sorting — returns a very old date on failure so bad
+    """Parse for sorting. Returns a very old date on failure so bad
     records don't crash the sort."""
     dt = _parse_datetime(raw)
     return dt if dt else datetime(1970, 1, 1)
