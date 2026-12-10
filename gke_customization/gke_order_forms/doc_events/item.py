@@ -1139,10 +1139,23 @@ def create_item_kggk(doc, method=None):
 def create_bom_kggk(doc,pro_name, method=None):
     # base_url = "https://kggk-uat.m.frappe.cloud"
     # base_url = "https://gkexport-dummy-v16.m.frappe.cloud"
-    if not (doc.setting_type == "Nova Glow" and doc.custom_kggk_source_doctype == "Product Return Order"):
+    if doc.custom_kggk_source_doctype != "Product Return Order":
         return
+    # A Product Return Order BOM that is not sent leaves KGGK's copy of the order without a BOM,
+    # and the order's approval then fails at KGGK's serial script. These used to return quietly;
+    # raising lets run_push (and the approval's inline push) say why.
+    if doc.setting_type != "Nova Glow":
+        frappe.throw(
+            f"BOM {doc.name} of {pro_name} was not sent to KGGK: its Setting Type is "
+            f"{frappe.bold(doc.setting_type or 'blank')}, and only Nova Glow BOMs are sent."
+        )
     from_site = frappe.db.get_single_value("Data Migration in KGGK","from_site")
     to_site= frappe.db.get_single_value("Data Migration in KGGK","to_site")
+    if not (from_site and to_site):
+        frappe.throw(
+            f"BOM {doc.name} of {pro_name} was not sent to KGGK: set <b>From Site</b> and "
+            "<b>To Site</b> on <b>Data Migration in KGGK</b>."
+        )
     api_key = frappe.db.get_single_value("Data Migration in KGGK", "api_key")
     # api_secret = frappe.db.get_single_value("Data Migration in KGGK", "api_secret")
     migration_settings = frappe.get_single("Data Migration in KGGK")
@@ -1183,7 +1196,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                         # "quantity_3": row.quantity_3,
                         "is_customer_item": row.is_customer_item,
                         "rate": row.rate,
-                        "amount": row.amount,
+                        "amount": round(row.amount or 0, 2),
                         "making_rate": row.making_rate,
                         "making_amount": row.making_amount,
                         "item_variant": row.item_variant,
@@ -1202,7 +1215,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                 ],
                 "finding_detail": [
                 {
-                    "amount": row.amount,
+                    "amount": round(row.amount or 0, 2),
                     "customer_metal_purity": row.customer_metal_purity,
                     "difference": row.difference,
                     "fg_purchase_rate": row.fg_purchase_rate,
@@ -1224,7 +1237,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                     "qty": row.qty,
                     "quantity": row.quantity,
                     # "quantity_3": row.quantity_3,
-                    "rate": row.rate,
+                    "rate": round(row.rate or 0, 2),
                     "stock_uom": row.stock_uom,
                     "wastage_amount": row.wastage_amount,
                     "wastage_rate": row.wastage_rate
@@ -1290,7 +1303,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                 ],
                 "other_detail": [
                 {
-                    "amount": row.amount,
+                    "amount": round(row.amount or 0, 2),
                     # "rate": row.rate,
                     # "bom_no": row.bom_no,
                     # "child_docname": row.child_docname,
@@ -1306,7 +1319,7 @@ def create_bom_kggk(doc,pro_name, method=None):
                     # "pricing_rules": row.pricing_rules,
                     "qty": row.qty,
                     "quantity": row.quantity,
-                    "rate": row.rate,
+                    "rate": round(row.rate or 0, 2),
                     # "sourced_by_supplier": row.sourced_by_supplier,
                     # "stock_qty": row.stock_qty,
                     # "stock_uom": row.stock_uom,
@@ -1417,36 +1430,36 @@ def create_bom_kggk(doc,pro_name, method=None):
                 "customer_diamond":doc.customer_diamond,
                 # "custom_total_metal_weight2_digits":doc.custom_total_metal_weight2_digits,
                 "total_metal_weight":doc.total_metal_weight,
-                "total_wastage_amount":doc.total_wastage_amount,
-                "total_making_amount":doc.total_making_amount,
-                "total_metal_amount":doc.total_metal_amount,
+                "total_wastage_amount":round(doc.total_wastage_amount or 0, 2),
+                "total_making_amount":round(doc.total_making_amount or 0, 2),
+                "total_metal_amount":round(doc.total_metal_amount or 0, 2),
                 # "custom_finding_weight2_digits":doc.custom_finding_weight2_digits,
-                "total_finding_amount":doc.total_finding_amount,
+                "total_finding_amount":round(doc.total_finding_amount or 0, 2),
                 "total_finding_weight_per_gram":doc.total_finding_weight_per_gram,
                 "finding_weight":doc.finding_weight,
                 "finding_pcs":doc.finding_pcs,
-                "total_diamond_amount":doc.total_diamond_amount,
+                "total_diamond_amount":round(doc.total_diamond_amount or 0, 2),
                 "total_diamond_pcs":doc.total_diamond_pcs,
-                "total_gemstone_amount":doc.total_gemstone_amount,
+                "total_gemstone_amount":round(doc.total_gemstone_amount or 0, 2),
                 "total_gemstone_weight_per_gram":doc.total_gemstone_weight_per_gram,
                 # "custom_total_gemstone_weight2_digits":doc.custom_total_gemstone_weight2_digits,
                 "total_gemstone_weight":doc.total_gemstone_weight,
                 "total_gemstone_pcs":doc.total_gemstone_pcs,
                 "total_other_weight":doc.total_other_weight,
                 "total_other_pcs":doc.total_other_pcs,
-                "gemstone_bom_amount":doc.gemstone_bom_amount,
-                "diamond_bom_amount":doc.diamond_bom_amount,
-                "gold_bom_amount":doc.gold_bom_amount,
+                "gemstone_bom_amount":round(doc.gemstone_bom_amount or 0, 2),
+                "diamond_bom_amount":round(doc.diamond_bom_amount or 0, 2),
+                "gold_bom_amount":round(doc.gold_bom_amount or 0, 2),
                 "gold_rate_with_gst":doc.gold_rate_with_gst,
-                "total_bom_amount":doc.total_bom_amount,
-                "making_charge":doc.making_charge,
-                "other_bom_amount":doc.other_bom_amount,
-                "finding_bom_amount":doc.finding_bom_amount,
-                "sale_amount":doc.sale_amount,
-                "hallmarking_amount":doc.hallmarking_amount,
-                "certification_amount":doc.certification_amount,
-                "freight_amount":doc.freight_amount,
-                "custom_duty_amount":doc.custom_duty_amount,
+                "total_bom_amount":round(doc.total_bom_amount or 0, 2),
+                "making_charge":round(doc.making_charge or 0, 2),
+                "other_bom_amount":round(doc.other_bom_amount or 0, 2),
+                "finding_bom_amount":round(doc.finding_bom_amount or 0, 2),
+                "sale_amount":round(doc.sale_amount or 0, 2),
+                "hallmarking_amount":round(doc.hallmarking_amount or 0, 2),
+                "certification_amount":round(doc.certification_amount or 0, 2),
+                "freight_amount":round(doc.freight_amount or 0, 2),
+                "custom_duty_amount":round(doc.custom_duty_amount or 0, 2),
                 "gemstone_fg_purchase":doc.gemstone_fg_purchase,
                 "diamond_fg_purchase":doc.diamond_fg_purchase,
                 "making_fg_purchase":doc.making_fg_purchase,

@@ -230,8 +230,7 @@
   "column_break_zgjt",
   "cad_image",
   "column_break_jlsm",
-  "rpt_numbering_images",
-  "tab_break_y79z"
+  "rpt_numbering_images"
  ],
  "fields": [
   {
@@ -890,8 +889,7 @@
    "depends_on": "eval:((doc.design_type==\"New Design\")||(doc.design_type==\"Fusion\")||(doc.design_type==\"Similar\"))",
    "fieldname": "design_image_1",
    "fieldtype": "Attach Image",
-   "label": "Design Image 1",
-   "read_only": 1
+   "label": "Design Image 1"
   },
   {
    "fieldname": "column_break_phme6",
@@ -902,8 +900,7 @@
    "fetch_if_empty": 1,
    "fieldname": "design_image_2",
    "fieldtype": "Attach Image",
-   "label": "Design Image 2",
-   "read_only": 1
+   "label": "Design Image 2"
   },
   {
    "depends_on": "eval:doc.order_type != 'Purchase'",
@@ -1113,8 +1110,7 @@
    "fetch_if_empty": 1,
    "fieldname": "design_image_3",
    "fieldtype": "Attach Image",
-   "label": "Design Image 3",
-   "read_only": 1
+   "label": "Design Image 3"
   },
   {
    "fieldname": "column_break_oxpw",
@@ -1124,8 +1120,7 @@
    "fetch_if_empty": 1,
    "fieldname": "design_image_4",
    "fieldtype": "Attach Image",
-   "label": "Design Image 4",
-   "read_only": 1
+   "label": "Design Image 4"
   },
   {
    "fieldname": "column_break_dmyy",
@@ -1135,8 +1130,7 @@
    "fetch_if_empty": 1,
    "fieldname": "design_image_5",
    "fieldtype": "Attach Image",
-   "label": "Design Image 5",
-   "read_only": 1
+   "label": "Design Image 5"
   },
   {
    "fieldname": "designer",
@@ -1748,10 +1742,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "tab_break_y79z",
-   "fieldtype": "Tab Break"
-  },
-  {
    "fetch_from": "cad_order_form.repair_order",
    "fieldname": "repair_order",
    "fieldtype": "Link",
@@ -1794,7 +1784,7 @@
    "link_fieldname": "order"
   }
  ],
- "modified": "2026-11-02 15:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "shubham_k@gkexport.com",
  "module": "GKE Order Forms",
  "name": "Order",

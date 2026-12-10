@@ -1,6 +1,10 @@
 import frappe
 import requests, json
 from frappe.utils import flt
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+    is_demo_customer,
+    zero_sales_document,
+)
 from frappe.utils import now_datetime , add_days, get_datetime
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
@@ -206,11 +210,21 @@ def trigger_pricing_calculation(doc):
         ("Consignment", "Raw Material-Consignment"): _calc_bom_raw_material_consignment,
     }
 
+    if is_demo_customer(doc.customer):
+        # Demo customer: the pieces went out at 0, so they come back at 0. Nothing is
+        # priced, so no Making Charge Price / Metal Criteria / gemstone price list is needed.
+        zero_sales_document(doc, "credit_note_invoice_item")
+        doc.calculate_taxes_and_totals()
+        doc.set_total_in_words()
+        return
+
     calc_fn = calc_mapping.get(credit_note_key)
     if not calc_fn:
         frappe.throw(
+            # Return Subtype is what picks the rule. credit_note_subtype is a Yes/No flag, which made
+            # this read "Return / Yes" and hid the value that actually had no rule.
             f"Pricing calculation not supported for credit note type: "
-            f"{frappe.bold(doc.credit_note_type)} / {frappe.bold(doc.credit_note_subtype)}"
+            f"{frappe.bold(doc.credit_note_type)} / Return Subtype {frappe.bold(doc.return_subtype or 'blank')}"
         )
 
     calc_fn(doc)

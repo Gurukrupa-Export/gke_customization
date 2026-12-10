@@ -13,6 +13,7 @@ saved.
 
 import frappe
 from frappe import _
+from frappe.utils import strip_html_tags
 
 
 def push_after_commit(reference_doctype, reference_name, steps):
@@ -55,3 +56,38 @@ def run_push(reference_doctype, reference_name, steps, user=None):
 					user=user,
 				)
 			return
+
+
+def remote_error_text(response, limit=500):
+	"""The reason a remote Frappe site gave for refusing a request, as plain text.
+
+	A bare ``raise_for_status()`` message ("417 Client Error: EXPECTATION FAILED for url: ...")
+	hides the remote site's own message, which is what tells the user what to fix. Frappe puts
+	it in ``_server_messages`` (what its desk would show), else in ``exception``. Falls back to
+	the start of the body, and to "" when there is no response at all.
+	"""
+	if response is None:
+		return ""
+	try:
+		body = response.json()
+	except Exception:
+		body = None
+
+	if isinstance(body, dict):
+		messages = []
+		try:
+			for raw in frappe.parse_json(body.get("_server_messages") or "[]"):
+				message = frappe.parse_json(raw) if isinstance(raw, str) else raw
+				text = message.get("message") if isinstance(message, dict) else message
+				if text:
+					messages.append(strip_html_tags(str(text)).strip())
+		except Exception:
+			messages = []
+		if messages:
+			return "\n".join(messages)[:limit]
+		exception = body.get("exception")
+		if exception:
+			# "frappe.exceptions.LinkValidationError: Could not find ..." -> the part after the class.
+			return strip_html_tags(str(exception).split(": ", 1)[-1]).strip()[:limit]
+
+	return (getattr(response, "text", "") or "")[:limit]

@@ -11,7 +11,12 @@ import requests
 from pypika import Order
 from frappe.query_builder import DocType
 from frappe.model.document import Document
-from gke_customization.gke_price_list.kggk_push import push_after_commit
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+	is_demo_customer,
+	zero_sales_document,
+)
+from urllib.parse import quote
+from gke_customization.gke_price_list.kggk_push import push_after_commit, remote_error_text
 from frappe.utils import flt
 from gke_customization.gke_price_list.doctype.product_return_order_form.e_invoice_logic import validate_e_invoice_items
 from gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form_api import trigger_pricing_calculation
@@ -210,38 +215,39 @@ class ProductReturnOrderForm(Document):
 		# 		row.rate = certi_rate
 		# 	else:
 		# 		row.rate += certi_rate
-		for row in self.items:
-			hallmarking_amount = frappe.db.get_value(
-				"BOM", row.bom, "hallmarking_amount"
-			) or 0
+		if self.credit_note_type != "Repair":
+			for row in self.items:
+				hallmarking_amount = frappe.db.get_value(
+					"BOM", row.bom, "hallmarking_amount"
+				) or 0
 
-			certification_amount = frappe.db.get_value(
-				"BOM", row.bom, "certification_amount"
-			) or 0
-			# frappe.throw(f"{certification_amount}")
-			# Store original values only once
-			if not row.base_rate:
-				row.base_rate = row.rate
-			else:
-				row.rate=row.base_rate
+				certification_amount = frappe.db.get_value(
+					"BOM", row.bom, "certification_amount"
+				) or 0
+				# frappe.throw(f"{certification_amount}")
+				# Store original values only once
+				if not row.base_rate:
+					row.base_rate = row.rate
+				else:
+					row.rate=row.base_rate
 
-			if not row.base_amount:
-				row.base_amount = row.amount
+				if not row.base_amount:
+					row.base_amount = row.amount
 
-			rate = row.base_rate
-			amount = row.base_amount
+				rate = row.base_rate
+				amount = row.base_amount
 
-			# Remove unchecked charges
-			if not self.product_hallmarking:
-				rate -= hallmarking_amount
-				amount -= hallmarking_amount * row.qty
+				# Remove unchecked charges
+				if not self.product_hallmarking:
+					rate -= hallmarking_amount
+					amount -= hallmarking_amount * row.qty
 
-			if not self.product_certification:
-				rate -= certification_amount
-				amount -= certification_amount * row.qty
+				if not self.product_certification:
+					rate -= certification_amount
+					amount -= certification_amount * row.qty
 
-			row.rate = rate
-			row.amount = amount
+				row.rate = rate
+				row.amount = amount
 			# row.rate = rate
 			# row.amount = rate
 			# frappe.throw(f"{row.amount}")
@@ -695,6 +701,12 @@ class ProductReturnOrderForm(Document):
 
 		validate_e_invoice_items(self)
 
+		if is_demo_customer(self.customer):
+			# Hallmarking, certification and the Hybrid making charge above are re-read from the
+			# BOM; a piece made before the customer was flagged still carries them. A demo return is 0.
+			zero_sales_document(self, "credit_note_invoice_item")
+			self.total_amount = 0
+
 		self.calculate_taxes_and_totals()
 		self.set_total_in_words()
 		# for row in self.items:
@@ -1113,6 +1125,123 @@ class ProductReturnOrderForm(Document):
 			bom_doc.validate()
 			bom_doc.save()
 			# update_totals("BOM", bom_doc.name)
+	def on_cancel(self):
+		PRO = frappe.get_all(
+			"Product Return Order",
+			filters={"product_return_order_form": self.name},
+			fields=["name", "docstatus"],
+		)
+		for pro in PRO:
+			pro_doc = frappe.get_doc("Product Return Order", pro.name)
+
+			if pro.docstatus == 1:
+				pro_doc.cancel()
+			elif pro.docstatus == 0:
+				pro_doc.db_set("workflow_state", "Cancelled")
+				pro_doc.db_set("docstatus", 2)
+
+		if PRO:
+			frappe.msgprint(
+				f"Cancelled Product Return Order(s)",
+				alert=True,
+			)
+		if self.ref_company == "KG":
+			self.cancel_remote_prf()
+
+		self.db_set("status", "Cancelled")
+
+	def cancel_remote_prf(self):
+
+		settings = frappe.get_single("Data Migration in KGGK")
+		api_secret = settings.get_password("api_secret")
+		site_url = (settings.to_site).rstrip("/")
+
+		if not site_url:
+			frappe.throw("To Site is not configured in Data Migration in KGGK")
+
+		headers = {
+			"Authorization": f"token {settings.api_key}:{api_secret}",
+			"Accept": "application/json",
+			"Content-Type": "application/json",
+		}
+
+		doc_url = f"{site_url}/api/resource/Product Return Order Form/{self.name}"
+		# frappe.throw(f"{doc_url}")
+		try:
+			# Fetch remote PRF
+			res = requests.get(doc_url, headers=headers, timeout=30)
+
+			if res.status_code == 404:
+				frappe.msgprint(
+					f"PRF {self.name} not found on remote site.",
+					alert=True,
+				)
+				return
+
+			res.raise_for_status()
+
+			remote_prf = res.json().get("data", {})
+			remote_status = remote_prf.get("docstatus")
+
+			if remote_status == 2:
+				return
+
+			pro_res = requests.get(
+				f"{site_url}/api/resource/Product Return Order",
+				headers=headers,
+				params={
+					"filters": frappe.as_json([
+						["Product Return Order", "product_return_order_form", "=", self.name]
+					]),
+					"fields": frappe.as_json(["name", "docstatus"]),
+					"limit_page_length": 0,
+				},
+				timeout=30,
+			)
+			pro_res.raise_for_status()
+
+			PRO = pro_res.json().get("data", [])
+
+			for pro in PRO:
+				pro_name = pro.get("name")
+				pro_docstatus = pro.get("docstatus")
+				if pro_docstatus in (0, 1):
+					update_res = requests.post(
+						f"{site_url}/api/method/cancel_remote_pro",
+						headers=headers,
+						json={
+							"pro_name": pro_name,
+						},
+						timeout=60,
+					)
+					if not update_res.ok:
+						frappe.throw(
+							f"Failed to cancel remote PRO {pro_name}: "
+							f"{update_res.text[:2000]}"
+						)
+
+
+			if remote_status == 1:
+				cancel_res = requests.post(
+					f"{site_url}/api/method/frappe.client.cancel",
+					headers=headers,
+					json={
+						"doctype": "Product Return Order Form",
+						"name": self.name,
+					},
+					timeout=60,
+				)
+				cancel_res.raise_for_status()
+
+			frappe.msgprint(
+				f"Remote PRF {self.name} and linked PROs processed.",
+				alert=True,
+			)
+
+		except requests.exceptions.RequestException as e:
+			frappe.throw(
+				f"Could not process remote PRF {self.name}: {e}"
+			)
 
 	def on_submit(self):
 		if self.ref_company == "KG":	
@@ -1302,7 +1431,8 @@ class ProductReturnOrderForm(Document):
 				if not item_row.qty:
 					frappe.throw(f"Quantity is mandatory for item {frappe.bold(item_row.item_code)}")
 
-				if not item_row.rate:
+				# A demo customer's pieces are returned at 0 (see demo_customer.py).
+				if not item_row.rate and not is_demo_customer(self.customer):
 					frappe.throw(f"Rate is mandatory for item {frappe.bold(item_row.item_code)}")
 
 				sales_invoice_item = frappe.db.get_value("Sales Invoice Item", item_row.sales_invoice_item, ["warehouse"], as_dict=1)
@@ -3438,6 +3568,7 @@ def get_kggk_serial_no(tag_no):
             f"<b>{remote_serial_no}</b> on KGGK site."
         )
 
+    remote_bom =  invoice_result.get("bom")
     sales_invoice_name = invoice_result.get(
         "sales_invoice"
     )
@@ -5264,128 +5395,74 @@ def sync_product_return_form_to_remote(doc, method=None):
 	}
 
 	# =====================================================
-	# CREATE REMOTE DOCUMENT
+	# CREATE (ONLY IF MISSING) AND SUBMIT ON KGGK
 	# =====================================================
+	# Safe to run again: an existing form is not posted twice (that failed as a duplicate), and a
+	# form KGGK already holds as submitted is left alone. This is what "Retry KGGK Sync" relies on.
+
+	form_url = url + "/" + quote(doc.name, safe="")
+	created = False
 
 	try:
+		remote_data = _get_remote_form(form_url, headers)
 
-		resp = requests.post(
-			url,
-			headers=headers,
-			data=json.dumps(payload, default=str),
-			timeout=30
-		)
-		resp.raise_for_status()
-		response = resp.json()
-
-		frappe.log_error(
-			title="Remote Product Return Form Created",
-			message=str(response)
-		)
-
-		# =================================================
-		# GET CREATED DOCUMENT NAME
-		# =================================================
-
-		remote_doc = None
-
-		if isinstance(response, dict):
-
-			if response.get("data"):
-				remote_doc = response.get("data")
-
-			elif response.get("message"):
-				remote_doc = response.get("message")
-
-		if not remote_doc:
-			frappe.throw(
-				"Remote Product Return Order Form was created, "
-				"but the response did not contain the document."
+		if remote_data is None:
+			resp = requests.post(
+				url,
+				headers=headers,
+				data=json.dumps(payload, default=str),
+				timeout=30
 			)
-
-		remote_name = remote_doc.get("name")
-
-		if not remote_name:
-			frappe.throw(
-				"Remote Product Return Order Form name was not returned."
+			resp.raise_for_status()
+			created = True
+			frappe.log_error(
+				title="Remote Product Return Form Created",
+				message=str(resp.json())
 			)
-
-		# =================================================
-		# GET REMOTE DOCUMENT
-		# =================================================
-
-		get_url = (
-			base_url
-			+ "/api/resource/Product%20Return%20Order%20Form/"
-			+ remote_name
-		)
-
-		remote_resp = requests.get(
-			get_url,
-			headers=headers,
-			timeout=30
-		)
-		remote_resp.raise_for_status()
-		remote_response = remote_resp.json()
-
-		remote_data = remote_response.get("data", {})
-
-		workflow_state = remote_data.get("workflow_state")
-		remote_docstatus = remote_data.get("docstatus")
+			remote_data = _get_remote_form(form_url, headers) or {}
 
 		frappe.log_error(
 			title="Remote Product Return Form State",
 			message=json.dumps({
-				"name": remote_name,
-				"workflow_state": workflow_state,
-				"docstatus": remote_docstatus
+				"name": doc.name,
+				"workflow_state": remote_data.get("workflow_state"),
+				"docstatus": remote_data.get("docstatus")
 			}, default=str)
 		)
 
-		# =================================================
-		# SUBMIT REMOTE DOCUMENT
-		# =================================================
-
-		if remote_docstatus != 1:
-
-			submit_url = (
-				base_url
-				+ "/api/resource/Product%20Return%20Order%20Form/"
-				+ remote_name
-			)
-
-			submit_payload = {
-				"docstatus": 1
-			}
-
-			submit_resp = requests.put(
-				submit_url,
-				headers=headers,
-				data=json.dumps(submit_payload),
-				timeout=30
-			)
-			submit_resp.raise_for_status()
-			submit_response = submit_resp.json()
-
-			frappe.log_error(
-				title="Remote Product Return Form Submitted",
-				message=json.dumps(
-					submit_response,
-					default=str
+		if remote_data.get("docstatus") != 1:
+			try:
+				submit_resp = requests.put(
+					form_url,
+					headers=headers,
+					data=json.dumps({"docstatus": 1}),
+					timeout=30
 				)
-			)
+				submit_resp.raise_for_status()
+				frappe.log_error(
+					title="Remote Product Return Form Submitted",
+					message=json.dumps(submit_resp.json(), default=str)
+				)
+			except requests.exceptions.RequestException as submit_error:
+				# KGGK can save the submit and still answer with an error (a 403 about Sales Taxes
+				# and Charges on Return forms). What counts is the state KGGK ended in.
+				after = _get_remote_form(form_url, headers) or {}
+				if after.get("docstatus") != 1:
+					raise
+				frappe.log_error(
+					title="Remote Product Return Form Submitted With Error",
+					message=(
+						f"{doc.name} is submitted on KGGK, but KGGK answered: "
+						f"{remote_error_text(getattr(submit_error, 'response', None)) or submit_error}"
+					)
+				)
+
+		return {"name": doc.name, "created": created, "submitted": True}
 
 	except Exception as e:
 
-		error_detail = str(e)
-
-		try:
-			error_detail += (
-				"\n\nResponse body:\n"
-				+ e.response.text
-			)
-		except Exception:
-			pass
+		reason = remote_error_text(getattr(e, "response", None))
+		error_detail = str(e) + (f"\n\nKGGK said: {reason}" if reason else "")
 
 		frappe.log_error(
 			title="Product Return Order Form Remote Sync Failed",
@@ -5396,4 +5473,29 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"Remote Product Return Order Form Sync Failed: "
 			+ error_detail
 		)
+
+
+def _get_remote_form(form_url, headers):
+	"""KGGK's copy of a Product Return Order Form (its ``data``), or None when KGGK has none."""
+	response = requests.get(form_url, headers=headers, timeout=30)
+	if response.status_code == 404:
+		return None
+	response.raise_for_status()
+	return response.json().get("data") or {}
+
+
+@frappe.whitelist()
+def retry_kggk_sync(name):
+	"""Send an approved form to KGGK again: the "Retry KGGK Sync" button.
+
+	The automatic push runs once, after the approval commits; when KGGK refused it, the form
+	stayed approved here and missing there, and the only way to resend was System Console.
+	"""
+	frappe.only_for("System Manager")
+	doc = frappe.get_doc("Product Return Order Form", name)
+	if doc.docstatus != 1 or doc.ref_company != "KG":
+		frappe.throw("Only an approved Product Return Order Form with Ref Company KG is sent to KGGK.")
+	if not frappe.db.get_single_value("Data Migration in KGGK", "prf_to_site"):
+		frappe.throw("Set <b>PRF To Site</b> on <b>Data Migration in KGGK</b> first.")
+	return sync_product_return_form_to_remote(doc)
 
