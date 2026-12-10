@@ -157,6 +157,95 @@ class TestConfigGuards(unittest.TestCase):
 		self.assertEqual(cfg.to_site, "https://kggk.example.com")
 		self.assertEqual(cfg.headers["Authorization"], "token key:secret")
 
+	def test_userinfo_in_to_site_refuses(self):
+		"""R21. `localhost:80@evil.com` used to pass the https guard as localhost."""
+		cfg, reason = self._resolve(_settings(to_site="http://localhost:80@evil.com"))
+		self.assertIsNone(cfg)
+		self.assertEqual(reason, k.SKIP_USERINFO)
+
+	def test_userinfo_in_from_site_refuses(self):
+		cfg, reason = self._resolve(_settings(from_site="https://user:pw@gk.example.com"))
+		self.assertIsNone(cfg)
+		self.assertEqual(reason, k.SKIP_USERINFO)
+
+
+class TestSiteUrlParsing(unittest.TestCase):
+	"""R21. The host compared and checked must be the host a request actually goes to."""
+
+	def test_the_host_of_ordinary_site_urls_is_unchanged(self):
+		"""`host_of` keys several caches; the usual spellings must give what they gave before."""
+		for url, host in (
+			("https://kggk.frappe.cloud/", "kggk.frappe.cloud"),
+			("https://kggk.frappe.cloud", "kggk.frappe.cloud"),
+			("kggk.frappe.cloud:443", "kggk.frappe.cloud"),
+			("http://localhost:8000", "localhost"),
+			("gk.localhost", "gk.localhost"),
+			("HTTPS://KGGK.Frappe.Cloud/app/item", "kggk.frappe.cloud"),
+			("  https://kggk.frappe.cloud/  ", "kggk.frappe.cloud"),
+			("", ""),
+			(None, ""),
+		):
+			with self.subTest(url=url):
+				self.assertEqual(k.host_of(url), host)
+
+	def test_userinfo_does_not_hide_the_real_host(self):
+		self.assertEqual(k.host_of("http://localhost:80@evil.com"), "evil.com")
+		self.assertEqual(k.host_of("localhost@evil.com"), "evil.com")
+
+	def test_ipv6_hosts_are_read_whole(self):
+		self.assertEqual(k.host_of("http://[::1]:8000"), "::1")
+		self.assertEqual(k.host_of("[::1]"), "::1")
+
+	def test_an_unparseable_url_has_no_host(self):
+		self.assertEqual(k.host_of("http://[::1"), "")
+
+	def test_has_userinfo(self):
+		for url, expected in (
+			("http://localhost:80@evil.com", True),
+			("https://user:pw@kggk.example.com", True),
+			("user@kggk.example.com", True),
+			("https://kggk.example.com", False),
+			("https://kggk.example.com/path@x", False),
+			("", False),
+			(None, False),
+		):
+			with self.subTest(url=url):
+				self.assertEqual(k.has_userinfo(url), expected)
+
+	def test_is_secure_refuses_the_userinfo_bypass(self):
+		self.assertFalse(k.is_secure("http://localhost:80@evil.com"))
+		self.assertFalse(k.is_secure("https://user@kggk.example.com"))
+
+	def _settings_doc(self, **values):
+		base = {
+			"doctype": k.SETTINGS,
+			"enable_sync": 1,
+			"to_site": "https://kggk.example.com",
+			"api_key": "key",
+			"api_secret": "secret",
+		}
+		base.update(values)
+		return frappe.get_doc(base)
+
+	def test_the_settings_form_refuses_userinfo_when_saved(self):
+		"""Refused at save, not hours later as a skip line in the sync log. Nothing is saved."""
+		for field, url in (("to_site", "http://localhost:80@evil.com"), ("from_site", "https://u:p@gk.example.com")):
+			with self.subTest(field=field), patch.object(k, "current_site_hosts", return_value={"gk.example.com"}):
+				with self.assertRaises(frappe.ValidationError) as caught:
+					self._settings_doc(**{field: url}).validate_kggk_sync()
+				self.assertIn("user name or password", str(caught.exception))
+
+	def test_the_settings_form_accepts_a_bare_https_target(self):
+		with patch.object(k, "current_site_hosts", return_value={"gk.example.com"}):
+			self._settings_doc(from_site="https://gk.example.com").validate_kggk_sync()
+
+	def test_is_secure_is_unchanged_for_ordinary_urls(self):
+		self.assertTrue(k.is_secure("https://kggk.example.com"))
+		self.assertTrue(k.is_secure("http://localhost:8000"))
+		self.assertTrue(k.is_secure("http://gk.localhost"))
+		self.assertTrue(k.is_secure("http://[::1]:8000"))
+		self.assertFalse(k.is_secure("http://kggk.example.com"))
+
 
 class TestSecretReading(unittest.TestCase):
 	"""`api_secret` is a Data field today, but must survive becoming a Password."""
@@ -1010,7 +1099,16 @@ class _Chunk:
 	"""Drives `sync_records` with every boundary patched, and records what it re-enqueued."""
 
 	def __init__(
-		self, test, items=(), boms=(), clock=None, enqueue_error=None, push=None, copy_boms=None, chunk_index=0
+		self,
+		test,
+		items=(),
+		boms=(),
+		clock=None,
+		enqueue_error=None,
+		push=None,
+		copy_boms=None,
+		chunk_index=0,
+		fence_at=None,
 	):
 		self.test = test
 		self.copy_boms = copy_boms
@@ -1023,13 +1121,24 @@ class _Chunk:
 		self._clock = clock
 		self._enqueue_error = enqueue_error
 		self._push = push
+		# The record whose push finds the run handed to a newer worker.
+		self._fence_at = fence_at
 
 	def _tick(self):
 		"""`time.monotonic` values the chunk will see, then a value past any deadline."""
 		return next(self._clock) if self._clock else 0
 
+	def _push_item(self, code, cfg, run, seen=None):
+		return self._record(code, run, "items_synced")
+
+	def _push_bom(self, name, cfg, run):
+		return self._record(name, run, "boms_synced")
+
 	def _record(self, name, run, counter):
 		self.pushed.append(name)
+		if name == self._fence_at:
+			# What `SyncRun._superseded` does when a flush finds a newer generation on the log.
+			run.fenced = True
 		if self._push:
 			# Before the counter moves: a record that was killed did not sync.
 			self._push(name)
@@ -1049,14 +1158,8 @@ class _Chunk:
 		p(patch(f"{MOD}.verify_target_company", return_value=(True, "")))
 		p(patch(f"{MOD}.copy_bom_map", return_value={}))
 		p(patch(f"{MOD}._apply_deferred_links"))
-		p(patch(
-			f"{MOD}.push_item",
-			side_effect=lambda code, cfg, run, seen=None: self._record(code, run, "items_synced"),
-		))
-		p(patch(
-			f"{MOD}.push_bom",
-			side_effect=lambda name, cfg, run: self._record(name, run, "boms_synced"),
-		))
+		p(patch(f"{MOD}.push_item", side_effect=self._push_item))
+		p(patch(f"{MOD}.push_bom", side_effect=self._push_bom))
 		p(patch(f"{MOD}.time.monotonic", side_effect=lambda: self._tick()))
 		p(patch("frappe.enqueue", side_effect=self._enqueue))
 		p(patch.object(frappe.db, "savepoint"))
@@ -1166,6 +1269,68 @@ class TestAKilledChunkClosesItsLog(unittest.TestCase):
 		with self.assertRaises(BaseException):
 			chunk.run()
 		self.assertEqual(chunk.closed, [k.STATUS_FAILED])
+
+
+class TestASupersededChunkLeavesTheLogAlone(unittest.TestCase):
+	"""R17. A worker fenced mid-chunk returns "Superseded" before its loops complete.
+
+	The newer worker owns the log from then on. The killed-chunk cleanup used to run anyway and
+	mark that still-running log ABORTED and Failed/Partially Completed.
+	"""
+
+	def _run_capturing_problems(self, chunk):
+		kinds = []
+		with patch.object(
+			k.SyncRun,
+			"problem",
+			autospec=True,
+			side_effect=lambda run, kind, *a, **kw: kinds.append(kind),
+		):
+			try:
+				result = chunk.run()
+			except BaseException as exc:
+				result = exc
+		return result, kinds
+
+	def test_a_worker_fenced_in_the_item_loop_does_not_close_the_log(self):
+		chunk = _Chunk(self, items=["I-1", "I-2"], boms=["B-1"], fence_at="I-1")
+		result, kinds = self._run_capturing_problems(chunk)
+
+		self.assertEqual(result, {"status": "Superseded"})
+		self.assertEqual(chunk.pushed, ["I-1"])
+		self.assertEqual(chunk.closed, [])
+		self.assertNotIn("ABORTED", kinds)
+
+	def test_a_worker_fenced_in_the_bom_loop_does_not_close_the_log(self):
+		chunk = _Chunk(self, items=["I-1"], boms=["B-1", "B-2"], fence_at="B-1")
+		result, kinds = self._run_capturing_problems(chunk)
+
+		self.assertEqual(result, {"status": "Superseded"})
+		self.assertEqual(chunk.closed, [])
+		self.assertNotIn("ABORTED", kinds)
+
+	def test_a_fenced_worker_that_is_then_killed_does_not_close_the_log_either(self):
+		def _boom(name):
+			raise BaseException("job exceeded maximum timeout value")
+
+		chunk = _Chunk(self, items=["I-1"], boms=[], fence_at="I-1", push=_boom)
+		result, kinds = self._run_capturing_problems(chunk)
+
+		self.assertIsInstance(result, BaseException)
+		self.assertEqual(chunk.closed, [])
+		self.assertNotIn("ABORTED", kinds)
+
+	def test_an_unfenced_kill_still_closes_the_log(self):
+		"""The guard is for the fenced case only; a plain kill must still close its run."""
+
+		def _boom(name):
+			raise BaseException("job exceeded maximum timeout value")
+
+		chunk = _Chunk(self, items=["I-1"], boms=[], push=_boom)
+		result, kinds = self._run_capturing_problems(chunk)
+
+		self.assertEqual(chunk.closed, [k.STATUS_FAILED])
+		self.assertIn("ABORTED", kinds)
 
 
 class TestLostHandoff(unittest.TestCase):

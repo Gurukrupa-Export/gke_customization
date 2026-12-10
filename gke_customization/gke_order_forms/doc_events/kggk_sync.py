@@ -27,7 +27,7 @@ import copy
 import os
 import time
 from contextlib import contextmanager
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import frappe
 import requests
@@ -50,6 +50,10 @@ SKIP_INSECURE = (
 	"To Site ({0}) is not https. The API secret is sent on every request, so plain HTTP is "
 	"refused; use https, or localhost for a development bench."
 )
+SKIP_USERINFO = (
+	"To Site or From Site carries a user name or password before the host (user@host). Such a "
+	"URL points somewhere other than it reads, so it is refused; enter the bare site address."
+)
 # The target this run was bound to is not the target configured now. Someone repointed To
 # Site while the run was in flight.
 SKIP_RETARGETED = (
@@ -70,15 +74,45 @@ def strip_scheme(url):
 	return value.rstrip("/")
 
 
+def _split_url(url):
+	"""``urlsplit`` of a site URL whose scheme is optional; None when there is nothing to parse."""
+	value = str(url or "").strip()
+	if not value:
+		return None
+	if "://" not in value:
+		# Without a scheme urlsplit reads the host as a path; "//" makes it the netloc.
+		value = "//" + value
+	try:
+		return urlsplit(value)
+	except ValueError:
+		# e.g. an unclosed IPv6 bracket
+		return None
+
+
 def host_of(url):
-	"""Bare hostname of a site URL - no scheme, no port, no path.
+	"""Bare hostname of a site URL - no scheme, no port, no path, lowercased.
 
 	Comparison happens on the host alone so that ``https://kggk.frappe.cloud/`` and
 	``kggk.frappe.cloud:443`` are recognised as the same site.
+
+	Parsed with ``urlsplit``, as `requests` does, so the host here is the host a request goes
+	to. Splitting on ``:`` read ``http://localhost:80@evil.com`` as localhost (it is evil.com)
+	and ``http://[::1]:8000`` as ``[``.
 	"""
-	value = strip_scheme(url)
-	value = value.split("/")[0]
-	return value.split(":")[0]
+	parts = _split_url(url)
+	if parts is None:
+		return ""
+	return (parts.hostname or "").lower()
+
+
+def has_userinfo(url):
+	"""Does the URL carry ``user[:password]@`` before its host?
+
+	Such a URL reads as one host to a person and is another to a parser, so a site URL with it
+	is refused wherever one is accepted.
+	"""
+	parts = _split_url(url)
+	return bool(parts and "@" in parts.netloc)
 
 
 def base_url(url):
@@ -99,6 +133,8 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 def is_secure(url):
 	"""Is this URL safe to put a credential on?"""
 	value = str(url or "").strip().lower()
+	if has_userinfo(value):
+		return False
 	host = host_of(value)
 	if host in LOCAL_HOSTS or host.endswith(".localhost"):
 		return True
@@ -176,6 +212,10 @@ def get_sync_config():
 	if not api_key or not api_secret:
 		return None, SKIP_NO_CREDS
 
+	from_site = settings.get("from_site")
+	if has_userinfo(target) or has_userinfo(from_site):
+		return None, SKIP_USERINFO
+
 	target_host = host_of(target)
 
 	# --- the same-site guards ------------------------------------------------------
@@ -185,7 +225,6 @@ def get_sync_config():
 	if target_host in current_site_hosts():
 		return None, SKIP_SAME_SITE.format(target_host)
 
-	from_site = settings.get("from_site")
 	if from_site and host_of(from_site) == target_host:
 		return None, SKIP_SAME_SITE.format(target_host)
 
@@ -4112,7 +4151,10 @@ def sync_records(
 		loops_completed = True
 	finally:
 		frappe.flags.in_kggk_sync = False
-		if not loops_completed:
+		# A fenced worker skips this. The run was handed to a newer worker, which owns the log
+		# now; the return above leaves `loops_completed` False, so without this check the old
+		# worker would mark a run that is still going ABORTED and Failed/Partially Completed.
+		if not loops_completed and not run.fenced:
 			# A chunk killed by the job timeout, or one that raised on its way out, still
 			# reports what it learned. Silence here would look exactly like a clean run.
 			#
