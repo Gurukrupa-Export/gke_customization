@@ -165,8 +165,9 @@ jobs:
             mariadb: "11.8"
             jewellery_branch: gurukrupa-uat
     env:
-      # Pinned, so that a push to a sibling app's branch cannot change this run's answer.
-      # Move a pin deliberately, in its own commit, when the sync needs the newer revision.
+      # gurukrupa_customizations is pinned, so a push to its branch cannot change this run's
+      # answer. jewellery_erpnext is not (see the get-app step). Move the pin deliberately, in
+      # its own commit, when the sync needs the newer revision.
       GURUKRUPA_CUSTOMIZATIONS_SHA: d4c046cc6c6c7399c54f93548305794bf2bfe7a6
     # Forks have no access to the token, and a job that cannot start should not be
     # reported as a failure of the change. Pushes and manual runs are always this repo's own.

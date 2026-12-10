@@ -62,18 +62,6 @@ SKIP_RETARGETED = (
 )
 
 
-def strip_scheme(url):
-	"""Host+path of a site URL, lowercased, with scheme and trailing slash removed."""
-	if not url:
-		return ""
-	value = str(url).strip().lower()
-	for prefix in ("https://", "http://"):
-		if value.startswith(prefix):
-			value = value[len(prefix) :]
-			break
-	return value.rstrip("/")
-
-
 def _split_url(url):
 	"""``urlsplit`` of a site URL whose scheme is optional; None when there is nothing to parse."""
 	value = str(url or "").strip()
