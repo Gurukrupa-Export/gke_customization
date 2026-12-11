@@ -167,6 +167,9 @@ scheduler_events = {
 		],
         "30 8 * * *": [
 			"gke_customization.gke_hrms.report.department_wise_daily_attendance.department_wise_daily_attendance.send_daily_attendance_report"
+		],
+        "30 8 * * *": [
+			"gke_customization.gke_catalog.report.daily_in_out_summary.daily_in_out_summary.send_daily_summary_mail"
 		]
     },
 }
@@ -271,6 +274,10 @@ doc_events = {
 "Leave Application":{
     "validate": "gke_customization.gke_hrms.doc_events.leave_application.validate",
     "on_submit": "gke_customization.gke_hrms.doc_events.leave_application.on_submit"
+},
+# attendance-wise earned leave credit (port of the "Leave accural attendance wise" server script)
+"Leave Allocation": {
+    "before_submit": "gke_customization.gke_hrms.doc_events.leave_allocation.apply_attendance_based_allocation",
 },
 "Loan Application":{
     "validate":"gke_customization.gke_hrms.doc_events.loan_application.validate"
