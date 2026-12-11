@@ -230,8 +230,7 @@
   "column_break_zgjt",
   "cad_image",
   "column_break_jlsm",
-  "rpt_numbering_images",
-  "tab_break_y79z"
+  "rpt_numbering_images"
  ],
  "fields": [
   {
@@ -1741,10 +1740,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "tab_break_y79z",
-   "fieldtype": "Tab Break"
-  },
-  {
    "fetch_from": "cad_order_form.repair_order",
    "fieldname": "repair_order",
    "fieldtype": "Link",
@@ -1787,7 +1782,7 @@
    "link_fieldname": "order"
   }
  ],
- "modified": "2026-07-26 00:16:01.742406",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "shubham_k@gkexport.com",
  "module": "GKE Order Forms",
  "name": "Order",
