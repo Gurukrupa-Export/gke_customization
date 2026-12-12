@@ -33,7 +33,6 @@ Total is Frappe's total row, so Dept Total Qty and Quantity sum to the same.
 """
 
 import json
-import re
 
 import frappe
 from frappe import _
@@ -76,6 +75,17 @@ OPERATION_WEIGHT_FIELDS = {
     "Diamond": "diamond_wt",
     "Gemstone": "gemstone_wt",
     "Finding": "finding_wt",
+}
+
+# Raw material types with a Pure Gold weight. Purity is always the "Metal Purity"
+# attribute of the raw material item itself (see get_item_purities): the ledger
+# item, the items on an operation's MOP Log, or the metal items of a piece's BOM.
+PURE_GOLD_TYPES = ("Metal", "Finding")
+
+# MOP Log items whose purity makes up an operation's pure gold, per type.
+OPERATION_LOG_ITEMS = {
+    "Metal": "M-%",
+    "Finding": "F%",
 }
 
 # Department lines taken from Manufacturing Operations instead of the Stock
@@ -141,9 +151,10 @@ def get_department_access():
 
 def get_columns():
     return [
-        {"fieldname": "section_name", "label": _("Section"), "fieldtype": "Data", "width": 380},
+        {"fieldname": "section_name", "label": _("Section"), "fieldtype": "Data", "width": 280},
         # Department / group totals sit on the section header row (stock lines
         # leave them blank), so Frappe's total row sums each column exactly once.
+        {"fieldname": "view_details", "label": _("View Details"), "fieldtype": "Data", "width": 110},
         {"fieldname": "quantity", "label": _("Quantity"), "fieldtype": "Float", "width": 150, "precision": 3},
         {"fieldname": "dept_total_qty", "label": _("Dept Total Qty"), "fieldtype": "Float", "width": 150, "precision": 3},
         {"fieldname": "pure_gold_weight", "label": _("Pure Gold Weight"), "fieldtype": "Float", "width": 170, "precision": 3},
@@ -151,7 +162,7 @@ def get_columns():
         {"fieldname": "pieces", "label": _("FG Pieces"), "fieldtype": "Int", "width": 90},
         {"fieldname": "fg_weight", "label": _("FG Weight (BOM)"), "fieldtype": "Float", "width": 140, "precision": 3},
         {"fieldname": "fg_pure_gold", "label": _("FG Pure Gold"), "fieldtype": "Float", "width": 130, "precision": 3},
-        {"fieldname": "view_details", "label": _("View Details"), "fieldtype": "Data", "width": 110},
+        
     ]
 
 
@@ -224,20 +235,32 @@ def get_bom_weight_sql(raw_material_type):
     }.get(raw_material_type)
 
 
-def extract_purity_from_item_code(item_code):
-    if not item_code:
-        return 0.0
+def get_item_purities(item_codes):
+    """{item_code: purity}: the Purity Percentage of each item's "Metal Purity"
+    attribute value (e.g. 99.9 -> 100). Items without it are left out, so their
+    pure gold is 0."""
+    item_codes = list({code for code in item_codes if code})
+    if not item_codes:
+        return {}
 
-    match = re.search(r"-(\d+(?:\.\d+)?)($|-)", item_code)
-    if match:
-        return flt(match.group(1))
+    return {
+        item_code: flt(purity)
+        for item_code, purity in frappe.db.sql(
+            """
+            SELECT iva.parent, av.purity_percentage
+            FROM `tabItem Variant Attribute` iva
+            INNER JOIN `tabAttribute Value` av ON av.name = iva.attribute_value
+            WHERE iva.parenttype = 'Item'
+              AND iva.attribute = 'Metal Purity'
+              AND iva.parent IN %(item_codes)s
+            """,
+            {"item_codes": item_codes},
+        )
+    }
 
-    return 0.0
 
-
-def get_pure_gold_from_item_code(item_code, weight):
-    purity = extract_purity_from_item_code(item_code)
-    return flt(weight) * purity / 100 if purity else 0.0
+def get_pure_gold(weight, purity):
+    return flt(weight) * flt(purity) / 100
 
 
 def get_manufacturer_departments(manufacturer):
@@ -410,30 +433,27 @@ def get_ledger_balances(company, item_groups, as_on_date, warehouses=None):
 
 def get_finished_goods(company, raw_material_type, warehouse_map, serial_detail=False):
     """Finished pieces (Serial Nos) per warehouse with their BOM raw material weight.
-    Serial No status is current, so this reflects today regardless of As On Date."""
+    Metal pure gold uses the purity of the BOM's metal items (see
+    get_bom_metal_purities). Serial No status is current, so this reflects today
+    regardless of As On Date."""
     weight_sql = get_bom_weight_sql(raw_material_type)
     if not weight_sql or not warehouse_map:
         return []
 
-    pure_sql = (
-        "COALESCE(b.metal_weight, 0) * COALESCE(b.metal_purity + 0, 0) / 100"
-        if raw_material_type == "Metal" else "0"
-    )
-
     if serial_detail:
         select = f"""
             sn.name as serial_no, sn.item_code, sn.warehouse, sn.status,
-            {weight_sql} as qty, {pure_sql} as pure_gold, 1 as pieces
+            sn.custom_bom_no as bom, {weight_sql} as qty, 1 as pieces
         """
         group_by = "ORDER BY sn.warehouse, sn.name"
     else:
         select = f"""
-            sn.warehouse, COUNT(*) as pieces,
-            SUM({weight_sql}) as qty, SUM({pure_sql}) as pure_gold
+            sn.warehouse, sn.custom_bom_no as bom, COUNT(*) as pieces,
+            SUM({weight_sql}) as qty
         """
-        group_by = "GROUP BY sn.warehouse"
+        group_by = "GROUP BY sn.warehouse, sn.custom_bom_no"
 
-    return frappe.db.sql(
+    pieces = frappe.db.sql(
         f"""
         SELECT {select}
         FROM `tabSerial No` sn
@@ -448,14 +468,57 @@ def get_finished_goods(company, raw_material_type, warehouse_map, serial_detail=
         as_dict=True,
     )
 
+    bom_purities = get_bom_metal_purities({p.bom for p in pieces}) if raw_material_type == "Metal" else {}
+    for p in pieces:
+        p.pure_gold = get_pure_gold(p.qty, bom_purities.get(p.bom))
 
-def get_operation_stock(company, raw_material_type, filters, stock_key, allowed_departments=None, department=None, detail=False):
+    if serial_detail:
+        return pieces
+
+    totals = {}
+    for p in pieces:
+        total = totals.setdefault(p.warehouse, frappe._dict(warehouse=p.warehouse, pieces=0, qty=0.0, pure_gold=0.0))
+        total.pieces += cint(p.pieces)
+        total.qty += flt(p.qty)
+        total.pure_gold += flt(p.pure_gold)
+    return list(totals.values())
+
+
+def get_bom_metal_purities(boms):
+    """{bom: purity}: the weighted purity of each BOM's metal items
+    (BOM Metal Detail item_variant), from their item attribute."""
+    boms = [bom for bom in boms if bom]
+    if not boms:
+        return {}
+
+    metals = frappe.db.sql(
+        """
+        SELECT parent as bom, item_variant, quantity
+        FROM `tabBOM Metal Detail`
+        WHERE parenttype = 'BOM' AND parent IN %(boms)s
+        """,
+        {"boms": boms},
+        as_dict=True,
+    )
+    item_purities = get_item_purities(m.item_variant for m in metals)
+
+    weight, pure_gold = {}, {}
+    for m in metals:
+        weight[m.bom] = weight.get(m.bom, 0.0) + flt(m.quantity)
+        pure_gold[m.bom] = pure_gold.get(m.bom, 0.0) + get_pure_gold(m.quantity, item_purities.get(m.item_variant))
+
+    return {bom: pure_gold[bom] * 100 / weight[bom] for bom in weight if weight[bom]}
+
+
+def get_operation_stock(company, raw_material_type, filters, stock_key, allowed_departments=None, department=None, detail=False, with_pure_gold=True):
     """Weight on Manufacturing Operations for a department line (see
     OPERATION_STOCK_CONDITIONS) whose latest Department IR status is not
     In-Transit, on submitted work orders. Every qualifying operation is summed,
     including several of the same work order. Operation status is current, so
     this reflects today regardless of As On Date. Returns per-department totals,
-    or operation rows."""
+    or operation rows. Pure gold needs each operation's own item purities (see
+    set_operation_pure_gold), so Metal / Finding are fetched per operation and
+    summed here."""
     weight_field = OPERATION_WEIGHT_FIELDS.get(raw_material_type)
     if not weight_field or stock_key not in OPERATION_STOCK_CONDITIONS:
         return []
@@ -475,26 +538,22 @@ def get_operation_stock(company, raw_material_type, filters, stock_key, allowed_
         conditions += " AND COALESCE(mwo.branch, '') IN ('', %(branch)s)"
         values["branch"] = filters.get("branch")
 
-    pure_sql = (
-        "COALESCE(mop.net_wt, 0) * COALESCE(NULLIF(mop.metal_purity, '') + 0, mwo.metal_purity + 0, 0) / 100"
-        if raw_material_type == "Metal" else "0"
-    )
-
-    if detail:
+    log_items = OPERATION_LOG_ITEMS.get(raw_material_type) if with_pure_gold else None
+    if detail or log_items:
         select = f"""
             mop.name as operation_name, mop.manufacturing_work_order, mop.operation,
-            mop.item_code, mop.department_ir_status, mop.employee, emp.employee_name,
-            COALESCE(mop.{weight_field}, 0) as qty, {pure_sql} as pure_gold
+            mop.department, mop.item_code, mop.department_ir_status, mop.employee, emp.employee_name,
+            COALESCE(mop.{weight_field}, 0) as qty, 0.0 as pure_gold
         """
         tail = f"HAVING qty != 0 ORDER BY qty DESC"
     else:
         select = f"""
             mop.department, COUNT(*) as operations,
-            SUM(COALESCE(mop.{weight_field}, 0)) as qty, SUM({pure_sql}) as pure_gold
+            SUM(COALESCE(mop.{weight_field}, 0)) as qty, 0.0 as pure_gold
         """
         tail = "GROUP BY mop.department"
 
-    return frappe.db.sql(
+    operations = frappe.db.sql(
         f"""
         SELECT {select}
         FROM `tabManufacturing Operation` mop
@@ -512,12 +571,76 @@ def get_operation_stock(company, raw_material_type, filters, stock_key, allowed_
         as_dict=True,
     )
 
+    if log_items:
+        set_operation_pure_gold(operations, log_items)
+        if not detail:
+            operations = sum_operations_by_department(operations)
+    return operations
 
-def summarise_balances(balances, finished, warehouse_map, is_metal):
+
+def set_operation_pure_gold(operations, log_items):
+    """Pure gold on each operation: its weight (net_wt / finding_wt) times the
+    weighted purity of the items it holds, from their item attribute, on the
+    operation's live MOP Log balances (latest row per item and batch, as the
+    weight header is built). log_items is the item code LIKE pattern."""
+    work_orders = list({op.manufacturing_work_order for op in operations})
+    if not work_orders:
+        return
+
+    # Filtered on work order: MOP Log is indexed on it, not on the operation.
+    logs = frappe.db.sql(
+        """
+        SELECT manufacturing_operation, item_code, qty
+        FROM (
+            SELECT
+                l.manufacturing_operation, l.item_code,
+                l.qty_after_transaction_batch_based as qty,
+                ROW_NUMBER() OVER (
+                    PARTITION BY l.manufacturing_operation, l.item_code, l.batch_no
+                    ORDER BY l.creation DESC
+                ) as rn
+            FROM `tabMOP Log` l
+            WHERE l.is_cancelled = 0
+              AND l.item_code LIKE %(log_items)s
+              AND l.manufacturing_work_order IN %(work_orders)s
+        ) latest
+        WHERE rn = 1 AND qty > 0
+        """,
+        {"work_orders": work_orders, "log_items": log_items},
+        as_dict=True,
+    )
+    item_purities = get_item_purities(log.item_code for log in logs)
+
+    log_weight, log_pure_gold = {}, {}
+    for log in logs:
+        name = log.manufacturing_operation
+        log_weight[name] = log_weight.get(name, 0.0) + flt(log.qty)
+        log_pure_gold[name] = log_pure_gold.get(name, 0.0) + get_pure_gold(log.qty, item_purities.get(log.item_code))
+
+    for op in operations:
+        weight = log_weight.get(op.operation_name)
+        op.pure_gold = flt(op.qty) * log_pure_gold[op.operation_name] / weight if weight else 0.0
+
+
+def sum_operations_by_department(operations):
+    totals = {}
+    for op in operations:
+        total = totals.setdefault(
+            op.department,
+            frappe._dict(department=op.department, operations=0, qty=0.0, pure_gold=0.0),
+        )
+        total.operations += 1
+        total.qty += flt(op.qty)
+        total.pure_gold += flt(op.pure_gold)
+    return list(totals.values())
+
+
+def summarise_balances(balances, finished, warehouse_map, with_pure_gold):
     """Accumulate ledger balances and finished pieces into
     {(group, key, stock_key): {qty, pure_gold, pieces, fg_weight, fg_pure_gold, label}}.
     Finished pieces' BOM weight is kept in fg_* and never added to qty."""
     buckets = {}
+    item_purities = get_item_purities(row.item_code for row in balances) if with_pure_gold else {}
 
     def bucket_for(warehouse):
         info = warehouse_map.get(warehouse)
@@ -533,8 +656,8 @@ def summarise_balances(balances, finished, warehouse_map, is_metal):
         if bucket is None:
             continue
         bucket["qty"] += flt(row.qty)
-        if is_metal:
-            bucket["pure_gold"] += get_pure_gold_from_item_code(row.item_code, row.qty)
+        if with_pure_gold:
+            bucket["pure_gold"] += get_pure_gold(row.qty, item_purities.get(row.item_code))
 
     for row in finished:
         bucket = bucket_for(row.warehouse)
@@ -610,7 +733,7 @@ def blank_if_zero(value):
 def get_data(filters):
     company = filters.company
     raw_material_type = filters.raw_material_type
-    is_metal = raw_material_type == "Metal"
+    with_pure_gold = raw_material_type in PURE_GOLD_TYPES
     as_on_date = getdate(filters.get("as_on_date")) if filters.get("as_on_date") else getdate()
 
     warehouse_map = get_warehouse_map(company, filters.get("branch"))
@@ -619,7 +742,7 @@ def get_data(filters):
     item_groups = get_existing_item_groups(raw_material_type)
     balances = get_ledger_balances(company, item_groups, as_on_date, warehouses=list(warehouse_map))
     finished = get_finished_goods(company, raw_material_type, warehouse_map)
-    buckets = summarise_balances(balances, finished, warehouse_map, is_metal)
+    buckets = summarise_balances(balances, finished, warehouse_map, with_pure_gold)
 
     if raw_material_type in OPERATION_WEIGHT_FIELDS:
         apply_operation_stock(buckets, company, raw_material_type, filters, get_allowed_departments(filters))
@@ -669,7 +792,7 @@ def get_data(filters):
 
     # 2. Supplier / Job Work, 3. Unassigned
     for group, title in (
-        ("supplier", _("Supplier / Job Work")),
+        ("supplier", _("Supplier / Sub-Contracting")),
         ("unassigned", _("Unassigned Warehouses")),
     ):
         group_buckets = sorted(
@@ -718,7 +841,7 @@ def get_stock_details(group, key, stock_key, filters):
                 "Department IR Status": op.department_ir_status or "",
                 "Weight": flt(op.qty, 3),
             })
-            if raw_material_type == "Metal":
+            if raw_material_type in PURE_GOLD_TYPES:
                 row["Pure Gold Weight"] = flt(op.pure_gold, 3)
             rows.append(row)
         return rows
@@ -735,7 +858,8 @@ def get_stock_details(group, key, stock_key, filters):
 
     pieces = get_finished_goods(company, raw_material_type, selected, serial_detail=True)
 
-    is_metal = raw_material_type == "Metal"
+    with_pure_gold = raw_material_type in PURE_GOLD_TYPES
+    item_purities = get_item_purities(b.item_code for b in balances) if with_pure_gold else {}
     show_employee = group == "department" and stock_key in ("employee_wip", "employee_msl")
 
     def detail_row(warehouse, item_code, serial_no, qty, pure_gold):
@@ -747,12 +871,12 @@ def get_stock_details(group, key, stock_key, filters):
         if pieces:
             row["Serial No"] = serial_no
         row["Weight"] = flt(qty, 3)
-        if is_metal:
+        if with_pure_gold:
             row["Pure Gold Weight"] = flt(pure_gold, 3)
         return row
 
     rows = [
-        detail_row(b.warehouse, b.item_code, "", b.qty, get_pure_gold_from_item_code(b.item_code, b.qty))
+        detail_row(b.warehouse, b.item_code, "", b.qty, get_pure_gold(b.qty, item_purities.get(b.item_code)))
         for b in sorted(balances, key=lambda r: (r.warehouse, -flt(r.qty)))
     ]
     rows += [detail_row(p.warehouse, p.item_code, p.serial_no, p.qty, p.pure_gold) for p in pieces]
@@ -803,7 +927,7 @@ def get_summary_comparison(filters):
             and info.group == "department" and info.stock_key == stock_key
         )
         operations_qty = (
-            sum(flt(r.qty) for r in get_operation_stock(company, raw_material_type, frappe._dict(), stock_key))
+            sum(flt(r.qty) for r in get_operation_stock(company, raw_material_type, frappe._dict(), stock_key, with_pure_gold=False))
             if uses_operations else ledger_qty
         )
         operation_lines[stock_key] = {"ledger_qty": ledger_qty, "operations_qty": operations_qty}

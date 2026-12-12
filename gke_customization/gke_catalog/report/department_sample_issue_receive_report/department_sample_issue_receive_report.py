@@ -28,11 +28,11 @@ def get_columns():
         {"label": _("Transporter"), "fieldname": "transporter", "fieldtype": "Data", "width": 100},
         {"label": _("Issue Confirm"), "fieldname": "issue_confirm", "fieldtype": "Data", "width": 100},
         {"label": _("Receive Confirm"), "fieldname": "receive_confirm", "fieldtype": "Data", "width": 110},
-        {"label": _("Jangad Lock Date"), "fieldname": "jangad_lock_date", "fieldtype": "Data", "width": 130},
-        {"label": _("Jangad Lock Time"), "fieldname": "jangad_lock_time", "fieldtype": "Data", "width": 130},
-        {"label": _("Jangad Lock"), "fieldname": "jangad_lock", "fieldtype": "Data", "width": 100},
+        # {"label": _("Jangad Lock Date"), "fieldname": "jangad_lock_date", "fieldtype": "Data", "width": 130},
+        # {"label": _("Jangad Lock Time"), "fieldname": "jangad_lock_time", "fieldtype": "Data", "width": 130},
+        # {"label": _("Jangad Lock"), "fieldname": "jangad_lock", "fieldtype": "Data", "width": 100},
         {"label": _("Item Code"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 130},
-        {"label": _("Sample No"), "fieldname": "sample_no", "fieldtype": "Data", "width": 120},
+        # {"label": _("Sample No"), "fieldname": "sample_no", "fieldtype": "Data", "width": 120},
         {"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 120},
         {"label": _("Gross Wt"), "fieldname": "gross_wt", "fieldtype": "Float", "width": 100},
         {"label": _("Pcs"), "fieldname": "pcs", "fieldtype": "Int", "width": 80},
@@ -53,7 +53,7 @@ def get_data(filters):
         conditions.append("dir.company = %(company)s")
         query_filters["company"] = filters.get("company")
 
-    if filters.get("branch"):
+    if filters.get("branch") and frappe.db.has_column("Department IR", "branch"):
         conditions.append("dir.branch = %(branch)s")
         query_filters["branch"] = filters.get("branch")
 
@@ -201,7 +201,10 @@ def get_data(filters):
             mwo.item_category AS category,
             diro.gross_wt,
             diro.diamond_pcs AS pcs,
-            dir.workflow_state AS status,
+            CASE
+                WHEN dir.type = 'Issue' THEN 'Issued'
+                WHEN dir.type = 'Receive' THEN 'Received'
+            END AS status,
             /* Issue Employee */
             CASE
                 WHEN dir.type = 'Issue' THEN issue_user.full_name
