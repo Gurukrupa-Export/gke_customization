@@ -6,67 +6,48 @@ from frappe import _
 
 DEPARTMENT_OVERRIDE_ROLES = {"System Manager", "Administrator"}
 
+# Same expressions the report displays, so filters and columns always agree.
+FROM_DEPARTMENT_EXPR = """COALESCE(
+    (SELECT department FROM `tabWarehouse` WHERE name = sed.s_warehouse),
+    se.department
+)"""
+TO_DEPARTMENT_EXPR = """COALESCE(
+    se.to_department,
+    (SELECT department FROM `tabWarehouse` WHERE name = sed.t_warehouse)
+)"""
+
+
 def execute(filters=None):
     filters = filters or {}
-    enforce_department_restriction(filters)
+    apply_user_restriction(filters)
     columns = get_columns()
     raw_data = get_raw_data(filters)
     data = group_by_stock_entry(raw_data)
     return columns, data
 
-def enforce_department_restriction(filters):
-    """Restrict department filters to the user's own department unless they hold an
-    override role. Which field(s) get restricted depends on 'status':
-      - Received: to_department must be the user's own department
-      - Transit: if another department is picked in from_department or to_department, the
-        other side is forced to the user's own department; with neither picked, either
-        side must be the user's own department
-    """
-    status = filters.get("status")
-    if not status:
-        frappe.throw(_("Status is mandatory"))
+
+def apply_user_restriction(filters):
+    """Non-override users only see rows where the from OR to department is their own
+    Employee department. Enforced here so it can't be bypassed from the browser."""
+    # Internal keys must never come from the client.
+    filters.pop("_force_empty", None)
+    filters.pop("user_department", None)
 
     if DEPARTMENT_OVERRIDE_ROLES & set(frappe.get_roles()):
         return
 
     department = get_employee_department(frappe.session.user)
     if not department:
-        # Restricted user with no resolvable department: show nothing rather than everything.
+        # No resolvable department: show nothing rather than everything.
         filters["_force_empty"] = 1
         return
 
-    if status == "Received":
-        filters["to_department"] = department
-    elif status == "Transit":
-        if filters.get("from_department") and filters.get("from_department") != department:
-            filters["to_department"] = department
-        elif filters.get("to_department") and filters.get("to_department") != department:
-            filters["from_department"] = department
-        else:
-            filters["transit_department"] = department
-    else:
-        frappe.throw(_("Invalid Status"))
+    filters["user_department"] = department
+
 
 def get_employee_department(user):
     return frappe.db.get_value("Employee", {"user_id": user}, "department")
 
-@frappe.whitelist()
-def get_user_department_filter(status=None):
-    """Used by the report's JS to prefill/lock department filters without requiring
-    the caller to have read permission on Employee (a plain Stock/report user usually won't)."""
-    can_change_department = bool(DEPARTMENT_OVERRIDE_ROLES & set(frappe.get_roles()))
-    if can_change_department:
-        return {"can_change_department": True, "department": None, "lock_field": None}
-
-    lock_field = None
-    if status == "Received":
-        lock_field = "to_department"
-
-    return {
-        "can_change_department": False,
-        "department": get_employee_department(frappe.session.user),
-        "lock_field": lock_field,
-    }
 
 def get_columns():
     return [
@@ -100,6 +81,13 @@ def get_columns():
             "align": "left"
         },
         {
+            "label": _("Items"),
+            "fieldname": "items",
+            "fieldtype": "Int",
+            "width": 70,
+            "align": "right"
+        },
+        {
             "label": _("Status"),
             "fieldname": "status",
             "fieldtype": "Data",
@@ -130,10 +118,24 @@ def get_columns():
             "align": "right"
         },
         {
+            "label": _("Entry Total Qty"),
+            "fieldname": "entry_qty",
+            "fieldtype": "Float",
+            "width": 120,
+            "align": "right"
+        },
+        {
             "label": _("Pcs"),
             "fieldname": "pcs",
             "fieldtype": "Int",
             "width": 80,
+            "align": "right"
+        },
+        {
+            "label": _("Entry Total Pcs"),
+            "fieldname": "entry_pcs",
+            "fieldtype": "Int",
+            "width": 120,
             "align": "right"
         },
         {
@@ -144,6 +146,7 @@ def get_columns():
             "hidden": 1
         }
     ]
+
 
 def get_raw_data(filters):
     conditions = get_conditions(filters)
@@ -193,40 +196,46 @@ def get_raw_data(filters):
 
     return frappe.db.sql(query, filters, as_dict=1)
 
+
 def group_by_stock_entry(raw_data):
     result = []
     stock_entries = {}
-    
+
     for row in raw_data:
         se_id = row['stock_entry_id']
-        
+
         if se_id not in stock_entries:
             stock_entries[se_id] = []
         stock_entries[se_id].append(row)
-    
-    # FIXED SORTING: Date descending first, then quantity
+
+    # Date descending first, then quantity
     sorted_entries = sorted(
-        stock_entries.items(), 
-        key=lambda x: (x[1][0]['date'], sum(float(item['qty'] or 0) for item in x[1])), 
+        stock_entries.items(),
+        key=lambda x: (x[1][0]['date'], sum(float(item['qty'] or 0) for item in x[1])),
         reverse=True
     )
-    
+
     for se_id, items in sorted_entries:
         first_item = items[0]
-        
+
         entry_total_qty = sum(float(item['qty'] or 0) for item in items)
         entry_total_pcs = sum(float(item['pcs'] or 0) for item in items)
-        
+
         result.append({
             'date': '',
             'stock_entry_id': f"{se_id}",
             'from_department': '',
-            'to_department': f"<b>({len(items)} items)</b>",
+            'to_department': '',
+            'items': len(items),
             'status': '',
             'manufacturer': first_item['manufacturer'] if first_item['manufacturer'] else '',
             'item_code': '',
-            'qty': entry_total_qty,
-            'pcs': entry_total_pcs,
+            # Subtotals live in their own columns so Frappe's standard total row
+            # (which sums qty/pcs) counts each item only once.
+            'qty': None,
+            'pcs': None,
+            'entry_qty': entry_total_qty,
+            'entry_pcs': entry_total_pcs,
             'indent': 0
         })
 
@@ -235,8 +244,9 @@ def group_by_stock_entry(raw_data):
             item['stock_entry_id'] = ''
             item['manufacturer'] = ''
             result.append(item)
-    
+
     return result
+
 
 def get_conditions(filters):
     conditions = []
@@ -244,18 +254,13 @@ def get_conditions(filters):
     if filters.get("_force_empty"):
         return "AND 1=0"
 
-    # if filters.get("company"):
-    #     conditions.append("AND se.company = %(company)s")
-    
-    # if filters.get("branch"):
-    #     conditions.append("AND se.branch = %(branch)s")
-    
     if filters.get("from_date"):
         conditions.append("AND se.posting_date >= %(from_date)s")
-    
+
     if filters.get("to_date"):
         conditions.append("AND se.posting_date <= %(to_date)s")
-    
+
+    # Status is optional: blank adds no condition, so Transit and Received both show.
     if filters.get("status"):
         if filters.get("status") == "Transit":
             conditions.append("""AND NOT EXISTS (
@@ -269,27 +274,25 @@ def get_conditions(filters):
                 WHERE (se2.outgoing_stock_entry = se.name OR se2.repack_entry = se.name)
                 AND se2.docstatus = 1
             )""")
-    
+
     if filters.get("manufacturer"):
         conditions.append("AND se.manufacturer = %(manufacturer)s")
-    
-    if "from_department" in filters:
-        if filters.get("from_department"):
-            conditions.append("AND EXISTS (SELECT 1 FROM `tabWarehouse` WHERE name = sed.s_warehouse AND department = %(from_department)s)")
-        else:
-            # Restricted user with no resolvable department: show nothing rather than everything.
-            conditions.append("AND 1=0")
-    
-    if filters.get("to_department"):
-        conditions.append("AND EXISTS (SELECT 1 FROM `tabWarehouse` WHERE name = sed.t_warehouse AND department = %(to_department)s)")
 
-    if filters.get("transit_department"):
-        conditions.append("""AND (
-            COALESCE((SELECT department FROM `tabWarehouse` WHERE name = sed.s_warehouse), se.department) = %(transit_department)s
-            OR COALESCE(se.to_department, (SELECT department FROM `tabWarehouse` WHERE name = sed.t_warehouse)) = %(transit_department)s
+    # Mandatory for non-override users: from OR to must be the user's own department.
+    if filters.get("user_department"):
+        conditions.append(f"""AND (
+            {FROM_DEPARTMENT_EXPR} = %(user_department)s
+            OR {TO_DEPARTMENT_EXPR} = %(user_department)s
         )""")
+
+    # Optional extra narrowing.
+    if filters.get("from_department"):
+        conditions.append(f"AND {FROM_DEPARTMENT_EXPR} = %(from_department)s")
+
+    if filters.get("to_department"):
+        conditions.append(f"AND {TO_DEPARTMENT_EXPR} = %(to_department)s")
 
     if filters.get("raw_material"):
         conditions.append("AND sed.item_code = %(raw_material)s")
-    
+
     return " ".join(conditions) if conditions else ""
