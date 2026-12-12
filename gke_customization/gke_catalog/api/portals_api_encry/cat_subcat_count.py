@@ -5,12 +5,61 @@ from gke_customization.gke_catalog.api.wishlist_download import get_method
 
 from gke_customization.gke_catalog.api.encryption_response import SecureJSON
 
+#mansi 05-12-2026 start
+def hide_child_cond(ti="ti", tci=None):
+   
+    mci_join = f"""
+            INNER JOIN `tabCataloge Item Details` mci
+                ON mci.item_code = sx.parent
+                AND mci.parent = {tci}.parent""" if tci else ""
+    mci2_join = f"""
+            INNER JOIN `tabCataloge Item Details` mci2
+                ON mci2.item_code = sx2.parent
+                AND mci2.parent = {tci}.parent""" if tci else ""
+
+    return f"""
+        AND NOT EXISTS (
+            SELECT 1
+            FROM `tabSimilar Item Table` sx
+            INNER JOIN `tabItem` pi ON pi.name = sx.parent
+                AND pi.disabled = 0
+                AND IFNULL(pi.item_group, '') != 'Design DNU'
+            INNER JOIN `tabItem Default` pidf ON pidf.parent = pi.item_name
+                AND pidf.company = 'Gurukrupa Export Private Limited'
+            INNER JOIN `tabBOM` pb ON pb.item = pi.item_code
+                AND pb.bom_type = 'Finish Goods'
+                AND pb.is_active = 1
+            {mci_join}
+            WHERE sx.parenttype = 'Item'
+              AND sx.item_code = {ti}.name
+              AND sx.parent != sx.item_code
+        )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM `tabSet Item Table` sx2
+            INNER JOIN `tabItem` pi2 ON pi2.name = sx2.parent
+                AND pi2.disabled = 0
+                AND IFNULL(pi2.item_group, '') != 'Design DNU'
+            INNER JOIN `tabItem Default` pidf2 ON pidf2.parent = pi2.item_name
+                AND pidf2.company = 'Gurukrupa Export Private Limited'
+            INNER JOIN `tabBOM` sp ON sp.item = pi2.item_code
+                AND sp.bom_type = 'Finish Goods'
+                AND sp.is_active = 1
+            {mci2_join}
+            WHERE sx2.parenttype = 'Item'
+              AND sx2.item_code = {ti}.name
+              AND sx2.parent != sx2.item_code
+        )
+    """
+#mannsi 05-12-2026 end
+
 @frappe.whitelist()
 def category_count(user_type, customer=None):
+    
     try:
         if user_type == "Customer":
         
-            sql_query = """
+            sql_query = f""" #mansi 05-12-2026
                 SELECT 
                     ti.item_category,
                     
@@ -29,15 +78,25 @@ def category_count(user_type, customer=None):
                     
                 INNER JOIN `tabItem` AS ti
                     ON ti.name = tci.item_code
-                
+            #mansi 05-12-2026 start
+                    AND ti.disabled = 0
+                    AND IFNULL(ti.item_group, '') != 'Design DNU'
+                    
+                INNER JOIN `tabItem Default` AS idf
+                    ON idf.parent = ti.item_name
+                    AND idf.company = 'Gurukrupa Export Private Limited'
+            #mansi 05-12-2026 end
+                                
                 INNER JOIN `tabAttribute Value` AS tav
                     ON ti.item_category = tav.name
                     AND tav.is_category = 1
                     
+    
                 INNER JOIN `tabBOM` AS bom
                     ON ti.name = bom.item
                     AND bom.is_active = 1
                     AND bom.bom_type = 'Finish Goods'
+                    AND IFNULL(bom.metal_type, '') != ''  #mansi 05-12-2026
                     
                 WHERE 
                     ti.item_category IS NOT NULL
@@ -45,6 +104,7 @@ def category_count(user_type, customer=None):
                         SELECT 1 FROM `tabSerial No` AS sn0
                         WHERE sn0.item_code = ti.item_code
                     )
+                   {hide_child_cond("ti", "tci")} #mansi 05-12-2026
                 
                 GROUP BY
                     ti.item_category
@@ -56,7 +116,7 @@ def category_count(user_type, customer=None):
                 "customer":customer
             }
         else:
-            sql_query = """
+            sql_query = f""" #mansi 05-12-2026
                 SELECT 
                     item.item_category,
                     COUNT(DISTINCT IFNULL(item.variant_of, item.item_code)) AS item_count
@@ -76,11 +136,14 @@ def category_count(user_type, customer=None):
                         SELECT 1 FROM `tabBOM` AS bom
                         WHERE bom.item = item.item_code
                         AND bom.is_active = 1
+                        AND bom.bom_type = 'Finish Goods' #mansi 05-12-2026
+                        AND IFNULL(bom.metal_type, '') != '' #mansi 05-12-2026
                     )
                     AND EXISTS(
                         SELECT 1 FROM `tabSerial No` AS sn0
                         WHERE sn0.item_code = item.item_code
                     )
+                    {hide_child_cond("item")} #mansi 05-12-2026
                 GROUP BY item.item_category
                 ORDER BY item.item_category
             """
@@ -125,13 +188,20 @@ def subcategory_count(categoryName, user_type, customer=None):
 
         # ── FROM + WHERE: exact like category_count  ────────────────────
         if is_customer:
-            base_sql = """
+            base_sql = f""" #mansi 05-12-2026
                 FROM `tabCataloge Item Details` AS tci
                 INNER JOIN `tabCataloge Master` AS tcm
                     ON tcm.name = tci.parent
                     AND tcm.customer = %(customer)s
                 INNER JOIN `tabItem` AS ti
                     ON ti.name = tci.item_code
+            #mansi 05-12-2026 start
+                    AND ti.disabled = 0
+                    AND IFNULL(ti.item_group, '') != 'Design DNU'
+                INNER JOIN `tabItem Default` AS idf
+                    ON idf.parent = ti.item_name
+                    AND idf.company = 'Gurukrupa Export Private Limited'
+            #mansi 05-12-2026
                 INNER JOIN `tabAttribute Value` AS tavc
                     ON tavc.name = ti.item_category
                     AND tavc.is_category = 1
@@ -139,6 +209,7 @@ def subcategory_count(categoryName, user_type, customer=None):
                     ON bom.item = ti.name
                     AND bom.is_active = 1
                     AND bom.bom_type = 'Finish Goods'
+                    AND IFNULL(bom.metal_type, '') != ''  #mansi 05-12-2026
                 LEFT JOIN `tabAttribute Value` AS tav
                     ON tav.name = ti.item_subcategory
                     AND tav.is_subcategory = 1
@@ -148,16 +219,19 @@ def subcategory_count(categoryName, user_type, customer=None):
                         SELECT 1 FROM `tabSerial No` AS sn0
                         WHERE sn0.item_code = ti.name
                     )
+                     {hide_child_cond("ti", "tci")} #mansi 05-12-2026
             """
         else:
-            base_sql = """
+            base_sql = f""" #mansi 05-12-2026
                 FROM `tabItem` AS ti
                 INNER JOIN `tabAttribute Value` AS tavc
                     ON tavc.name = ti.item_category
                     AND tavc.is_category = 1
                 INNER JOIN `tabItem Default` AS idf
-                    ON idf.parent = ti.name
+                #mansi 05-12-2026 start
+                    ON idf.parent = ti.item_name
                     AND idf.company = 'Gurukrupa Export Private Limited'
+                #mansi 05-12-2026
                 LEFT JOIN `tabAttribute Value` AS tav
                     ON tav.name = ti.item_subcategory
                     AND tav.is_subcategory = 1
@@ -169,11 +243,14 @@ def subcategory_count(categoryName, user_type, customer=None):
                         SELECT 1 FROM `tabBOM` AS bom
                         WHERE bom.item = ti.name
                         AND bom.is_active = 1
+                        AND bom.bom_type = 'Finish Goods' #mansi 05-12-2026
+                        AND IFNULL(bom.metal_type, '') != '' #mansi 05-12-2026
                     )
                     AND EXISTS (
                         SELECT 1 FROM `tabSerial No` AS sn0
                         WHERE sn0.item_code = ti.name
                     )
+                     
             """
 
         values = {"customer": customer, "cat": categoryName}
