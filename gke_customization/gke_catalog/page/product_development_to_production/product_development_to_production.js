@@ -159,6 +159,7 @@ class PdtpDashboard {
 		this.$category = this.$('[data-field="category-table"]');
 		this.$customer = this.$('[data-field="customer-list"]');
 		this.$clear_filters = this.$('[data-field="clear-filters-btn"]');
+		this.$no_sketch_toggle = this.$('[data-field="no-sketch-toggle"]');
 
 		this.$extra_filters = {};
 		Object.keys(PDTP_EXTRA_FILTER_FIELDS).forEach((key) => {
@@ -190,6 +191,18 @@ class PdtpDashboard {
 		// A dropdown pick is already a complete, deliberate choice (unlike a
 		// half-typed text filter), so it can reload immediately on change.
 		this.$extra_filters.setting_type.on('change', () => this.load());
+
+		// Switch the whole dashboard (and its drill-downs) between everything
+		// and only CAD Orders that have no Sketch Order.
+		this.no_sketch_only = false;
+		this.$no_sketch_toggle.on('click', () => {
+			this.no_sketch_only = !this.no_sketch_only;
+			this.$no_sketch_toggle
+				.toggleClass('is-active', this.no_sketch_only)
+				.attr('aria-pressed', this.no_sketch_only ? 'true' : 'false')
+				.attr('aria-checked', this.no_sketch_only ? 'true' : 'false');
+			this.load();
+		});
 
 		this.$clear_filters.on('click', () => {
 			Object.values(this.$extra_filters).forEach(($el) => $el.val(''));
@@ -254,6 +267,8 @@ class PdtpDashboard {
 			if (value) this.filters[key] = value;
 		});
 
+		if (this.no_sketch_only) this.filters.no_sketch_only = 1;
+
 		if (!this.filters.from_date || !this.filters.to_date) {
 			frappe.msgprint(__('Please pick both a From Date and a To Date.'));
 			return;
@@ -271,6 +286,7 @@ class PdtpDashboard {
 		this.$load.prop('disabled', true);
 		this.$refresh.prop('disabled', true);
 		Object.values(this.$extra_filters).forEach(($el) => $el.prop('disabled', true));
+		this.$no_sketch_toggle.prop('disabled', true);
 
 		this.call('get_dashboard_payload', { filters: this.filters })
 			.then((data) => {
@@ -304,6 +320,7 @@ class PdtpDashboard {
 				this.$load.prop('disabled', false);
 				this.$refresh.prop('disabled', false);
 				Object.values(this.$extra_filters).forEach(($el) => $el.prop('disabled', false));
+				this.$no_sketch_toggle.prop('disabled', false);
 			});
 	}
 
@@ -429,6 +446,12 @@ class PdtpDashboard {
 				pct: ratio.tag_vs_stylebio_pct,
 				color: 'var(--pdtp-green)',
 				label: `Design ID to Tag Ratio (${ratio.tagged}/${ratio.with_stylebio})`,
+			},
+			{
+				stage: 'cad_without_sketch_tagged',
+				pct: ratio.no_sketch_tag_pct,
+				color: 'var(--pdtp-blue)',
+				label: `CAD Without Sketch Order to Tag (${ratio.no_sketch_cads_tagged}/${ratio.no_sketch_cads})`,
 			},
 		];
 
@@ -680,6 +703,9 @@ class PdtpDashboard {
 							<td>${frappe.datetime.str_to_user(r.cad_order_date) || ''}</td>
 							<td>${frappe.datetime.str_to_user(r.entry_date) || ''}</td>
 							<td>${frappe.datetime.str_to_user(r.first_tag_date) || ''}</td>
+							<td>${this.tat_days(r.sketch_order_date, r.cad_order_date)}</td>
+							<td>${this.tat_days(r.cad_order_date, r.first_tag_date)}</td>
+							<td>${this.tat_days(r.sketch_order_date, r.first_tag_date)}</td>
 							<td title="${frappe.utils.escape_html(r.tag_nos || '')}">${frappe.utils.escape_html(this.truncate(r.tag_nos, 20))}</td>
 							<td>${r.total_sold || 0}</td>
 						</tr>`
@@ -702,6 +728,9 @@ class PdtpDashboard {
 				r.sketch_order_no, r.sketch_workflow_state, r.cad_order_no, r.cad_workflow_state, r.item_code,
 				r.stylebio, r.customer, r.erp_category, r.erp_setting, r.dia_wt, r.metal_wt,
 				d(r.sketch_order_date), d(r.cad_order_date), d(r.entry_date), d(r.first_tag_date),
+				this.tat_days(r.sketch_order_date, r.cad_order_date),
+				this.tat_days(r.cad_order_date, r.first_tag_date),
+				this.tat_days(r.sketch_order_date, r.first_tag_date),
 				r.tag_nos, r.total_sold || 0,
 			].map((v) => String(v == null ? '' : v).toLowerCase());
 			const row_vals = rows.map(col_values);
@@ -727,12 +756,15 @@ class PdtpDashboard {
 								<th>CAD Date</th>
 								<th>Catalog Date</th>
 								<th>First Tag</th>
+								<th>Sketch→CAD TAT (days)</th>
+								<th>CAD→Tag TAT (days)</th>
+								<th>Sketch→Tag TAT (days)</th>
 								<th>Tag No</th>
 								<th>Sold</th>
 							</tr>
 							<tr class="pdtp-dialog-filters">
 								<th></th>
-								${Array.from({ length: 17 }, (_, i) => `<th><input type="text" class="pdtp-col-filter" data-col="${i}" placeholder="${__('Filter')}" /></th>`).join('')}
+								${Array.from({ length: 20 }, (_, i) => `<th><input type="text" class="pdtp-col-filter" data-col="${i}" placeholder="${__('Filter')}" /></th>`).join('')}
 							</tr>
 						</thead>
 						<tbody>${body}</tbody>
@@ -783,6 +815,11 @@ class PdtpDashboard {
 		dialog.show();
 	}
 
+	// Days between two dates (blank if either is missing).
+	tat_days(start, end) {
+		return start && end ? frappe.datetime.get_diff(end, start) : '';
+	}
+
 	truncate(text, max_len) {
 		text = text || '';
 		return text.length > max_len ? `${text.slice(0, max_len)}…` : text;
@@ -805,6 +842,9 @@ class PdtpDashboard {
 			'CAD Date',
 			'Catalog Date',
 			'First Tag',
+			'Sketch→CAD TAT (days)',
+			'CAD→Tag TAT (days)',
+			'Sketch→Tag TAT (days)',
 			'Tag No',
 			'Sold',
 		];
@@ -826,6 +866,9 @@ class PdtpDashboard {
 				frappe.datetime.str_to_user(r.cad_order_date) || '',
 				frappe.datetime.str_to_user(r.entry_date) || '',
 				frappe.datetime.str_to_user(r.first_tag_date) || '',
+				this.tat_days(r.sketch_order_date, r.cad_order_date),
+				this.tat_days(r.cad_order_date, r.first_tag_date),
+				this.tat_days(r.sketch_order_date, r.first_tag_date),
 				r.tag_nos || '',
 				r.total_sold || 0,
 			])

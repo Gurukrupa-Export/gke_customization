@@ -65,6 +65,8 @@ FILTER_KEYS = (
 	"category",
 	"customer",
 	"branch",
+	"metal_type",
+	"created_by",  # Users filter: only drives the Items Created tile (Item.owner)
 	"assigned_to",
 )
 
@@ -110,12 +112,25 @@ def _fetch_rows(f):
 		# order_date is a Datetime: exclusive next-day bound keeps the whole to_date
 		cond.append("o.order_date < %(to_date)s")
 		params["to_date"] = add_days(getdate(f["to_date"]), 1)
+	# Metal Type: the order's design_id is an Item. Gold = that Item's Catalogue
+	# Image is a URL (http/https link, not an uploaded file); Silver = same test
+	# on its Silver Image. (%% is a literal % because params go through db.sql.)
+	metal_image_field = {"Gold": "custom_catalogue_image", "Silver": "custom_silver_image"}.get(
+		f.get("metal_type")
+	)
+	if metal_image_field:
+		cond.append(
+			"EXISTS (SELECT 1 FROM `tabItem` i WHERE i.name = o.design_id "
+			f"AND (i.{metal_image_field} LIKE 'http://%%' OR i.{metal_image_field} LIKE 'https://%%'))"
+		)
+	elif f.get("metal_type"):
+		cond.append("1 = 0")
 	extra = "".join(f" AND {c}" for c in cond)
 
 	rows = frappe.db.sql(
 		f"""
 		SELECT o.name, o.workflow_state, o.category, o.qty, o.order_type, o._assign,
-			o.bom, o.new_bom, cust.customer_name, {DUE_DATE_SQL} AS due_date
+			o.bom, o.new_bom, o.cad_order_form, cust.customer_name, {DUE_DATE_SQL} AS due_date
 		FROM `tabOrder` o
 		LEFT JOIN `tabCustomer` cust ON cust.name = o.customer_code
 		WHERE {SOURCE_SQL} AND o.docstatus != 2{extra}
@@ -349,6 +364,14 @@ def get_dashboard_data(**kw):
 			"no_bom": no_bom,
 			"total_amount": total_amount,
 		},
+		"order_forms": {
+			"count": len({r.cad_order_form for r in rows if r.cad_order_form}),
+			"orders": sum(1 for r in rows if r.cad_order_form),
+		},
+		"items": _item_counts(f),
+		# Order Notifications tile: orders (in the current filters) that have an Assigned To
+		"assigned_orders": sum(1 for r in rows if _assignees(r)),
+		"order_notifications": _notification_count(),
 		"generated_at": frappe.utils.now(),
 	}
 
@@ -356,17 +379,38 @@ def get_dashboard_data(**kw):
 @frappe.whitelist()
 def get_segment_orders(segment=None, **kw):
 	"""Names behind one displayed number: {"doctype": "Order"|"BOM", "names": [...]}."""
+	seg = frappe.parse_json(segment) if isinstance(segment, str) else (segment or {})
+	t = seg.get("type")
+	if t in ("item_no_order", "item_sketch_template", "items_created"):
+		# Item tiles don't depend on the Order rows: hand the List view its filters.
+		return {"doctype": "Item", "filters": _item_route_filters(t, kw)}
+	if t == "item_with_order":
+		# Items created from an order/sketch order. No single list filter can say
+		# "any of these links is set", so hand over names (capped).
+		cond, params = _item_date_cond(kw)
+		no_order = " AND ".join(f"IFNULL(i.{c}, '') = ''" for c in ITEM_LINK_FIELDS)
+		item_names = frappe.db.sql_list(
+			f"SELECT i.name FROM `tabItem` i WHERE NOT ({no_order}){cond} ORDER BY i.creation DESC LIMIT 5001",
+			params,
+		)
+		return {"doctype": "Item", "names": item_names[:5000], "truncated": len(item_names) > 5000}
+
 	f, rows, names = _context(kw)
 	only = f.get("assigned_to")
 	risk_of = _risk_fn(kw.get("due_soon_days", 2))
-	seg = frappe.parse_json(segment) if isinstance(segment, str) else (segment or {})
-	t = seg.get("type")
 
 	def orders(it):
 		return {"doctype": "Order", "names": sorted({r.name for r in it})}
 
 	if t == "total":
 		return orders(rows)
+	if t == "assigned_orders":
+		return orders(r for r in rows if _assignees(r))
+	if t == "order_form":
+		return {
+			"doctype": "Order Form",
+			"names": sorted({r.cad_order_form for r in rows if r.cad_order_form}),
+		}
 	if t == "status_bucket":
 		return orders(r for r in rows if _bucket(r.workflow_state) == seg.get("bucket"))
 	if t == "stock_split":
@@ -410,3 +454,133 @@ def get_segment_orders(segment=None, **kw):
 		return orders(r for r in rows if not bom_docs.get(_order_bom_name(r)))
 
 	return {"doctype": "Order", "names": []}
+
+# ---------------------------------------------------------------------------
+# Extra KPI tiles: Items created without an order / Sketch Order templates
+# (both on `Item`, date-filtered on Item.creation) and Order notifications.
+# ---------------------------------------------------------------------------
+
+# Item is "created from an order" if ANY of these links is set. An item with
+# none of them set was added manually (Item list / Add Item).
+ITEM_LINK_FIELDS = (
+	"custom_cad_order_id",
+	"custom_cad_order_form_id",
+	"custom_sketch_order_id",
+	"custom_sketch_order_form_id",
+	"custom_repair_order",
+	"custom_repair_order_form",
+	"order_form_id",
+)
+
+
+def _item_date_cond(f):
+	cond, params = "", {}
+	if f.get("from_date"):
+		cond += " AND i.creation >= %(from_date)s"
+		params["from_date"] = getdate(f["from_date"])
+	if f.get("to_date"):
+		cond += " AND i.creation < %(to_date)s"
+		params["to_date"] = add_days(getdate(f["to_date"]), 1)
+	return cond, params
+
+
+def _item_counts(f):
+	cond, params = _item_date_cond(f)
+	no_order = " AND ".join(f"IFNULL(i.{c}, '') = ''" for c in ITEM_LINK_FIELDS)
+	without_order = frappe.db.sql(
+		f"SELECT COUNT(*) FROM `tabItem` i WHERE {no_order}{cond}", params
+	)[0][0]
+	sketch_templates = frappe.db.sql(
+		f"""SELECT COUNT(*) FROM `tabItem` i
+		WHERE i.has_variants = 1 AND IFNULL(i.custom_sketch_order_id, '') != ''{cond}""",
+		params,
+	)[0][0]
+	with_order = frappe.db.sql(
+		f"SELECT COUNT(*) FROM `tabItem` i WHERE NOT ({no_order}){cond}", params
+	)[0][0]
+	return {
+		"without_order": without_order,
+		"with_order": with_order,
+		"sketch_templates": sketch_templates,
+		"created": _items_created(f),
+	}
+
+
+def _items_created(f):
+	"""Items created (Item.creation in the date range) by the selected user,
+	or by everyone when no user is selected."""
+	cond, params = _item_date_cond(f)
+	if f.get("created_by"):
+		cond += " AND i.owner = %(created_by)s"
+		params["created_by"] = f["created_by"]
+	return frappe.db.sql(f"SELECT COUNT(*) FROM `tabItem` i WHERE 1 = 1{cond}", params)[0][0]
+
+
+def _item_route_filters(kind, kw):
+	"""List-view filters (for frappe.route_options) matching the Item tiles."""
+	flt = {}
+	if kind == "item_no_order":
+		for c in ITEM_LINK_FIELDS:
+			flt[c] = ["is", "not set"]
+	elif kind == "items_created":
+		if kw.get("created_by"):
+			flt["owner"] = kw["created_by"]
+	else:
+		flt["has_variants"] = 1
+		flt["custom_sketch_order_id"] = ["is", "set"]
+	from_date, to_date = kw.get("from_date"), kw.get("to_date")
+	if from_date and to_date:
+		flt["creation"] = ["between", [str(getdate(from_date)), str(getdate(to_date))]]
+	elif from_date:
+		flt["creation"] = [">=", str(getdate(from_date))]
+	elif to_date:
+		flt["creation"] = ["<=", str(getdate(to_date))]
+	return flt
+
+
+def _notification_count():
+	return frappe.db.count(
+		"Notification Log",
+		filters={"for_user": frappe.session.user, "document_type": "Order", "read": 0},
+	)
+
+
+@frappe.whitelist()
+def get_order_notifications():
+	"""Unread Order notifications of the current user, grouped by type."""
+	rows = frappe.get_all(
+		"Notification Log",
+		filters={"for_user": frappe.session.user, "document_type": "Order", "read": 0},
+		fields=["name", "subject", "type", "document_name", "from_user", "creation"],
+		order_by="creation desc",
+		limit_page_length=500,
+	)
+	groups, order = {}, []
+	for row in rows:
+		key = row.type or _("Other")
+		if key not in groups:
+			groups[key] = []
+			order.append(key)
+		groups[key].append(row)
+	return {
+		"count": _notification_count(),
+		"shown": len(rows),
+		"categories": [{"type": key, "items": groups[key]} for key in order],
+	}
+
+
+@frappe.whitelist()
+def mark_order_notification_read(name):
+	if frappe.db.get_value("Notification Log", name, "for_user") != frappe.session.user:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	frappe.db.set_value("Notification Log", name, "read", 1, update_modified=False)
+
+
+@frappe.whitelist()
+def mark_all_order_notifications_read():
+	frappe.db.set_value(
+		"Notification Log",
+		{"for_user": frappe.session.user, "document_type": "Order", "read": 0},
+		"read",
+		1,
+	)

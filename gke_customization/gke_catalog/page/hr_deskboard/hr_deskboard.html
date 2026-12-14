@@ -1,0 +1,548 @@
+<!--
+	HR Deskboard markup. Rendered by hr_deskboard.js with frappe.render_template("hr_deskboard", {...}).
+	Context: tabs, cards (Key KPIs), mp_cards (Manpower Planning), rec_cards (Recruitment), soon_tabs.
+	Styling lives in hr_deskboard.css. Avoid single quotes inside template tags.
+-->
+<div class="hrd-tabs">
+	{% for t in tabs %}
+	<div class="hrd-tab" data-tab="{{ t.key }}">{{ t.label }}</div>
+	{% endfor %}
+</div>
+
+<div class="hrd-filters row"></div>
+
+<!-- Tab 1: Key KPIs -->
+<div class="hrd-pane" data-pane="key_kpis">
+	<div class="hrd-grid">
+		{% for c in cards %}
+		<div class="hrd-card" data-key="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-key="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+</div>
+
+<!-- Tab 2: Manpower Planning -->
+<div class="hrd-pane" data-pane="manpower_planning" style="display:none">
+	<div class="hrd-mp-cards">
+		{% for c in mp_cards %}
+		<div class="hrd-card" data-mp-card="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-mp="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+	<div class="hrd-two">
+		<div class="hrd-box">
+			<div class="hrd-box-title">{{ __("Recruitment Status") }}</div>
+			<div class="hrd-donut-wrap hrd-donut-wrap--fixed">
+				<table class="hrd-legend" data-mp-legend></table>
+				<div class="hrd-donut-chart" data-mp-chart="recruitment"></div>
+			</div>
+		</div>
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Branch Wise Employees") }}</div><div data-mp-chart="branch"></div></div>
+	</div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	<div class="hrd-box"><div class="hrd-box-title">{{ __("Department Wise Employees") }}</div><div data-mp-chart="department"></div></div>
+	<div class="hrd-two">
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Grade-wise Active Employee") }}</div><div data-mp-chart="grade"></div></div>
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Cost Centre Wise Manpower") }}</div><div data-mp-chart="cost_centre"></div></div>
+	</div>
+	<div class="hrd-section">{{ __("Visual") }}</div>
+	<div class="hrd-box"><div class="hrd-box-title">{{ __("Manpower Pyramid") }}</div><div data-mp-pyramid></div></div>
+</div>
+
+<!-- Tab 3: Recruitment -->
+<div class="hrd-pane" data-pane="recruitment" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
+	<div class="hrd-mp-cards hrd-mp-cards--5">
+		{% for c in rec_cards %}
+		<div class="hrd-card" data-rec-card="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-rec="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+	<div class="hrd-box">
+		<div class="hrd-box-title">{{ __("Offer Acceptance Rate - SD") }}</div>
+		<div class="hrd-scroll">
+			<table class="table table-sm hrd-table">
+				<thead>
+					<tr>
+						<th>{{ __("Month") }}</th>
+						<th class="hrd-r">{{ __("Job Offered") }}</th>
+						<th class="hrd-r">{{ __("Job Accepted") }}</th>
+						<th class="hrd-r">{{ __("Percent Accepted") }}</th>
+					</tr>
+				</thead>
+				<tbody data-rec-offers></tbody>
+			</table>
+		</div>
+	</div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	<div class="hrd-box hrd-box--half">
+		<div class="hrd-box-title">{{ __("Recruitment Dashboard Report") }}</div>
+		<table class="table table-sm hrd-table">
+			<thead>
+				<tr><th>{{ __("Source") }}</th><th class="hrd-r">{{ __("CVs") }}</th></tr>
+			</thead>
+			<tbody data-rec-sources></tbody>
+		</table>
+	</div>
+</div>
+
+<!-- Tab 4: Attrition & Retention -->
+<div class="hrd-pane" data-pane="attrition_retention" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
+	<div class="hrd-mp-cards">
+		<div class="hrd-card" data-att-card="monthly_attrition"><div class="hrd-value" data-att="monthly_attrition">–</div><div class="hrd-label">{{ __("Monthly Attrition") }}</div></div>
+		<div class="hrd-card" data-att-card="critical"><div class="hrd-value" data-att="critical">–</div><div class="hrd-label">{{ __("Critical Position Attrition") }}</div></div>
+		<div class="hrd-card" data-att-card="involuntary"><div class="hrd-value" data-att="involuntary">–</div><div class="hrd-label">{{ __("Involuntary Attrition") }}</div></div>
+		<div class="hrd-card" data-att-card="voluntary"><div class="hrd-value" data-att="voluntary">–</div><div class="hrd-label">{{ __("Voluntary Attrition") }}</div></div>
+	</div>
+	<div class="hrd-two">
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Branch Attrition") }}</div>
+			<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="branch"></table><div class="hrd-donut-chart" data-att-chart="branch"></div></div></div>
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Department Attrition") }}</div>
+			<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="department"></table><div class="hrd-donut-chart" data-att-chart="department"></div></div></div>
+	</div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	<div class="hrd-box">
+		<div class="hrd-box-title">{{ __("Reports Attrition details") }}</div>
+		<table class="table table-sm hrd-table">
+			<thead><tr><th>{{ __("Reason") }}</th><th class="hrd-r">{{ __("Monthly Count") }}</th></tr></thead>
+			<tbody data-att-reasons></tbody>
+		</table>
+		<div class="hrd-pager"><span data-att-pageinfo></span>
+			<button class="btn btn-xs btn-default" data-att-prev>&lsaquo;</button>
+			<button class="btn btn-xs btn-default" data-att-next>&rsaquo;</button></div>
+	</div>
+</div>
+
+<!-- Tab 5: Attendance & Discipline -->
+<div class="hrd-pane" data-pane="attendance_discipline" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
+	<div class="hrd-mp-cards hrd-mp-cards--5">
+		{% for c in att_cards %}
+		<div class="hrd-card" data-adc-card="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-adc="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	<div class="hrd-two">
+		{% for r in att_reports %}
+		<div class="hrd-box" data-adc-report="{{ r.key }}">
+			<div class="hrd-box-title">{{ r.title }}</div>
+			<table class="table table-sm hrd-table"><thead></thead><tbody></tbody></table>
+			<div class="hrd-pager"><span data-pageinfo></span>
+				<button class="btn btn-xs btn-default" data-pg-prev>&lsaquo;</button>
+				<button class="btn btn-xs btn-default" data-pg-next>&rsaquo;</button></div>
+		</div>
+		{% endfor %}
+	</div>
+	<div class="hrd-section">{{ __("ALERT") }}</div>
+	<div class="hrd-box" data-adc-report="red_flag">
+		<div class="hrd-box-title">{{ __("Red Flag Employees") }}</div>
+		<table class="table table-sm hrd-table"><thead></thead><tbody></tbody></table>
+		<div class="hrd-pager"><span data-pageinfo></span>
+			<button class="btn btn-xs btn-default" data-pg-prev>&lsaquo;</button>
+			<button class="btn btn-xs btn-default" data-pg-next>&rsaquo;</button></div>
+	</div>
+</div>
+
+<!-- Tab 6: Leave Management -->
+<div class="hrd-pane" data-pane="leave_management" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
+	<div class="hrd-mp-cards hrd-mp-cards--3">
+		<div class="hrd-card" data-lv-card="leave_balance"><div class="hrd-value" data-lv="leave_balance">–</div><div class="hrd-label">{{ __("Leave Balance") }}</div></div>
+		<div class="hrd-card" data-lv-card="encashment"><div class="hrd-value" data-lv="encashment">–</div><div class="hrd-label">{{ __("Leave Encashment Liability") }}</div></div>
+		<div class="hrd-card" data-lv-card="trend"><div class="hrd-value" data-lv="trend">–</div><div class="hrd-label">{{ __("Leave Trend") }}</div></div>
+	</div>
+	<div class="hrd-box hrd-box--half">
+		<div class="hrd-box-title">{{ __("Leave Utilization") }}</div>
+		<div class="hrd-scroll"><table class="table table-sm hrd-table"><thead></thead><tbody data-lv-util></tbody></table></div>
+	</div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	{% for r in lv_reports %}
+	<div class="hrd-box" data-adc-report="{{ r.key }}">
+		<div class="hrd-box-title">{{ r.title }}</div>
+		<div class="hrd-scroll"><table class="table table-sm hrd-table"><thead></thead><tbody></tbody></table></div>
+		<div class="hrd-pager"><span data-pageinfo></span>
+			<button class="btn btn-xs btn-default" data-pg-prev>&lsaquo;</button>
+			<button class="btn btn-xs btn-default" data-pg-next>&rsaquo;</button></div>
+	</div>
+	{% endfor %}
+</div>
+
+<!-- Tab 7: Payroll Cost -->
+<div class="hrd-pane" data-pane="payroll_cost" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
+	<div class="hrd-mp-cards hrd-mp-cards--3">
+		{% for c in pay_cards %}
+		<div class="hrd-card" data-pay-card="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-pay="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+		<div class="hrd-card hrd-card--chart" data-pay-chart-card>
+			<div class="hrd-na-title">{{ __("Branch Wise Salary Cost") }}</div>
+			<div data-pay-chart="branch"></div>
+		</div>
+	</div>
+	<div class="hrd-box"><div class="hrd-box-title">{{ __("Department Wise Salary Cost") }}</div><div data-pay-chart="department"></div></div>
+	<div class="hrd-section">{{ __("Reports") }}</div>
+	<div class="hrd-two">
+		<div class="hrd-box"><div class="hrd-box-title">{{ __("Salary Trend") }}</div><div data-pay-chart="trend"></div></div>
+		<div class="hrd-box" data-adc-report="cost_per_employee">
+			<div class="hrd-box-title">{{ __("Cost Per Employee") }}</div>
+			<table class="table table-sm hrd-table"><thead></thead><tbody></tbody></table>
+			<div class="hrd-pager"><span data-pageinfo></span>
+				<button class="btn btn-xs btn-default" data-pg-prev>&lsaquo;</button>
+				<button class="btn btn-xs btn-default" data-pg-next>&rsaquo;</button></div>
+		</div>
+		<div class="hrd-box" data-adc-report="cost_per_department">
+			<div class="hrd-box-title">{{ __("Cost Per Department") }}</div>
+			<table class="table table-sm hrd-table"><thead></thead><tbody></tbody></table>
+			<div class="hrd-pager"><span data-pageinfo></span>
+				<button class="btn btn-xs btn-default" data-pg-prev>&lsaquo;</button>
+				<button class="btn btn-xs btn-default" data-pg-next>&rsaquo;</button></div>
+		</div>
+	</div>
+</div>
+
+<!-- Tab 8: HR Compliance -->
+<div class="hrd-pane" data-pane="hr_compliance" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("Statutory Totals") }}</div>
+	<div class="hrd-mp-cards">
+		{% for c in cmp_cards %}
+		<div class="hrd-card" data-cmp-card="{{ c.key }}" title="{{ __("Click to view details") }}">
+			<div class="hrd-value" data-cmp="{{ c.key }}">–</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+</div>
+
+<!-- Tab 9: Branch HR -->
+<div class="hrd-pane" data-pane="branch_hr" style="display:none">
+	<div class="hrd-section hrd-section--first">{{ __("Reports") }}</div>
+	<div class="hrd-box">
+		<div class="hrd-box-title">{{ __("Branch HR Report") }}</div>
+		<div class="hrd-scroll"><table class="table table-sm hrd-table">
+			<thead><tr><th>{{ __("Branch") }}</th><th class="hrd-r">{{ __("Head Count (Active)") }}</th><th class="hrd-r">{{ __("Attrition") }}</th><th class="hrd-r">{{ __("Attendance") }}</th><th class="hrd-r">{{ __("Productivity") }}</th></tr></thead>
+			<tbody data-bhr-rows></tbody>
+		</table></div>
+	</div>
+</div>
+
+<div class="hrd-pane" data-pane="employee_lifecycle_dashboard" style="display:none">
+	<style>
+		.elc-box {
+			background: #fff;
+			border: 1px solid #d1d5db;
+			border-radius: 12px;
+			padding: 18px 22px;
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+		}
+		.elc-sec-title {
+			font-size: 11px;
+			font-weight: 700;
+			color: #111827;
+			letter-spacing: 0.5px;
+			text-transform: uppercase;
+			padding-bottom: 10px;
+			margin-bottom: 14px;
+			border-bottom: 1px solid #e5e7eb;
+		}
+		.elc-tl-wrap {
+			position: relative;
+			padding-left: 28px;
+		}
+		.elc-tl-wrap::before {
+			content: "";
+			position: absolute;
+			left: 6px;
+			top: 22px;
+			bottom: 22px;
+			width: 2px;
+			background: #1f2937;
+		}
+		.elc-tl-item {
+			position: relative;
+			margin-bottom: 12px;
+		}
+		.elc-tl-item:last-child {
+			margin-bottom: 0;
+		}
+		.elc-tl-dot {
+			position: absolute;
+			left: -27px;
+			top: 20px;
+			width: 12px;
+			height: 12px;
+			border-radius: 50%;
+			border: 2px solid #fff;
+			box-shadow: 0 0 0 1.5px #1f2937;
+		}
+		.elc-tl-card {
+			border: 1px solid #d1d5db;
+			border-radius: 8px;
+			padding: 12px 16px;
+			background: #fff;
+		}
+		.elc-tl-card.pending {
+			background: #f9fafb;
+			opacity: 0.72;
+		}
+		.elc-tl-top {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			margin-bottom: 4px;
+		}
+		.elc-tl-title {
+			font-size: 11px;
+			font-weight: 700;
+			letter-spacing: 0.4px;
+			text-transform: uppercase;
+		}
+		.elc-tl-date {
+			font-size: 11px;
+			color: #6b7280;
+		}
+		.elc-tl-desc {
+			font-size: 12px;
+			color: #111827;
+		}
+	</style>
+
+
+	<div class="hrd-elc-content" style="display:none">
+		<div class="elc-box">
+			<div class="elc-sec-title">{{ __("CAREER TIMELINE") }}</div>
+			<div class="elc-tl-wrap" data-elc-timeline></div>
+		</div>
+	</div>
+</div>
+
+<div class="hrd-pane" data-pane="diamond_industry_dashboard" style="display:none">
+	<!-- Top Summary Cards Grid -->
+	<div class="hrd-grid">
+		{% for c in dia_cards %}
+		<div class="hrd-card hrd-click" data-dia-card="{{ c.key }}">
+			<div class="hrd-value" data-dia="{{ c.key }}">0</div>
+			<div class="hrd-label">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+
+	<!-- 3-Part Skill Category Wise Tables -->
+	<div class="row" style="margin-top: 20px;">
+		<!-- 1. Skilled -->
+		<div class="col-md-4">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Skilled Strength") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Skill Category") }}</th>
+							<th class="text-right">{{ __("Count") }}</th>
+						</tr>
+					</thead>
+					<tbody data-dia-table="skilled_wise"></tbody>
+				</table>
+			</div>
+		</div>
+
+		<!-- 2. Semi-Skilled -->
+		<div class="col-md-4">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Semi-Skilled Strength") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Skill Category") }}</th>
+							<th class="text-right">{{ __("Count") }}</th>
+						</tr>
+					</thead>
+					<tbody data-dia-table="semi_skilled_wise"></tbody>
+				</table>
+			</div>
+		</div>
+
+		<!-- 3. Unskilled -->
+		<div class="col-md-4">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Unskilled Strength") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Skill Category") }}</th>
+							<th class="text-right">{{ __("Count") }}</th>
+						</tr>
+					</thead>
+					<tbody data-dia-table="unskilled_wise"></tbody>
+				</table>
+			</div>
+		</div>
+	</div>
+
+	<!-- Level Wise Strength Table -->
+	<div class="row" style="margin-top: 20px;">
+		<div class="col-md-6">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Level Wise Strength") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Designation / Level") }}</th>
+							<th class="text-right">{{ __("Count") }}</th>
+						</tr>
+					</thead>
+					<tbody data-dia-table="level_wise"></tbody>
+				</table>
+			</div>
+		</div>
+	</div>
+</div>
+
+</div>
+
+<!-- Tab 12: HR Head Dashboard -->
+<div class="hrd-pane" data-pane="hr_head_dashboard" style="display:none">
+	<!-- Top 6 KPI Cards -->
+	<div class="hrd-grid">
+		<div class="hrd-card hrd-click" data-hrh-card="total_employees">
+			<div class="hrd-value" data-hrh="total_employees">0</div>
+			<div class="hrd-label">{{ __("Total Employees") }}</div>
+		</div>
+		<div class="hrd-card hrd-click" data-hrh-card="current_vacancies">
+			<div class="hrd-value" data-hrh="current_vacancies">0</div>
+			<div class="hrd-label">{{ __("Current Vacancies") }}</div>
+		</div>
+		<div class="hrd-card hrd-click" data-hrh-card="monthly_attrition_pct">
+			<div class="hrd-value" data-hrh="monthly_attrition_pct">0%</div>
+			<div class="hrd-label">{{ __("Monthly Attrition %") }}</div>
+		</div>
+		<div class="hrd-card hrd-click" data-hrh-card="new_joiners">
+			<div class="hrd-value" data-hrh="new_joiners">0</div>
+			<div class="hrd-label">{{ __("New Joiners") }}</div>
+		</div>
+		<div class="hrd-card" style="cursor: default;">
+			<div class="hrd-value" data-hrh="attendance_pct">0%</div>
+			<div class="hrd-label">{{ __("Attendance %") }}</div>
+		</div>
+		<div class="hrd-card" style="cursor: default;">
+			<div class="hrd-value" data-hrh="total_monthly_ctc">0</div>
+			<div class="hrd-label">{{ __("Monthly Salary Cost") }}</div>
+		</div>
+	</div>
+
+	<!-- Recruitment Status & Department-Wise Salary Cost -->
+	<div class="row" style="margin-top: 20px;">
+		<!-- Recruitment Status -->
+		<div class="col-md-5">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Recruitment Status") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Status") }}</th>
+							<th class="text-right">{{ __("Applicants") }}</th>
+						</tr>
+					</thead>
+					<tbody data-hrh-table="recruitment_status"></tbody>
+				</table>
+			</div>
+		</div>
+
+		<!-- Department-Wise Salary Cost -->
+		<div class="col-md-7">
+			<div class="hrd-card" style="cursor: default; text-align: left;">
+				<div class="hrd-label" style="margin-bottom: 10px; font-weight: 600;">
+					{{ __("Department-Wise Salary Cost") }}
+				</div>
+				<table class="table table-bordered table-hover" style="margin-bottom: 0;">
+					<thead>
+						<tr>
+							<th>{{ __("Department") }}</th>
+							<th class="text-right">{{ __("Employees") }}</th>
+							<th class="text-right">{{ __("Annual CTC") }}</th>
+							<th class="text-right">{{ __("Monthly CTC") }}</th>
+						</tr>
+					</thead>
+					<tbody data-hrh-table="salary_cost_dept"></tbody>
+				</table>
+			</div>
+		</div>
+	</div>
+</div>
+
+<div class="hrd-pane" data-pane="predictive_analytics" style="display:none">
+	<div class="hrd-cards" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;">
+		{% for c in pred_cards %}
+		<div class="hrd-card hrd-click" data-pred-card="{{ c.key }}" style="text-align: center; padding: 26px 16px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff;">
+			<div class="hrd-value" data-pred="{{ c.key }}" style="font-size: 32px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #111827; margin-bottom: 6px;">0</div>
+			<div class="hrd-label" style="font-size: 15px; font-weight: 700; color: #111827;">{{ c.label }}</div>
+		</div>
+		{% endfor %}
+	</div>
+
+	<!-- <div class="row" style="margin-top: 16px;">
+		<div class="col-md-7">
+			<div class="hrd-box">
+				<div class="hrd-box-title">{{ __("Salary Budget Forecast (Department Wise)") }}</div>
+				<table class="table table-bordered table-sm">
+					<thead>
+						<tr>
+							<th>{{ __("Department") }}</th>
+							<th class="hrd-r">{{ __("Active Employees") }}</th>
+							<th class="hrd-r">{{ __("Current Monthly CTC") }}</th>
+							<th class="hrd-r">{{ __("Predicted Monthly CTC") }}</th>
+						</tr>
+					</thead>
+					<tbody data-pred-table="salary_forecast"></tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="col-md-5">
+			<div class="hrd-box">
+				<div class="hrd-box-title">{{ __("Attrition Forecast (Next 5 Months)") }}</div>
+				<table class="table table-bordered table-sm">
+					<thead>
+						<tr>
+							<th>{{ __("Metric") }}</th>
+							<th class="hrd-r">{{ __("Value") }}</th>
+						</tr>
+					</thead>
+					<tbody data-pred-table="attrition_forecast"></tbody>
+				</table>
+			</div>
+		</div>
+	</div> -->
+</div>
+
+
+<!-- Remaining tabs: not built yet -->
+{% for t in soon_tabs %}
+{% if t.key != "predictive_analytics" %}   
+<div class="hrd-pane" data-pane="{{ t.key }}" style="display:none">
+	<div class="hrd-placeholder">{{ t.label }} — {{ __("coming soon") }}</div>
+</div>
+{% endif %}                                 
+{% endfor %}
+

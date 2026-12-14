@@ -5,6 +5,8 @@ import frappe
 from frappe.utils import add_months, cint, date_diff, get_first_day, getdate
 
 from gke_customization.gke_catalog.report.product_development_to_production.product_development_to_production import (
+	JWELEX_API_BASE_URL,
+	_call_jwelex_apis_parallel,
 	get_data as get_report_data,
 )
 from gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script import (
@@ -45,6 +47,8 @@ def _sketch_orders_by_status(filters, state=None):
 	"""Sketch Orders (not cancelled) in the date window, straight from
 	`tabSketch Order` - the report rows only contain sketch orders that already
 	have a final approval, so Draft/Assigned ones would never appear there."""
+	if cint(filters.get("no_sketch_only")):
+		return []  # no Sketch Orders exist in the "No Sketch" view
 	conditions = ["so.docstatus != 2"]
 	params = {}
 	if state is None:
@@ -223,6 +227,47 @@ def _sketch_order_completion_dates(sketch_order_nos):
 	return completion
 
 
+def _tag_summary_by_stylebio():
+	"""Jwelex tag summary keyed by StyleBio (same source the report uses)."""
+	key = "pdtp_dashboard_tag_summary"
+	cached = frappe.cache().get_value(key, expires=True)
+	if cached is not None:
+		return cached
+	(data,) = _call_jwelex_apis_parallel(f"{JWELEX_API_BASE_URL}/pd-to-prod-tag-summary")
+	out = {}
+	for r in data or []:
+		out.setdefault(r.get("StyleBio"), r)
+	frappe.cache().set_value(key, out, expires_in_sec=CACHE_TTL)
+	return out
+
+
+def _attach_tags_to_no_sketch_cads(rows):
+	"""CAD Orders without a Sketch Order never went through the report's
+	StyleBio/tag join, so look up Item.stylebio by design and the tag summary
+	by StyleBio here. Returns new row dicts (the cached rows stay untouched)."""
+	rows = [dict(r) for r in rows]
+	codes = list({r["item_code"] for r in rows if r.get("item_code")})
+	stylebio_by_item = {}
+	setting_by_item = {}
+	if codes:
+		for it in frappe.db.get_all(
+			"Item", filters={"name": ["in", codes]}, fields=["name", "stylebio", "setting_type"]
+		):
+			if it.stylebio:
+				stylebio_by_item[it.name] = it.stylebio
+			setting_by_item[it.name] = it.setting_type
+	tags = _tag_summary_by_stylebio() if stylebio_by_item else {}
+	for r in rows:
+		sb = stylebio_by_item.get(r.get("item_code"))
+		t = tags.get(sb) if sb else None
+		r["stylebio"] = sb
+		r["setting_type"] = setting_by_item.get(r.get("item_code"))
+		r["first_tag_date"] = t.get("FirstTagDate") if t else None
+		r["tag_nos"] = t.get("TagNos") if t else None
+		r["total_sold"] = t.get("TotalSold") if t else None
+	return rows
+
+
 def _split_bulk_values(value):
 	"""Split a filter box's raw text into individual values - comma,
 	semicolon, newline, or plain whitespace separated - so pasting a bulk
@@ -275,6 +320,18 @@ def _rows_with_cad_status(filters, include_cancelled=False):
 
 	Cancelled CAD Orders are ignored unless `include_cancelled` is set - only
 	the CAD Order funnel (and its drill-downs) counts them."""
+	if cint(filters.get("no_sketch_only")):
+		# "No Sketch" view: the whole dashboard is computed off CAD Orders that
+		# have no Sketch Order behind them (cancelled ones are already excluded
+		# by `_cad_orders_without_sketch`). Sketch-side fields stay empty.
+		rows = _attach_tags_to_no_sketch_cads(_cad_orders_without_sketch(filters))
+		rows = _apply_extra_filters(rows, filters)
+		for row in rows:
+			row["cad_bucket"] = _bucket_of(row["cad_workflow_state"]) if row.get("cad_workflow_state") else None
+			row["sketch_workflow_state"] = None
+			row["sketch_cancelled"] = False
+		return rows
+
 	rows = _cached_rows(filters)
 	rows = _apply_extra_filters(rows, filters)
 
@@ -326,17 +383,19 @@ def _rows_with_cad_status(filters, include_cancelled=False):
 
 	sketch_names = list({row.get("sketch_order_no") for row in rows if row.get("sketch_order_no")})
 	sketch_state_map = {}
+	cancelled_sketches = set()
 	if sketch_names:
-		sketch_state_map = {
-			d.name: d.workflow_state
-			for d in frappe.db.get_all(
-				"Sketch Order", filters={"name": ["in", sketch_names]}, fields=["name", "workflow_state"]
-			)
-		}
+		for d in frappe.db.get_all(
+			"Sketch Order", filters={"name": ["in", sketch_names]}, fields=["name", "workflow_state", "docstatus"]
+		):
+			sketch_state_map[d.name] = d.workflow_state
+			if d.workflow_state == "Cancelled" or d.docstatus == 2:
+				cancelled_sketches.add(d.name)
 
 	for row in rows:
 		sketch_no = row.get("sketch_order_no")
 		row["sketch_workflow_state"] = sketch_state_map.get(sketch_no) if sketch_no else None
+		row["sketch_cancelled"] = sketch_no in cancelled_sketches
 
 	return rows
 
@@ -347,7 +406,7 @@ def _matches_stage(row, stage):
 	if stage == "cad_pending":
 		# Sketch approved but no CAD order placed against it yet, and no
 		# StyleBio either (both must be blank).
-		return not row.get("cad_order_no") and not row.get("stylebio") and not row.get("cad_cancelled_only")
+		return not row.get("cad_order_no") and not row.get("stylebio") and not row.get("cad_cancelled_only") and not row.get("sketch_cancelled")
 	if stage == "cad_not_received":
 		# CAD order placed, but the design hasn't come back approved yet.
 		return bool(row.get("cad_order_no")) and row.get("cad_bucket") not in ("approved", None) and row.get(
@@ -362,9 +421,17 @@ def _matches_stage(row, stage):
 	if stage == "has_stylebio":
 		return bool(row.get("stylebio"))
 	if stage == "no_stylebio":
-		return not row.get("stylebio")
+		# Only CAD orders that have reached "Sent to QC" or any later state
+		# (Approved/Completed...) count; no StyleBio created for them yet.
+		# Rejected/Cancelled have no stage rank, so they drop out.
+		return (
+			bool(row.get("cad_order_no"))
+			and CAD_STAGE_RANK.get(row.get("cad_bucket"), -1) >= CAD_STAGE_RANK["qc"]
+			and not row.get("stylebio")
+		)
 	if stage == "no_tag":
-		return not row.get("first_tag_date")
+		# StyleBio exists but no tag has been received for it yet.
+		return bool(row.get("stylebio")) and not row.get("first_tag_date")
 	if stage == "cad_order_raised":
 		return bool(row.get("cad_order_no"))
 	if stage == "cad_order_rejected":
@@ -542,7 +609,7 @@ def get_dashboard_data(filters=None):
 		},
 		{
 			"stage": "cad_not_received",
-			"label": "CAD Order Placed – Design Not Received",
+			"label": "CAD order placed but CAD not received",
 			"count": sum(1 for r in rows if _matches_stage(r, "cad_not_received")),
 		},
 		{
@@ -554,19 +621,24 @@ def get_dashboard_data(filters=None):
 		},
 		{
 			"stage": "no_stylebio",
-			"label": "No Design ID Designs",
+			"label": "CAD received style bio not created",
 			"count": sum(1 for r in rows if _matches_stage(r, "no_stylebio")),
 		},
 		{
 			"stage": "no_tag",
-			"label": "No Tag Designs",
+			"label": "Stylebio created but Tag not received",
 			"count": sum(1 for r in rows if _matches_stage(r, "no_tag")),
 		},
 	]
 
 	with_stylebio = sum(1 for r in rows if _matches_stage(r, "has_stylebio"))
 	tagged = funnel[3]["count"]
+	no_sketch_with_tag = _attach_tags_to_no_sketch_cads(no_sketch_cad)
+	no_sketch_tagged = sum(1 for r in no_sketch_with_tag if r.get("first_tag_date"))
 	stylebio_tag_ratio = {
+		"no_sketch_cads": len(no_sketch_cad),
+		"no_sketch_cads_tagged": no_sketch_tagged,
+		"no_sketch_tag_pct": round(no_sketch_tagged / len(no_sketch_cad) * 100, 1) if no_sketch_cad else 0,
 		"total_designs": total,
 		"with_stylebio": with_stylebio,
 		"tagged": tagged,
@@ -796,11 +868,13 @@ def _attach_erp_details(rows):
 def get_segment_rows(filters=None, stage=None, category=None, customer=None, month=None):
 	filters = _parse_filters(filters)
 
-	if stage == "cad_without_sketch":
+	if stage in ("cad_without_sketch", "cad_without_sketch_tagged"):
 		# These orders never appear in the Sketch-Order-anchored report rows
 		# (see `_cad_orders_without_sketch`), so they're fetched separately
 		# rather than filtered out of `_rows_with_cad_status`.
 		rows = _cad_orders_without_sketch(filters)
+		if stage == "cad_without_sketch_tagged":
+			rows = [r for r in _attach_tags_to_no_sketch_cads(rows) if r.get("first_tag_date")]
 		if customer:
 			rows = [r for r in rows if (r.get("customer") or "Unknown") == customer]
 		return _attach_erp_details(_attach_images(rows))
