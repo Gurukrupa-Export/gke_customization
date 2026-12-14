@@ -165,7 +165,7 @@ jobs:
             node: "24"
             mariadb: "11.8"
             jewellery_branch: gurukrupa-prod
-            jewellery_sha: 8c1357a81d9c5f83975c3a2a47b0ed972adeb541
+            jewellery_sha: 7e27f760c44959d892837610e2bac8adbe759332
     env:
       # Pinned, so that a push to a sibling app's branch cannot change this run's answer.
       # Move a pin deliberately, in its own commit, when the sync needs the newer revision.
