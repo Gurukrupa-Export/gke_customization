@@ -636,7 +636,18 @@ def get_approval_preview(request):
     check_can_decide(doc)
 
     size = get_request_size(doc)
-    if size and doc.new_size:
+    # A requested new size may have been created since (e.g. approved for another shape);
+    # approving then links that one, so say so and do not ask for a Batch Abbreviation.
+    created_since = (
+        size
+        and doc.new_size
+        and find_existing_size(size, canonical_size(doc.new_size) or doc.new_size)
+    )
+    if created_since:
+        summary = _("Link {0} to {1}. It was created after this request.").format(
+            frappe.bold(created_since), frappe.bold(doc.parent_attribute_value)
+        )
+    elif size and doc.new_size:
         summary = _("Create {0} and link it to {1}").format(
             frappe.bold(doc.new_size), frappe.bold(doc.parent_attribute_value)
         )
@@ -649,7 +660,7 @@ def get_approval_preview(request):
             frappe.bold(doc.attribute_value), frappe.bold(doc.item_attribute)
         )
 
-    value = doc.new_size or doc.attribute_value
+    value = created_since or doc.new_size or doc.attribute_value
     in_list = frappe.db.exists(
         "Item Attribute Value", {"parent": doc.item_attribute, "attribute_value": value}
     )
@@ -669,7 +680,7 @@ def get_approval_preview(request):
     return {
         "summary": summary,
         "warning": warning,
-        "is_new_size": 1 if doc.new_size else 0,
+        "is_new_size": 1 if doc.new_size and not created_since else 0,
         "needs_list_abbreviation": 0 if (size or in_list) else 1,
         "needs_weight": 1 if size and size["has_weight"] else 0,
         "batch_abbreviation": doc.batch_abbreviation,
@@ -770,24 +781,24 @@ def approve_size(doc, size, batch_abbreviation, weight):
         doc.new_size = canonical
         existing = find_existing_size(size, doc.new_size)
         if existing:
-            frappe.throw(
-                _(
-                    "Size {0} was created after this request as {1}. Reject this request and raise one to link {1}."
-                ).format(frappe.bold(doc.new_size), frappe.bold(existing))
+            # The size was created after this request was raised, e.g. by approving the same
+            # size for another shape. Link that one instead of creating it again.
+            check_size_not_linked(size, parent, existing)
+            attribute_value = existing
+        else:
+            batch_abbreviation = (
+                (batch_abbreviation or doc.batch_abbreviation or "").strip().upper()
             )
-        batch_abbreviation = (
-            (batch_abbreviation or doc.batch_abbreviation or "").strip().upper()
-        )
-        if not batch_abbreviation:
-            frappe.throw(
-                _(
-                    "Enter the Batch Abbreviation for the new size. Batch names are built from it."
+            if not batch_abbreviation:
+                frappe.throw(
+                    _(
+                        "Enter the Batch Abbreviation for the new size. Batch names are built from it."
+                    )
                 )
-            )
-        warn_batch_abbreviation_in_use(batch_abbreviation)
-        attribute_value = create_size(size, doc.new_size, batch_abbreviation)
+            warn_batch_abbreviation_in_use(batch_abbreviation)
+            attribute_value = create_size(size, doc.new_size, batch_abbreviation)
+            doc.batch_abbreviation = batch_abbreviation
         doc.attribute_value = attribute_value
-        doc.batch_abbreviation = batch_abbreviation
     else:
         attribute_value = doc.attribute_value
         if not frappe.db.exists("Attribute Value", attribute_value):
