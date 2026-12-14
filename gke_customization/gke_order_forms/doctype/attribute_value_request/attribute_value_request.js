@@ -1,0 +1,129 @@
+// Copyright (c) 2026, Gurukrupa Export and contributors
+// For license information, please see license.txt
+
+const AVR_METHOD = "gke_customization.gke_order_forms.attribute_value_requests";
+
+frappe.ui.form.on("Attribute Value Request", {
+	refresh(frm) {
+		if (frm.doc.status !== "Pending") {
+			frm.disable_form();
+			return;
+		}
+		if (!frm.is_new() && avr_can_decide(frm)) {
+			frm.add_custom_button(__("Approve"), () => avr_open_approve(frm)).addClass("btn-primary");
+			frm.add_custom_button(__("Reject"), () => avr_open_reject(frm)).addClass("btn-danger");
+		}
+	},
+});
+
+function avr_can_decide(frm) {
+	const is_manager = frappe.user.has_role("System Manager");
+	if (!is_manager && !frappe.user.has_role("Attribute Value Approver")) return false;
+	return is_manager || frm.doc.requested_by !== frappe.session.user;
+}
+
+function avr_open_approve(frm) {
+	const save_first = frm.is_dirty() ? frm.save() : Promise.resolve();
+	save_first
+		.then(() =>
+			frappe.call({
+				method: `${AVR_METHOD}.get_approval_preview`,
+				args: { request: frm.doc.name },
+			})
+		)
+		.then((r) => r && r.message && avr_show_approve(frm, r.message));
+}
+
+function avr_show_approve(frm, preview) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Approve {0}", [frm.doc.name]),
+		fields: [
+			{
+				fieldname: "summary",
+				fieldtype: "HTML",
+				options:
+					`<p class="mb-3">${preview.summary}</p>` +
+					(preview.warning ? `<div class="alert alert-warning mb-3">${preview.warning}</div>` : ""),
+			},
+			{
+				fieldname: "batch_abbreviation",
+				fieldtype: "Data",
+				label: __("Batch Abbreviation"),
+				default: preview.batch_abbreviation,
+				reqd: preview.is_new_size,
+				hidden: !preview.is_new_size,
+				description: __("Batch names are built from it."),
+			},
+			{
+				fieldname: "item_attribute_abbreviation",
+				fieldtype: "Data",
+				label: __("Item Attribute Abbreviation"),
+				default: preview.item_attribute_abbreviation,
+				reqd: preview.needs_list_abbreviation,
+				hidden: !preview.needs_list_abbreviation,
+			},
+			{
+				fieldname: "weight",
+				fieldtype: "Float",
+				label: __("Weight"),
+				precision: 3,
+				default: preview.weight || null,
+				reqd: preview.needs_weight,
+				hidden: !preview.needs_weight,
+			},
+		],
+		primary_action_label: __("Approve"),
+		primary_action(values) {
+			dialog.disable_primary_action();
+			frappe
+				.call({
+					method: `${AVR_METHOD}.approve_request`,
+					args: { request: frm.doc.name, ...values },
+					freeze: true,
+					freeze_message: __("Adding the value..."),
+				})
+				.then((r) => {
+					if (!r || r.exc) return;
+					dialog.hide();
+					frappe.show_alert({ message: __("Request approved"), indicator: "green" });
+					frm.reload_doc();
+				})
+				.always(() => dialog.enable_primary_action());
+		},
+	});
+	dialog.show();
+}
+
+function avr_open_reject(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Reject {0}", [frm.doc.name]),
+		fields: [
+			{
+				fieldname: "reason",
+				fieldtype: "Small Text",
+				label: __("Reason"),
+				reqd: 1,
+				description: __("The requester sees this. Say what to do instead if you can."),
+			},
+		],
+		primary_action_label: __("Reject"),
+		primary_action(values) {
+			dialog.disable_primary_action();
+			frappe
+				.call({
+					method: `${AVR_METHOD}.reject_request`,
+					args: { request: frm.doc.name, reason: values.reason },
+					freeze: true,
+				})
+				.then((r) => {
+					if (!r || r.exc) return;
+					dialog.hide();
+					frappe.show_alert({ message: __("Request rejected"), indicator: "red" });
+					frm.reload_doc();
+				})
+				.always(() => dialog.enable_primary_action());
+		},
+	});
+	dialog.get_primary_btn().removeClass("btn-primary").addClass("btn-danger");
+	dialog.show();
+}
