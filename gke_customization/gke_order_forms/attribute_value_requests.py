@@ -758,6 +758,16 @@ def approve_size(doc, size, batch_abbreviation, weight):
         frappe.throw(_("Enter the weight for this size."))
 
     if doc.new_size:
+        # The approver may have edited New Size on the form; write it the standard way again so
+        # the duplicate check below finds an existing size however it was typed.
+        canonical = canonical_size(doc.new_size)
+        if not canonical:
+            frappe.throw(
+                _(
+                    "Enter the size as numbers with * between them and the unit at the end, e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH."
+                )
+            )
+        doc.new_size = canonical
         existing = find_existing_size(size, doc.new_size)
         if existing:
             frappe.throw(
