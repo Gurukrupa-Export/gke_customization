@@ -4956,7 +4956,8 @@ def _drifted(doctype, target, limit):
 			break
 		names = [row[0] for row in rows]
 		linked = plan_linked(doctype, names)
-		found.extend(name for name in names if name in linked)
+		# A record edited mid-pass moves to a later page; take it once.
+		found.extend(name for name in names if name in linked and name not in found)
 		if len(rows) < DRIFT_PAGE_SIZE:
 			break
 		after = rows[-1]
