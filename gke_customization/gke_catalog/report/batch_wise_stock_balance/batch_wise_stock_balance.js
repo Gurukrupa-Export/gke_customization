@@ -89,4 +89,19 @@ frappe.query_reports["Batch Wise Stock Balance"] = {
 			width: "80",
 		},
 	],
+	formatter: function (value, row, column, data, default_formatter) {
+		if (column.fieldname === "batch_status" && data && data.batch_status) {
+			const colors = { Active: "green", Expired: "red", Empty: "gray", Disabled: "gray" };
+			return `<span class="indicator-pill ${colors[data.batch_status]}">${__(data.batch_status)}</span>`;
+		}
+		return default_formatter(value, row, column, data);
+	},
+	after_datatable_render: function (datatable) {
+		// Give the table body a fixed height so it scrolls up and down
+		const body = datatable.wrapper.querySelector(".dt-scrollable");
+		if (body) {
+			body.style.height = "60vh";
+			body.style.overflowY = "auto";
+		}
+	},
 };

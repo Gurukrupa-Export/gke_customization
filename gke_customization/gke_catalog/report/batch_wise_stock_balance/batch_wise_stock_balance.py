@@ -6,7 +6,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, get_datetime, today
+from frappe.utils import flt, get_datetime, getdate, today
 
 
 def execute(filters=None):
@@ -96,6 +96,12 @@ def get_columns(filters):
 				"fieldtype": "Check",
 				"width": 100,
 			},
+			{
+				"label": _("Status"),
+				"fieldname": "batch_status",
+				"fieldtype": "Data",
+				"width": 100,
+			},
 		]
 	)
 
@@ -124,8 +130,11 @@ def parse_batchwise_data(batchwise_data):
 
 		data.append(d)
 
-	invoiced_batches = get_invoiced_batches({d.batch_no for d in data if d.batch_no})
+	batch_nos = {d.batch_no for d in data if d.batch_no}
+	invoiced_batches = get_invoiced_batches(batch_nos)
+	batch_statuses = get_batch_statuses(batch_nos)
 	for d in data:
+		d.batch_status = batch_statuses.get(d.batch_no)
 		d.invoice_done = 1 if d.batch_no in invoiced_batches else 0
 
 	return data
@@ -148,6 +157,32 @@ def get_invoiced_batches(batch_nos):
 	)
 
 	return {d.batch_no for d in query.run(as_dict=True)}
+
+
+def get_batch_statuses(batch_nos):
+	"""Return {batch_no: status}, using the same rules as the Batch list view."""
+	if not batch_nos:
+		return {}
+
+	batches = frappe.get_all(
+		"Batch",
+		filters={"name": ("in", list(batch_nos))},
+		fields=["name", "disabled", "batch_qty", "expiry_date"],
+	)
+
+	statuses = {}
+	for b in batches:
+		if b.disabled:
+			status = "Disabled"
+		elif not flt(b.batch_qty):
+			status = "Empty"
+		elif b.expiry_date and getdate(b.expiry_date) <= getdate(today()):
+			status = "Expired"
+		else:
+			status = "Active"
+		statuses[b.name] = status
+
+	return statuses
 
 
 def get_batchwise_data_from_stock_ledger(filters):
@@ -260,19 +295,16 @@ def get_query_based_on_filters(query, batch, table, filters):
 
 	warehouses_selected = _as_list(getattr(filters, "warehouse", None))
 	if warehouses_selected:
-		query = query.where(table.warehouse.isin(warehouses_selected))
+		warehouses = []
+		for name in warehouses_selected:
+			lft, rgt = frappe.db.get_value("Warehouse", name, ["lft", "rgt"])
+			warehouses += frappe.get_all(
+				"Warehouse",
+				filters={"lft": (">=", lft), "rgt": ("<=", rgt), "is_group": 0},
+				pluck="name",
+			)
 
-		warehouses = frappe.get_all(
-			"Warehouse",
-			filters={
-				"lft": (">=", lft),
-				"rgt": ("<=", rgt),
-				"is_group": 0,
-			},
-			pluck="name",
-		)
-
-		query = query.where(table.warehouse.isin(warehouses))
+		query = query.where(table.warehouse.isin(warehouses or [""]))
 
 	elif filters.warehouse_type:
 		warehouses = frappe.get_all(
