@@ -1105,7 +1105,8 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 }
 
 function avr_show_confirm(frm, table, row, field, preview) {
-	const is_new_size = preview.case === "new_size";
+	const is_new_sieve = preview.case === "new_sieve";
+	const is_new_size = preview.case === "new_size" || is_new_sieve;
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value"),
 		fields: [
@@ -1128,8 +1129,13 @@ function avr_show_confirm(frm, table, row, field, preview) {
 				default: preview.batch_abbreviation || "",
 				reqd: is_new_size ? 1 : 0,
 				hidden: is_new_size ? 0 : 1,
-				description: __("Suggested from the size. Check it: batch names are built from it."),
+				description: is_new_sieve
+					? __(
+							"Suggested from the sieve size, e.g. K05L00 for +11.5-12. Check it: batch names are built from it."
+					  )
+					: __("Suggested from the size. Check it: batch names are built from it."),
 			},
+			...avr_sieve_fields(is_new_sieve),
 			{
 				fieldname: "item_attribute_abbreviation",
 				fieldtype: "Data",
@@ -1164,6 +1170,8 @@ function avr_show_confirm(frm, table, row, field, preview) {
 						? values.item_attribute_abbreviation
 						: preview.item_attribute_abbreviation || null,
 					remarks: values.remarks,
+					diameter: is_new_sieve ? values.diameter : null,
+					sieve_size_range: is_new_sieve ? values.sieve_size_range : null,
 				},
 				freeze: true,
 				freeze_message: __("Raising request..."),
@@ -1177,6 +1185,43 @@ function avr_show_confirm(frm, table, row, field, preview) {
 		},
 	});
 	dialog.show();
+}
+
+// Sieve Size Range: a dropdown of the Diamond Sieve Size Range list, like the Order's own field.
+function avr_sieve_range_field() {
+	return {
+		fieldtype: "Link",
+		options: "Attribute Value",
+		label: __("Sieve Size Range"),
+		get_query: () => ({
+			query: "jewellery_erpnext.query.item_attribute_query",
+			filters: { item_attribute: "Diamond Sieve Size Range" },
+		}),
+	};
+}
+
+// Diameter and Sieve Size Range, asked for a new sieve size: the Order fills them for Round
+// diamonds from the sieve size record. The weight per piece is filled by the approver.
+function avr_sieve_fields(show) {
+	return [
+		{
+			fieldname: "diameter",
+			fieldtype: "Float",
+			label: __("Diameter (mm)"),
+			precision: 3,
+			reqd: show ? 1 : 0,
+			hidden: show ? 0 : 1,
+			description: __(
+				"e.g. 2.80 for +11.5-12. A Round size of this many mm will fill this sieve size."
+			),
+		},
+		{
+			fieldname: "sieve_size_range",
+			...avr_sieve_range_field(),
+			reqd: show ? 1 : 0,
+			hidden: show ? 0 : 1,
+		},
+	];
 }
 
 function avr_request_raised(name) {
@@ -1223,7 +1268,8 @@ function avr_show_dialog(frm, table, row, fields) {
 
 	const current = () => by_name[dialog.get_value("fieldname")] || {};
 	const is_size = () => !!current().is_size;
-	const is_new_size = () => is_size() && dialog.get_value("size_choice") === "New size";
+	const is_sieve = () => !!current().is_sieve;
+	const is_new_size = () => (is_size() || is_sieve()) && dialog.get_value("size_choice") === "New size";
 
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value (Row {0})", [row.idx]),
@@ -1246,7 +1292,7 @@ function avr_show_dialog(frm, table, row, fields) {
 					);
 					dialog.set_value("size_choice", "Existing size");
 					dialog.set_value("attribute_value", "");
-					avr_toggle(dialog, is_size, is_new_size);
+					avr_toggle(dialog, is_size, is_new_size, is_sieve);
 				},
 			},
 			{
@@ -1263,7 +1309,7 @@ function avr_show_dialog(frm, table, row, fields) {
 				options: ["Existing size", "New size"],
 				default: "Existing size",
 				onchange() {
-					avr_toggle(dialog, is_size, is_new_size);
+					avr_toggle(dialog, is_size, is_new_size, is_sieve);
 				},
 			},
 			{
@@ -1283,8 +1329,9 @@ function avr_show_dialog(frm, table, row, fields) {
 				fieldname: "new_size",
 				fieldtype: "Data",
 				label: __("New Size"),
-				description: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH"),
+				description: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH; a sieve size like +11-11.5"),
 			},
+			...avr_sieve_fields(false),
 			{
 				fieldname: "batch_abbreviation",
 				fieldtype: "Data",
@@ -1315,8 +1362,11 @@ function avr_show_dialog(frm, table, row, fields) {
 					new_size: is_new_size() ? values.new_size : null,
 					parent_attribute_value: f.is_size ? values.parent_attribute_value : null,
 					batch_abbreviation: is_new_size() ? values.batch_abbreviation : null,
-					item_attribute_abbreviation: f.is_size ? null : values.item_attribute_abbreviation,
+					item_attribute_abbreviation:
+						f.is_size || f.is_sieve ? null : values.item_attribute_abbreviation,
 					remarks: values.remarks,
+					diameter: is_new_size() && f.is_sieve ? values.diameter : null,
+					sieve_size_range: is_new_size() && f.is_sieve ? values.sieve_size_range : null,
 				},
 				freeze: true,
 				freeze_message: __("Raising request..."),
@@ -1337,22 +1387,27 @@ function avr_show_dialog(frm, table, row, fields) {
 		},
 	});
 
-	avr_toggle(dialog, is_size, is_new_size);
+	avr_toggle(dialog, is_size, is_new_size, is_sieve);
 	dialog.show();
 }
 
-function avr_toggle(dialog, is_size, is_new_size) {
+function avr_toggle(dialog, is_size, is_new_size, is_sieve) {
 	const chosen = !!dialog.get_value("fieldname");
 	const size = is_size();
+	const sieve = is_sieve();
 	const new_size = is_new_size();
 
 	dialog.set_df_property("parent_attribute_value", "hidden", !(chosen && size));
-	dialog.set_df_property("size_choice", "hidden", !(chosen && size));
+	dialog.set_df_property("size_choice", "hidden", !(chosen && (size || sieve)));
 	dialog.set_df_property("attribute_value", "hidden", !chosen || new_size);
 	dialog.set_df_property("attribute_value", "reqd", chosen && !new_size);
-	dialog.set_df_property("item_attribute_abbreviation", "hidden", !chosen || size);
+	dialog.set_df_property("item_attribute_abbreviation", "hidden", !chosen || size || sieve);
 	dialog.set_df_property("new_size", "hidden", !new_size);
 	dialog.set_df_property("new_size", "reqd", new_size);
 	dialog.set_df_property("batch_abbreviation", "hidden", !new_size);
 	dialog.set_df_property("batch_abbreviation", "reqd", new_size);
+	["diameter", "sieve_size_range"].forEach((fieldname) => {
+		dialog.set_df_property(fieldname, "hidden", !(new_size && sieve));
+		dialog.set_df_property(fieldname, "reqd", new_size && sieve);
+	});
 }
