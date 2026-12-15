@@ -9,8 +9,11 @@ approver then adds the value where the dropdown reads it from. Two kinds of fiel
 - List fields read the Item Attribute's value list (jewellery_erpnext.query.item_attribute_query).
   The value already exists as an Attribute Value; approving adds it to that list.
 - Size fields read the size table on the row's parent record (Stone Shape or Finding
-  Sub-Category). Approving links the size there, creating it first if it is new. Only sizes
-  are ever created.
+  Sub-Category). Approving links the size there, creating it first if it is new.
+- Sieve Size (Diamond Detail) reads the Diamond Sieve Size list. Approving adds an existing
+  sieve size to that list, or creates a new one with its diameter, range and weight first.
+
+Only sizes and sieve sizes are ever created.
 
 Fields whose dropdown is driven by something else (Metal Touch is a fixed list, Metal Purity,
 Gemstone Type and Gemstone Grade use flags on Attribute Value, Finding Sub-Category uses its
@@ -103,6 +106,15 @@ SIZE_PATTERN = re.compile(
     r"^(\d+(?:\.\d+)?)(?:\*(\d+(?:\.\d+)?))?(?:\*(\d+(?:\.\d+)?))?(MM|INCH)?$"
 )
 
+# Sieve Size on the Diamond Detail row. Its dropdown lists the Diamond Sieve Size values (sieve
+# numbers such as +11-11.5), not a shape's size table. A sieve size record also holds the
+# diameter, range and weight per piece that the Order fills in for Round diamonds: picking
+# Size In MM 2.80 MM finds the sieve size whose diameter is 2.80.
+SIEVE_FIELD = ("diamond_detail", "diamond_sieve_size")
+SIEVE_ATTRIBUTE = "Diamond Sieve Size"
+SIEVE_RANGE_ATTRIBUTE = "Diamond Sieve Size Range"
+SIEVE_PATTERN = re.compile(r"^\+\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?$")
+
 
 @frappe.whitelist()
 def get_request_fields(order_table):
@@ -135,6 +147,17 @@ def get_request_fields(order_table):
                 "flags": size["flags"],
             }
         )
+    if order_table == SIEVE_FIELD[0]:
+        fields.append(
+            {
+                "fieldname": SIEVE_FIELD[1],
+                "label": _(meta.get_label(SIEVE_FIELD[1])).strip(),
+                "item_attribute": SIEVE_ATTRIBUTE,
+                "is_size": 0,
+                "is_sieve": 1,
+                "sieve_range_attribute": SIEVE_RANGE_ATTRIBUTE,
+            }
+        )
     return fields
 
 
@@ -150,20 +173,23 @@ def preview_request(
 ):
     """Work out what a request for the typed value would do, without saving anything.
 
-    Returns the case (add_to_list, link_size or new_size), a one-line summary and the
-    values create_request needs; or {"blocked": 1, "message": ...} when it cannot be raised.
+    Returns the case (add_to_list, link_size, new_size or new_sieve), a one-line summary and
+    the values create_request needs; or {"blocked": 1, "message": ...} when it cannot be raised.
     """
     check_table(order_table)
     check_order_permission(order)
 
     size = SIZE_FIELDS.get((order_table, fieldname))
-    if not size and fieldname not in LIST_FIELDS[order_table]:
+    sieve = (order_table, fieldname) == SIEVE_FIELD
+    if not size and not sieve and fieldname not in LIST_FIELDS[order_table]:
         frappe.throw(_("A request cannot be raised for this field."))
 
     typed_value = (typed_value or "").strip()
     try:
         if size:
             result = preview_size(size, typed_value, parent_attribute_value)
+        elif sieve:
+            result = preview_sieve(typed_value)
         else:
             result = preview_list(LIST_FIELDS[order_table][fieldname], typed_value)
         check_open_request(result)
@@ -305,6 +331,156 @@ def suggest_batch_abbreviation(canonical):
     )
 
 
+def preview_sieve(typed_value):
+    if not typed_value:
+        frappe.throw(_("Type the sieve size you need in the field first."))
+
+    name = canonical_sieve(typed_value) or typed_value
+    existing = frappe.db.get_value("Attribute Value", name, "name")
+    if existing:
+        check_sieve_not_listed(existing)
+        check_is_sieve(existing)
+        check_item_attribute_abbreviation(SIEVE_ATTRIBUTE, existing)
+        return {
+            "case": "add_to_list",
+            "summary": _("Add {0} to the {1} list").format(
+                frappe.bold(existing), frappe.bold(SIEVE_ATTRIBUTE)
+            ),
+            "item_attribute": SIEVE_ATTRIBUTE,
+            "attribute_value": existing,
+            # Sieve sizes are listed under their own name.
+            "item_attribute_abbreviation": existing,
+            "needs_abbreviation": 0,
+        }
+
+    if not canonical_sieve(typed_value):
+        frappe.throw(sieve_format_message())
+    check_item_attribute_abbreviation(SIEVE_ATTRIBUTE, name)
+    return {
+        "case": "new_sieve",
+        "summary": _("Create sieve size {0} and add it to the {1} list").format(
+            frappe.bold(name), frappe.bold(SIEVE_ATTRIBUTE)
+        ),
+        "item_attribute": SIEVE_ATTRIBUTE,
+        "new_size": name,
+        "batch_abbreviation": suggest_sieve_batch_abbreviation(name),
+        "sieve_range_attribute": SIEVE_RANGE_ATTRIBUTE,
+    }
+
+
+def suggest_sieve_batch_abbreviation(name):
+    """The pattern existing sieve sizes follow, or "" when a number does not fit it.
+
+    Each sieve number becomes a letter for the whole part (1 = A ... 26 = Z) and two digits for
+    the fraction (.5 -> 05, none -> 00): "+11.5-12" -> "K05L00". Numbers written only with
+    zeros become X and the count of zeros: "+000-00" -> "X30X20". Only a suggestion.
+    """
+    parts = []
+    for number in name.lstrip("+").split("-"):
+        if number and set(number) == {"0"}:
+            parts.append(f"X{len(number)}0")
+            continue
+        whole, _dot, fraction = number.partition(".")
+        whole = int(whole)
+        if not 1 <= whole <= 26 or len(fraction) > 2:
+            return ""
+        parts.append(chr(ord("A") + whole - 1) + fraction.rjust(2, "0"))
+    return "".join(parts)
+
+
+def sieve_format_message():
+    return _(
+        "Enter the sieve size as + and the sieve numbers with - between them, e.g. +11-11.5 or +000-00."
+    )
+
+
+def canonical_sieve(text):
+    """A sieve size without spaces ("+ 11 - 11.5" -> "+11-11.5"), or None if it is not one."""
+    compact = re.sub(r"\s+", "", text or "")
+    return compact if SIEVE_PATTERN.match(compact) else None
+
+
+def get_sieve_size_ranges():
+    """The Diamond Sieve Size Range list (e.g. +8-11), in its own order."""
+    return frappe.get_all(
+        "Item Attribute Value",
+        filters={"parent": SIEVE_RANGE_ATTRIBUTE, "parenttype": "Item Attribute"},
+        pluck="attribute_value",
+        order_by="idx",
+    )
+
+
+def check_is_sieve(attribute_value):
+    """Only values set up as sieve sizes may join the Sieve Size list.
+
+    The Order fills Sieve Size Range from the picked sieve size, so a value without one (e.g. the
+    range +8-11 or a shape name typed into Sieve Size) would leave the row half filled.
+    """
+    is_sieve, sieve_size_range = frappe.db.get_value(
+        "Attribute Value",
+        attribute_value,
+        ["is_diamond_sieve_size", "sieve_size_range"],
+    ) or (0, None)
+    if not is_sieve or not sieve_size_range:
+        frappe.throw(
+            _(
+                "{0} exists but is not set up as a sieve size (Is Diamond Sieve Size with a Sieve Size Range). Pick a sieve size like +11-11.5, or contact IT."
+            ).format(frappe.bold(attribute_value))
+        )
+
+
+def check_sieve_not_listed(attribute_value):
+    if frappe.db.exists(
+        "Item Attribute Value",
+        {"parent": SIEVE_ATTRIBUTE, "attribute_value": attribute_value},
+    ):
+        frappe.throw(
+            _(
+                "{0} is already available in {1}. Refresh the Order form and pick it."
+            ).format(frappe.bold(attribute_value), frappe.bold(SIEVE_ATTRIBUTE))
+        )
+
+
+def check_new_sieve(name, diameter, sieve_size_range):
+    """Diameter and range for a new sieve size; throws if either is missing or clashes.
+
+    A Round size finds its sieve size by diameter, so two records with the same diameter would
+    make the Order pick one of them at random.
+    """
+    diameter = frappe.utils.flt(diameter, 3)
+    if diameter <= 0:
+        frappe.throw(
+            _("Enter the diameter in mm of sieve size {0}.").format(frappe.bold(name))
+        )
+    used_by = frappe.db.get_value(
+        "Attribute Value", {"diameter": diameter, "name": ("!=", name)}, "name"
+    )
+    if used_by:
+        frappe.throw(
+            _(
+                "Diameter {0} is already used by {1}. A Round size finds its sieve size by diameter, so each diameter can belong to one sieve size only."
+            ).format(frappe.bold(diameter), frappe.bold(used_by))
+        )
+
+    sieve_size_range = (sieve_size_range or "").strip()
+    if not sieve_size_range:
+        frappe.throw(
+            _("Select the Sieve Size Range of sieve size {0}.").format(
+                frappe.bold(name)
+            )
+        )
+    if not frappe.db.exists(
+        "Item Attribute Value",
+        {"parent": SIEVE_RANGE_ATTRIBUTE, "attribute_value": sieve_size_range},
+    ):
+        frappe.throw(
+            _("{0} is not a Sieve Size Range. Pick one of {1}.").format(
+                frappe.bold(sieve_size_range), ", ".join(get_sieve_size_ranges())
+            )
+        )
+    return {"diameter": diameter, "sieve_size_range": sieve_size_range}
+
+
 @frappe.whitelist()
 def create_request(
     order_table,
@@ -317,6 +493,8 @@ def create_request(
     batch_abbreviation=None,
     item_attribute_abbreviation=None,
     remarks=None,
+    diameter=None,
+    sieve_size_range=None,
 ):
     """Raise a request for a value missing from a dropdown in an Order BOM table.
 
@@ -327,7 +505,8 @@ def create_request(
     check_order_permission(order)
 
     size = SIZE_FIELDS.get((order_table, fieldname))
-    if not size and fieldname not in LIST_FIELDS[order_table]:
+    sieve = (order_table, fieldname) == SIEVE_FIELD
+    if not size and not sieve and fieldname not in LIST_FIELDS[order_table]:
         frappe.throw(_("A request cannot be raised for this field."))
 
     values = {
@@ -344,6 +523,16 @@ def create_request(
                 attribute_value,
                 new_size,
                 parent_attribute_value,
+                batch_abbreviation,
+            )
+        )
+    elif sieve:
+        values.update(
+            validate_sieve_request(
+                attribute_value,
+                new_size,
+                diameter,
+                sieve_size_range,
                 batch_abbreviation,
             )
         )
@@ -406,6 +595,59 @@ def validate_list_request(item_attribute, attribute_value, abbreviation):
         "attribute_value": attribute_value,
         "item_attribute_abbreviation": abbreviation,
     }
+
+
+def validate_sieve_request(
+    attribute_value, new_size, diameter, sieve_size_range, batch_abbreviation
+):
+    """Sieve Size: add an existing sieve size to the list, or ask for a new one."""
+    attribute_value = (attribute_value or "").strip()
+    new_size = (new_size or "").strip()
+    if bool(attribute_value) == bool(new_size):
+        frappe.throw(_("Either pick an existing sieve size or enter a new one."))
+
+    values = {"item_attribute": SIEVE_ATTRIBUTE, "is_size": 0}
+
+    if attribute_value:
+        if not frappe.db.exists("Attribute Value", attribute_value):
+            frappe.throw(
+                _("Sieve size {0} does not exist. Enter it as a new one.").format(
+                    frappe.bold(attribute_value)
+                )
+            )
+        check_sieve_not_listed(attribute_value)
+        check_is_sieve(attribute_value)
+        check_item_attribute_abbreviation(SIEVE_ATTRIBUTE, attribute_value)
+        values["attribute_value"] = attribute_value
+        values["item_attribute_abbreviation"] = attribute_value
+        return values
+
+    name = canonical_sieve(new_size)
+    if not name:
+        frappe.throw(sieve_format_message())
+    existing = frappe.db.get_value("Attribute Value", name, "name")
+    if existing:
+        frappe.throw(
+            _("{0} already exists. Pick it as an existing sieve size instead.").format(
+                frappe.bold(existing)
+            )
+        )
+    values.update(check_new_sieve(name, diameter, sieve_size_range))
+
+    batch_abbreviation = (batch_abbreviation or "").strip().upper()
+    if not batch_abbreviation:
+        frappe.throw(
+            _(
+                "Enter the Batch Abbreviation for the new sieve size. Batch names are built from it."
+            )
+        )
+    warn_batch_abbreviation_in_use(batch_abbreviation)
+    check_item_attribute_abbreviation(SIEVE_ATTRIBUTE, name)
+
+    values["new_size"] = name
+    values["batch_abbreviation"] = batch_abbreviation
+    values["item_attribute_abbreviation"] = name
+    return values
 
 
 def validate_size_request(
@@ -635,6 +877,9 @@ def get_approval_preview(request):
     doc = frappe.get_doc("Attribute Value Request", request)
     check_can_decide(doc)
 
+    if is_sieve_request(doc):
+        return get_sieve_approval_preview(doc)
+
     size = get_request_size(doc)
     # A requested new size may have been created since (e.g. approved for another shape);
     # approving then links that one, so say so and do not ask for a Batch Abbreviation.
@@ -672,7 +917,7 @@ def get_approval_preview(request):
     ):
         if round_size_without_sieve(value):
             warning = _(
-                "Sieve Size, Sieve Size Range and Weight Per Pcs will not fill on the Order for {0} until a sieve size with diameter {1} is set up in Attribute Value."
+                "Sieve Size, Sieve Size Range and Weight Per Pcs will not fill on the Order for {0} until a sieve size with diameter {1} exists. Ask for it with a request from the Sieve Size field."
             ).format(
                 frappe.bold(value),
                 frappe.bold(value.upper().replace(" MM", "").strip()),
@@ -689,9 +934,54 @@ def get_approval_preview(request):
     }
 
 
+def get_sieve_approval_preview(doc):
+    # A requested new sieve size may have been created since; approving then only adds it to
+    # the list.
+    created_since = doc.new_size and frappe.db.get_value(
+        "Attribute Value", doc.new_size, "name"
+    )
+    is_new = 1 if doc.new_size and not created_since else 0
+    if is_new:
+        summary = _(
+            "Create sieve size {0} (diameter {1} mm, range {2}) and add it to the {3} list"
+        ).format(
+            frappe.bold(doc.new_size),
+            frappe.bold(frappe.utils.flt(doc.diameter, 3)),
+            frappe.bold(doc.sieve_size_range),
+            frappe.bold(SIEVE_ATTRIBUTE),
+        )
+    elif created_since:
+        summary = _(
+            "Add {0} to the {1} list. It was created after this request."
+        ).format(frappe.bold(created_since), frappe.bold(SIEVE_ATTRIBUTE))
+    else:
+        summary = _("Add {0} to the {1} list").format(
+            frappe.bold(doc.attribute_value), frappe.bold(SIEVE_ATTRIBUTE)
+        )
+    return {
+        "summary": summary,
+        "warning": None,
+        "is_new_size": is_new,
+        "is_new_sieve": is_new,
+        "needs_list_abbreviation": 0,
+        "needs_weight": is_new,
+        "batch_abbreviation": doc.batch_abbreviation,
+        "item_attribute_abbreviation": doc.item_attribute_abbreviation,
+        "weight": doc.weight,
+        "diameter": doc.diameter,
+        "sieve_size_range": doc.sieve_size_range,
+        "sieve_range_attribute": SIEVE_RANGE_ATTRIBUTE,
+    }
+
+
 @frappe.whitelist(methods=["POST"])
 def approve_request(
-    request, batch_abbreviation=None, item_attribute_abbreviation=None, weight=None
+    request,
+    batch_abbreviation=None,
+    item_attribute_abbreviation=None,
+    weight=None,
+    diameter=None,
+    sieve_size_range=None,
 ):
     """Add the requested value where the Order dropdown reads it from, then mark the request Approved.
 
@@ -700,7 +990,9 @@ def approve_request(
     doc = lock_pending_request(request)
 
     size = get_request_size(doc)
-    if size:
+    if is_sieve_request(doc):
+        approve_sieve(doc, batch_abbreviation, weight, diameter, sieve_size_range)
+    elif size:
         approve_size(doc, size, batch_abbreviation, weight)
     else:
         approve_list_value(doc, item_attribute_abbreviation)
@@ -817,11 +1109,97 @@ def approve_size(doc, size, batch_abbreviation, weight):
         add_to_item_attribute(size["item_attribute"], attribute_value, attribute_value)
     doc.item_attribute_abbreviation = attribute_value
 
+    mark_as_size(size, attribute_value)
     link_size_to_parent(size, parent, attribute_value, weight)
     if size["table"] == "diamond_sieve_size" and parent != ROUND_SHAPE:
         set_fancy_diamond_weight(attribute_value, parent, weight)
     if size["has_weight"]:
         doc.weight = weight
+
+
+def approve_sieve(doc, batch_abbreviation, weight, diameter, sieve_size_range):
+    if not doc.new_size:
+        # An existing sieve size: only add it to the list.
+        check_is_sieve(doc.attribute_value)
+        approve_list_value(doc, doc.item_attribute_abbreviation or doc.attribute_value)
+        return
+
+    # The approver may have edited New Size on the form.
+    name = canonical_sieve(doc.new_size)
+    if not name:
+        frappe.throw(sieve_format_message())
+    doc.new_size = name
+
+    attribute_value = frappe.db.get_value("Attribute Value", name, "name")
+    if not attribute_value:
+        weight = frappe.utils.flt(weight if weight not in (None, "") else doc.weight, 3)
+        if weight <= 0:
+            frappe.throw(_("Enter the weight per piece in cts for this sieve size."))
+        details = check_new_sieve(
+            name,
+            diameter if diameter not in (None, "") else doc.diameter,
+            sieve_size_range or doc.sieve_size_range,
+        )
+        batch_abbreviation = (
+            (batch_abbreviation or doc.batch_abbreviation or "").strip().upper()
+        )
+        if not batch_abbreviation:
+            frappe.throw(
+                _(
+                    "Enter the Batch Abbreviation for the new sieve size. Batch names are built from it."
+                )
+            )
+        warn_batch_abbreviation_in_use(batch_abbreviation)
+        attribute_value = create_sieve(name, details, weight, batch_abbreviation)
+        doc.update(details)
+        doc.weight = weight
+        doc.batch_abbreviation = batch_abbreviation
+    doc.attribute_value = attribute_value
+
+    if not frappe.db.exists(
+        "Item Attribute Value",
+        {"parent": SIEVE_ATTRIBUTE, "attribute_value": attribute_value},
+    ):
+        # Sieve sizes are listed under their own name.
+        add_to_item_attribute(SIEVE_ATTRIBUTE, attribute_value, attribute_value)
+    doc.item_attribute_abbreviation = attribute_value
+
+
+def create_sieve(name, details, weight, batch_abbreviation):
+    """A sieve size set up like the existing ones (e.g. +11.5-12: Round, diameter 2.80)."""
+    attribute_value = frappe.get_doc(
+        {
+            "doctype": "Attribute Value",
+            "attribute_value": name,
+            "is_diamond_sieve_size": 1,
+            "diamond_shape": ROUND_SHAPE,
+            "diameter": details["diameter"],
+            "sieve_size_range": details["sieve_size_range"],
+            "weight_in_cts": weight,
+            "custom_batch_abbreviation": batch_abbreviation,
+            "custom_batch_or_serial_no": "Batch",
+        }
+    )
+    # Approvers are not given create rights on Attribute Value; the role was checked already.
+    attribute_value.insert(ignore_permissions=True)
+    return attribute_value.name
+
+
+def is_sieve_request(doc):
+    return (
+        doc.order_table == TABLE_LABELS[SIEVE_FIELD[0]]
+        and doc.order_field == SIEVE_FIELD[1]
+    )
+
+
+def mark_as_size(size, attribute_value):
+    """Tick this kind of size's flag on an existing value linked through a request.
+
+    A value may already be another kind of size, e.g. 10.00*9.00 MM set up as a Gemstone Size
+    and now linked to a diamond shape; it then becomes both, like the shared sizes already are.
+    """
+    if not is_flagged_size(size, attribute_value):
+        frappe.db.set_value("Attribute Value", attribute_value, size["flags"][0], 1)
 
 
 def create_size(size, name, batch_abbreviation):

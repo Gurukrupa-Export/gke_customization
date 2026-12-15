@@ -27,6 +27,8 @@
   "item_attribute_abbreviation",
   "column_break_size",
   "weight",
+  "diameter",
+  "sieve_size_range",
   "remarks_section",
   "remarks",
   "decision_section",
@@ -134,20 +136,20 @@
    "label": "Existing Value",
    "options": "Attribute Value",
    "in_list_view": 1,
-   "description": "The value already in the system. Empty for a new size until it is approved."
+   "description": "The value already in the system. Empty for a new size or sieve size until it is approved."
   },
   {
    "fieldname": "new_size",
    "fieldtype": "Data",
    "label": "New Size",
-   "depends_on": "eval:doc.is_size",
-   "description": "Only for a size that does not exist yet, e.g. 6.30*4.30 MM."
+   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size'",
+   "description": "Only for a size or sieve size that does not exist yet, e.g. 6.30*4.30 MM or +11-11.5."
   },
   {
    "fieldname": "size_section",
    "fieldtype": "Section Break",
    "label": "Size Details",
-   "depends_on": "eval:doc.is_size"
+   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size'"
   },
   {
    "fieldname": "parent_attribute_value",
@@ -155,7 +157,8 @@
    "label": "Stone Shape / Finding Sub-Category",
    "options": "Attribute Value",
    "read_only": 1,
-   "description": "The record whose size list the size is added to."
+   "description": "The record whose size list the size is added to.",
+   "depends_on": "eval:doc.is_size"
   },
   {
    "fieldname": "batch_abbreviation",
@@ -177,7 +180,23 @@
    "fieldtype": "Float",
    "label": "Weight",
    "precision": "3",
-   "description": "Filled by the approver. Diamond and finding sizes only."
+   "description": "Filled by the approver. Diamond and finding sizes; for a sieve size, the weight per piece in cts."
+  },
+  {
+   "fieldname": "diameter",
+   "fieldtype": "Float",
+   "label": "Diameter (mm)",
+   "precision": "3",
+   "depends_on": "eval:doc.order_field=='diamond_sieve_size'",
+   "description": "New sieve size only. A Round size with this mm number fills this sieve size on the Order."
+  },
+  {
+   "fieldname": "sieve_size_range",
+   "fieldtype": "Link",
+   "options": "Attribute Value",
+   "label": "Sieve Size Range",
+   "depends_on": "eval:doc.order_field=='diamond_sieve_size'",
+   "description": "New sieve size only, e.g. +8-11."
   },
   {
    "fieldname": "remarks_section",
@@ -224,7 +243,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-11 18:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GKE Order Forms",
  "name": "Attribute Value Request",
