@@ -19,6 +19,7 @@ punches. It therefore enqueues the check to run after the transaction commits.
 """
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, now_datetime
 
 from gke_customization.gke_hrms.ot_resolver import (
@@ -30,6 +31,7 @@ from gke_customization.gke_hrms.ot_resolver import (
 )
 from gke_customization.gke_hrms.punch_pairing import (
     get_attendance_review_user,
+    get_attendance_reviewers,
     is_session_pairing_enabled,
 )
 from gke_customization.gke_hrms.utils import _log_exc
@@ -37,6 +39,10 @@ from gke_customization.gke_hrms.utils import _log_exc
 MISSING_OUT = "Missing OUT"
 MISSING_IN = "Missing IN"
 UNPAIRED = "Unpaired punch"
+
+FLAG_RECENT_ATTENDANCES_JOB_ID = "gke_flag_recent_attendances"
+FLAG_RECENT_ATTENDANCES_WATERMARK_KEY = "gke_flag_recent_attendances_last_run"
+COMMIT_BATCH_SIZE = 100
 
 
 def flag_attendance_punch_errors(doc, method=None):
@@ -79,11 +85,13 @@ def flag_attendance_by_name(attendance):
                 doc
             )  # clean day: card ledger was built before linking
     except Exception:
-        _log_exc(f"punch flag failed: {attendance}")
+        _log_exc("punch flag failed: {0}".format(attendance))
     frappe.db.commit()
 
 
-def detect_and_flag_punch_error(doc) -> str | None:
+def detect_and_flag_punch_error(
+    doc, reviewer_map=None, default_reviewer=None
+) -> str | None:
     """Detect a broken punch chain and resolve it using approved OT.
 
     If approved OT cannot resolve the missing OUT, the attendance is
@@ -114,7 +122,7 @@ def detect_and_flag_punch_error(doc) -> str | None:
     # No approved OT or OT resolution failed.
     # Send the attendance to HR for regularization.
     doc.db_set("punch_error", error)
-    _create_todo(doc, error)
+    _create_todo(doc, error, reviewer_map, default_reviewer)
 
     ensure_monthly_in_out_log(doc.employee, doc.attendance_date)
 
@@ -125,63 +133,171 @@ def detect_and_flag_punch_error(doc) -> str | None:
     return error
 
 
+def enqueue_flag_recent_attendances():
+    """Cron entry: run the recent attendance flagging on the long queue."""
+    job = frappe.enqueue(
+        "gke_customization.gke_hrms.attendance_flags.flag_recent_attendances",
+        queue="long",
+        job_id=FLAG_RECENT_ATTENDANCES_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("flag_recent_attendances").info(
+            "Previous flag_recent_attendances run is still active. Skipping this run."
+        )
+
+
 def flag_recent_attendances(days: int = 3):
     """Flag recent attendances whose linked punch sequence is broken.
 
     This is the authoritative pass because auto-attendance links checkins
-    to Attendance after submission.
+    to Attendance after submission. The Monthly In-Out Log is refreshed only
+    for attendances that are flagged, newly broken, or modified since the last
+    fully successful run.
     """
     if not is_session_pairing_enabled():
         return
 
-    from_date = add_days(now_datetime().date(), -days)
+    run_started_at = now_datetime()
+    last_run = frappe.db.get_global(FLAG_RECENT_ATTENDANCES_WATERMARK_KEY)
+    from_date = add_days(run_started_at.date(), -days)
 
-    names = frappe.get_all(
+    attendances = frappe.get_all(
         "Attendance",
         filters={
             "attendance_date": [">=", from_date],
             "docstatus": 1,
         },
-        pluck="name",
+        fields=["name", "punch_error", "modified"],
     )
+    names = [row.name for row in attendances]
+    log_types_by_attendance = get_log_types_by_attendance(names)
+
+    broken_names = set()
+    names_to_refresh = []
+    for row in attendances:
+        is_broken = bool(_detect_punch_error(log_types_by_attendance.get(row.name, [])))
+        if is_broken:
+            broken_names.add(row.name)
+        if (
+            row.punch_error
+            or is_broken
+            or not last_run
+            or str(row.modified) >= last_run
+        ):
+            names_to_refresh.append(row.name)
+
+    failed = 0
+    flagged = 0
 
     from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import (
         refresh_monthly_in_out_logs,
     )
 
     try:
-        refresh_monthly_in_out_logs(names)
+        refresh_monthly_in_out_logs(names_to_refresh)
     except Exception:
+        failed += 1
         _log_exc("Monthly In-Out Log refresh failed for recent attendances")
 
-    flagged = 0
+    flagged_names = {row.name for row in attendances if row.punch_error}
+    names_to_process = [
+        name for name in names if name in flagged_names or name in broken_names
+    ]
+    docs_by_name = {
+        row.name: row
+        for row in frappe.get_all(
+            "Attendance",
+            filters={"name": ["in", names_to_process]},
+            fields=["name", "employee"],
+        )
+    }
+    rejected_keys = _get_rejected_resolution_keys(names_to_process)
+    reviewer_map, default_reviewer = get_attendance_reviewers(
+        {row.employee for row in docs_by_name.values()}
+    )
 
-    for name in names:
-        doc = frappe.get_doc("Attendance", name)
-
-        if doc.get("punch_error"):
-            # Already flagged: OT may have been approved since. Retry.
-            _retry_ot_resolution(doc)
-            continue
-
+    for index, name in enumerate(names_to_process, start=1):
+        save_point = "flag_recent_attendance"
+        frappe.db.savepoint(save_point)
         try:
-            result = detect_and_flag_punch_error(doc)
+            doc = frappe.get_doc("Attendance", name)
 
-            if result and result != "resolved-via-approved-ot":
-                flagged += 1
-
+            if doc.get("punch_error"):
+                # Already flagged: OT may have been approved since. Retry.
+                _retry_ot_resolution(doc, rejected_keys)
+            else:
+                result = detect_and_flag_punch_error(
+                    doc, reviewer_map, default_reviewer
+                )
+                if result and result != "resolved-via-approved-ot":
+                    flagged += 1
         except Exception:
-            _log_exc(f"punch flag failed: {name}")
+            failed += 1
+            frappe.db.rollback(save_point=save_point)
+            _log_exc("punch flag failed: {0}".format(name))
 
+        if index % COMMIT_BATCH_SIZE == 0:
+            frappe.db.commit()
+
+    if not failed:
+        frappe.db.set_global(FLAG_RECENT_ATTENDANCES_WATERMARK_KEY, str(run_started_at))
     frappe.db.commit()
 
     return {
         "checked": len(names),
         "flagged": flagged,
+        "failed": failed,
     }
 
 
-def _retry_ot_resolution(doc):
+def _get_rejected_resolution_keys(attendance_names):
+    """Return {(employee, attendance_date)} whose Monthly In-Out Log was
+    rejected by HR, in one query."""
+    if not attendance_names:
+        return set()
+
+    attendances = frappe.get_all(
+        "Attendance",
+        filters={"name": ["in", attendance_names]},
+        fields=["employee", "attendance_date"],
+    )
+    rejected_logs = frappe.get_all(
+        MIL_DOCTYPE,
+        filters={
+            "employee": ["in", list({row.employee for row in attendances})],
+            "attendance_date": [
+                "in",
+                list({row.attendance_date for row in attendances}),
+            ],
+            "docstatus": ["<", 2],
+            "resolution_status": RES_REJECTED,
+        },
+        fields=["employee", "attendance_date"],
+    )
+    return {(row.employee, row.attendance_date) for row in rejected_logs}
+
+
+def get_log_types_by_attendance(attendance_names):
+    """Return {attendance: [log_type, ...]} ordered by punch time, in one query."""
+    if not attendance_names:
+        return {}
+
+    checkins = frappe.get_all(
+        "Employee Checkin",
+        filters={"attendance": ["in", attendance_names]},
+        fields=["attendance", "log_type"],
+        order_by="time asc",
+    )
+    log_types_by_attendance = {}
+    for checkin in checkins:
+        log_types_by_attendance.setdefault(checkin.attendance, []).append(
+            checkin.log_type
+        )
+    return log_types_by_attendance
+
+
+def _retry_ot_resolution(doc, rejected_keys):
     """OT Logs are often approved 1-2 days after the day itself: give an
     already-flagged Missing OUT another chance to auto-resolve.
 
@@ -190,23 +306,11 @@ def _retry_ot_resolution(doc):
     if doc.get("punch_error") != MISSING_OUT:
         return
 
-    try:
-        status = frappe.db.get_value(
-            MIL_DOCTYPE,
-            {
-                "employee": doc.employee,
-                "attendance_date": doc.attendance_date,
-                "docstatus": ["<", 2],
-            },
-            "resolution_status",
-        )
-        if status == RES_REJECTED:
-            return
+    if (doc.employee, doc.attendance_date) in rejected_keys:
+        return
 
-        # on success: OUT checkin created, ToDo closed, card updated
-        try_resolve_with_approved_ot(doc)
-    except Exception:
-        _log_exc(f"OT retry failed: {doc.name}")
+    # on success: OUT checkin created, ToDo closed, card updated
+    try_resolve_with_approved_ot(doc)
 
 
 def _refresh_monthly_in_out_log_card(attendance_doc):
@@ -258,7 +362,7 @@ def _detect_punch_error(checkins) -> str | None:
     return UNPAIRED
 
 
-def _create_todo(doc, error):
+def _create_todo(doc, error, reviewer_map=None, default_reviewer=None):
     """Create one open HR ToDo for the attendance error."""
     exists = frappe.db.exists(
         {
@@ -275,14 +379,15 @@ def _create_todo(doc, error):
     frappe.get_doc(
         {
             "doctype": "ToDo",
-            "allocated_to": get_attendance_review_user(doc),
+            "allocated_to": get_attendance_review_user(
+                doc, reviewer_map, default_reviewer
+            ),
             "reference_type": "Attendance",
             "reference_name": doc.name,
-            "description": (
-                f"Attendance {doc.name} for {doc.employee_name} on "
-                f"{doc.attendance_date} flagged: {error}. "
+            "description": _(
+                "Attendance {0} for {1} on {2} flagged: {3}. "
                 "Please review in the Monthly In-Out Log or correct via Manual Punch."
-            ),
+            ).format(doc.name, doc.employee_name, doc.attendance_date, error),
             "priority": "High",
             "status": "Open",
         }

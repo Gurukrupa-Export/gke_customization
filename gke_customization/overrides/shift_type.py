@@ -6,6 +6,7 @@ from frappe.utils import add_days, cint, getdate
 from hrms.hr.doctype.shift_type.shift_type import ShiftType
 
 DEFAULT_OVERLAP_DAYS = 7
+FULL_ABSENT_RECONCILIATION_JOB_ID = "gke_full_absent_reconciliation"
 
 
 class CustomShiftType(ShiftType):
@@ -28,6 +29,8 @@ class CustomShiftType(ShiftType):
         finally:
             self.process_attendance_after = original_start
 
+        # Reached only when super()._process finished without raising, so a failed run
+        # never moves the watermark.
         self.update_absent_reconciled_till()
 
     def get_absent_marking_start_date(self):
@@ -45,7 +48,14 @@ class CustomShiftType(ShiftType):
         return max(getdate(self.process_attendance_after), getdate(start_date))
 
     def update_absent_reconciled_till(self):
+        if not self.last_sync_of_checkin:
+            return
+
         reconciled_till = add_days(getdate(self.last_sync_of_checkin), -1)
+        current_value = self.get("custom_absent_reconciled_till")
+        if current_value and getdate(current_value) >= reconciled_till:
+            return
+
         self.custom_absent_reconciled_till = reconciled_till
         frappe.db.set_value(
             "Shift Type",
@@ -65,15 +75,41 @@ def get_incremental_settings():
     )
 
 
+def enqueue_full_absent_reconciliation():
+    """Queue the full absent reconciliation on the long queue. A run that is
+    already queued or running is not queued a second time."""
+    job = frappe.enqueue(
+        "gke_customization.overrides.shift_type.process_full_absent_reconciliation",
+        queue="long",
+        job_id=FULL_ABSENT_RECONCILIATION_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("full_absent_reconciliation").info(
+            "Full absent reconciliation not queued, a previous run is still queued or running"
+        )
+
+
 def process_full_absent_reconciliation():
-    """Nightly job: process absent marking for the full range, as the standard run does."""
+    """Nightly job: process absent marking for the full range, as the standard run does.
+
+    Each shift is committed on its own, so a failure in one shift does not undo the others.
+    """
     shift_names = frappe.get_all(
         "Shift Type", filters={"enable_auto_attendance": 1}, pluck="name"
     )
     for shift_name in shift_names:
-        shift = frappe.get_cached_doc("Shift Type", shift_name)
-        shift.flags.full_absent_reconciliation = True
         try:
+            shift = frappe.get_doc("Shift Type", shift_name)
+            shift.flags.full_absent_reconciliation = True
             shift.process_auto_attendance()
-        finally:
-            shift.flags.full_absent_reconciliation = False
+            frappe.db.commit()
+        except Exception:
+            # The watermark was not advanced for this shift. Continue with the others.
+            frappe.db.rollback()
+            frappe.log_error(
+                title="Full absent reconciliation failed for Shift Type {0}".format(
+                    shift_name
+                ),
+                message=frappe.get_traceback(),
+            )
