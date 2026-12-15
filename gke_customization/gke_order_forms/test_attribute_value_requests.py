@@ -38,7 +38,13 @@ class TestBatchAbbreviation(unittest.TestCase):
         # 1-9 become A-I, 0 stays, everything else is dropped.
         self.assertEqual(avr.suggest_batch_abbreviation("6.30*4.30 MM"), "FC0DC0")
         self.assertEqual(avr.suggest_batch_abbreviation("1.65 MM"), "AFE")
-        self.assertEqual(avr.suggest_batch_abbreviation("18.00 INCH"), "AH00")
+
+    def test_inch_sizes_end_in_in(self):
+        # Same numbers in MM and INCH must not get the same suggestion.
+        self.assertEqual(avr.suggest_batch_abbreviation("2.00 MM"), "B00")
+        self.assertEqual(avr.suggest_batch_abbreviation("2.00 INCH"), "B00IN")
+        self.assertEqual(avr.suggest_batch_abbreviation("18.00 INCH"), "AH00IN")
+        self.assertEqual(avr.suggest_batch_abbreviation("1.50*2.00 INCH"), "AE0B00IN")
 
 
 class TestRequestSize(unittest.TestCase):

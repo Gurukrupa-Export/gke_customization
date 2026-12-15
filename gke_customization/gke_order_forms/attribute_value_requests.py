@@ -296,13 +296,16 @@ def suggest_batch_abbreviation(canonical):
     """The pattern most existing sizes follow: digits 1-9 become A-I, 0 stays, the rest is dropped.
 
     "6.30*4.30 MM" -> "FC0DC0". Only a suggestion: about a third of existing sizes differ.
+    Inch sizes get "IN" at the end, as IT does by hand, so "2.00 INCH" ("B00IN") does not
+    clash with "2.00 MM" ("B00").
     """
-    numbers = canonical.rsplit(" ", 1)[0]
-    return "".join(
+    numbers, _sep, unit = canonical.rpartition(" ")
+    letters = "".join(
         chr(ord("A") + int(c) - 1) if c in "123456789" else c
         for c in numbers
         if c.isdigit()
     )
+    return letters + "IN" if unit == "INCH" else letters
 
 
 @frappe.whitelist()
