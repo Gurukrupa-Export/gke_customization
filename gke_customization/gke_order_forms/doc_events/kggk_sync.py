@@ -5095,6 +5095,11 @@ RECONCILE_LIMIT = 200
 MAX_RECONCILE_ATTEMPTS = 5
 
 
+# Candidates read per query in `_drifted`. Each page is filtered by `plan_linked` before the
+# next is read, so a pass stops as soon as it has its budget instead of loading every row.
+DRIFT_PAGE_SIZE = 500
+
+
 def _drifted(doctype, target, limit):
 	"""Records whose local version is newer than what KGGK last received.
 
@@ -5104,40 +5109,60 @@ def _drifted(doctype, target, limit):
 
 	Only records a plan still links (`plan_linked`) count - the same rule as a save. The limit
 	is applied after that filter, not in the query: otherwise the oldest unlinked rows would
-	fill every pass and the linked ones behind them would never be reached.
+	fill every pass and the linked ones behind them would never be reached. Candidates are
+	read in keyset pages (oldest first, name as tie-breaker) and each page is filtered before
+	the next is read, so unlinked rows are stepped over rather than counted, and a pass stops
+	once it has `limit` linked records instead of reading the whole table.
 	"""
+	limit = cint(limit)
 	if limit <= 0:
 		return []
-	rows = frappe.db.sql(
-		f"""
-		select   state.record_name
-		from     `tabKGGK Sync State` state
-		join     `tab{doctype}` source on source.name = state.record_name
-		where    state.record_doctype = %(doctype)s
-		and      state.target_site = %(target)s
-		and      (
-		             (state.status = 'Synced' and (
-		                 state.local_modified is null or source.modified > state.local_modified
-		             ))
-		             -- Pending is a push that was asked for and may never have been queued:
-		             -- redis was down, the worker died, or the deduplicated job id was
-		             -- refused because one was already running. It is the only record of
-		             -- that intent, so it has to be visible here.
-		             or (state.status in ('Pending', 'Partial')
-		                 and state.attempts < %(max_attempts)s)
-		             or (state.status = 'Failed' and state.attempts < %(max_attempts)s)
-		         )
-		order by source.modified asc
-		""",
-		{
-			"doctype": doctype,
-			"target": target,
-			"max_attempts": MAX_RECONCILE_ATTEMPTS,
-		},
-		pluck=True,
-	)
-	linked = plan_linked(doctype, rows)
-	return [name for name in rows or [] if name in linked][: cint(limit)]
+
+	found = []
+	after = None
+	while len(found) < limit:
+		rows = frappe.db.sql(
+			f"""
+			select   state.record_name, source.modified
+			from     `tabKGGK Sync State` state
+			join     `tab{doctype}` source on source.name = state.record_name
+			where    state.record_doctype = %(doctype)s
+			and      state.target_site = %(target)s
+			and      (
+			             (state.status = 'Synced' and (
+			                 state.local_modified is null or source.modified > state.local_modified
+			             ))
+			             -- Pending is a push that was asked for and may never have been queued:
+			             -- redis was down, the worker died, or the deduplicated job id was
+			             -- refused because one was already running. It is the only record of
+			             -- that intent, so it has to be visible here.
+			             or (state.status in ('Pending', 'Partial')
+			                 and state.attempts < %(max_attempts)s)
+			             or (state.status = 'Failed' and state.attempts < %(max_attempts)s)
+			         )
+			{"and (source.modified > %(after_modified)s or (source.modified = %(after_modified)s and state.record_name > %(after_name)s))" if after else ""}
+			order by source.modified asc, state.record_name asc
+			limit    %(page)s
+			""",
+			{
+				"doctype": doctype,
+				"target": target,
+				"max_attempts": MAX_RECONCILE_ATTEMPTS,
+				"after_modified": after[1] if after else None,
+				"after_name": after[0] if after else None,
+				"page": DRIFT_PAGE_SIZE,
+			},
+		)
+		if not rows:
+			break
+		names = [row[0] for row in rows]
+		linked = plan_linked(doctype, names)
+		found.extend(name for name in names if name in linked)
+		if len(rows) < DRIFT_PAGE_SIZE:
+			break
+		after = rows[-1]
+
+	return found[:limit]
 
 
 def reconcile_changes():
