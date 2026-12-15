@@ -309,18 +309,56 @@ class OTRequest(Document):
         )
 
     def add_remote_ot_rows(self, requested_ot_hours, attendance_requests):
-        if not attendance_requests:
+        """Add OD/WFH rows for the requested employees not yet in OT Details. Employees without a Work From
+        Home or On Duty Attendance Request get a row with blank timing so HR can enter the OT time."""
+        employees_with_ot_rows = {row.employee for row in self.ot_details}
+        pending_employees = [
+            employee
+            for employee in requested_ot_hours
+            if employee not in employees_with_ot_rows
+        ]
+        if not pending_employees:
             return
 
-        employee_details = {
+        employee_details = self.get_ot_eligible_employee_details(pending_employees)
+
+        requests_by_employee = {}
+        for request in attendance_requests:
+            requests_by_employee.setdefault(request.employee, []).append(request)
+
+        remote_rows = []
+        for employee in pending_employees:
+            employee_detail = employee_details.get(employee)
+            if not employee_detail:
+                continue
+
+            ot_request_hrs = requested_ot_hours.get(employee)
+            employee_requests = requests_by_employee.get(employee)
+            if not employee_requests:
+                remote_rows.append(
+                    self.append_remote_ot_row(employee_detail, ot_request_hrs)
+                )
+                continue
+
+            for request in employee_requests:
+                remote_rows.append(
+                    self.append_remote_ot_row(
+                        employee_detail,
+                        ot_request_hrs,
+                        shift=request.shift,
+                        work_location=WORK_LOCATION_BY_REASON[request.reason],
+                    )
+                )
+
+        self.refresh_ot_rows_from_attendance(remote_rows)
+
+    def get_ot_eligible_employee_details(self, employees):
+        return {
             employee.name: employee
             for employee in frappe.get_all(
                 "Employee",
                 filters={
-                    "name": [
-                        "in",
-                        list({request.employee for request in attendance_requests}),
-                    ],
+                    "name": ["in", employees],
                     "product_incentive_applicable": 1,
                 },
                 fields=[
@@ -336,32 +374,25 @@ class OTRequest(Document):
             )
         }
 
-        remote_rows = []
-        for request in attendance_requests:
-            employee = employee_details.get(request.employee)
-            if not employee:
-                continue
-
-            remote_rows.append(
-                self.append(
-                    "ot_details",
-                    {
-                        "employee": request.employee,
-                        "employee_name": employee.employee_name,
-                        "company": employee.company,
-                        "designation": employee.designation,
-                        "department": employee.department,
-                        "branch": employee.branch,
-                        "old_employee_code": employee.old_employee_code,
-                        "attendance_date": self.date,
-                        "shift": request.shift or employee.default_shift,
-                        "work_location": WORK_LOCATION_BY_REASON[request.reason],
-                        "ot_request_hrs": requested_ot_hours.get(request.employee),
-                    },
-                )
-            )
-
-        self.refresh_ot_rows_from_attendance(remote_rows)
+    def append_remote_ot_row(
+        self, employee, ot_request_hrs, shift=None, work_location=None
+    ):
+        return self.append(
+            "ot_details",
+            {
+                "employee": employee.name,
+                "employee_name": employee.employee_name,
+                "company": employee.company,
+                "designation": employee.designation,
+                "department": employee.department,
+                "branch": employee.branch,
+                "old_employee_code": employee.old_employee_code,
+                "attendance_date": self.date,
+                "shift": shift or employee.default_shift,
+                "work_location": work_location,
+                "ot_request_hrs": ot_request_hrs,
+            },
+        )
 
     def validate_ot_attendance_details(self):
         self.validate_employees_eligible_for_ot()
@@ -424,6 +455,9 @@ class OTRequest(Document):
         return getdate(row.attendance_date or self.date)
 
     def get_ot_time_range_error(self, row):
+        if not row.work_location:
+            return _("Row {0}: Please select Work Location.").format(row.idx)
+
         if not (row.from_time and row.to_time):
             return _("Row {0}: Enter both From Time and To Time").format(row.idx)
 
@@ -613,6 +647,7 @@ class OTRequest(Document):
 
     def create_checkins_from_ot_details(self):
         """Create IN/OUT checkins from the OT Details From/To Time and update the employee's Attendance."""
+        self.flags.absent_ot_row_indexes = set()
         rows = [
             row
             for row in self.ot_details
@@ -626,6 +661,10 @@ class OTRequest(Document):
 
         self.validate_ot_time_window(rows)
         attendance_by_employee_date = self.get_attendance_for_ot_rows(rows)
+        rows = self.skip_absent_ot_rows(rows, attendance_by_employee_date)
+        if not rows:
+            return
+
         existing_checkins = self.get_existing_checkins_for_ot_rows(rows)
 
         save_point = "ot_details_checkin"
@@ -716,6 +755,7 @@ class OTRequest(Document):
                 "in_time",
                 "out_time",
                 "working_hours",
+                "status",
             ],
         )
         attendance_by_employee_date = {
@@ -735,6 +775,39 @@ class OTRequest(Document):
             frappe.throw("<br>".join(missing), title=_("Attendance Not Found"))
 
         return attendance_by_employee_date
+
+    def skip_absent_ot_rows(self, rows, attendance_by_employee_date):
+        """Leave out rows whose Attendance is Absent or On Leave, so no checkins or OT Log are created for them."""
+        messages = []
+        rows_to_process = []
+
+        for row in rows:
+            attendance = attendance_by_employee_date[
+                (row.employee, getdate(row.attendance_date))
+            ]
+            if attendance.status in ("Absent", "On Leave"):
+                self.flags.absent_ot_row_indexes.add(row.idx)
+                messages.append(
+                    _(
+                        "Row {0}: Employee <b>{1}</b> is {2} on <b>{3}</b>, OT cannot be created."
+                    ).format(
+                        row.idx,
+                        row.employee,
+                        _(attendance.status),
+                        frappe.format(row.attendance_date, "Date"),
+                    )
+                )
+            else:
+                rows_to_process.append(row)
+
+        if messages:
+            frappe.msgprint(
+                "<br>".join(messages),
+                title=_("OT Skipped for Absent Employees"),
+                indicator="orange",
+            )
+
+        return rows_to_process
 
     def get_existing_checkins_for_ot_rows(self, rows):
         employees = list({row.employee for row in rows})
@@ -856,6 +929,7 @@ class OTRequest(Document):
         linked_rows = [
             row for row in self.ot_details if row.ot_log and is_ot_row_allowed(row)
         ]
+        absent_row_indexes = self.flags.absent_ot_row_indexes or set()
 
         frappe.flags.in_ot_auto_sync = True
         try:
@@ -865,7 +939,9 @@ class OTRequest(Document):
                 [
                     row
                     for row in self.ot_details
-                    if not row.ot_log and is_ot_row_allowed(row)
+                    if not row.ot_log
+                    and is_ot_row_allowed(row)
+                    and row.idx not in absent_row_indexes
                 ]
             )
         finally:

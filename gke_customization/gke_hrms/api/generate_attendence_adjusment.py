@@ -8,6 +8,14 @@ from frappe import _
 from frappe.utils import add_days, flt, get_datetime, getdate
 from frappe.utils.file_manager import get_file_path
 
+from gke_customization.gke_hrms.sandwich_rule import (
+    LEAVE_WITHOUT_PAY,
+    get_attendance_request_dates,
+    get_day_status_map,
+    get_lookup_window,
+    get_sandwiched_holidays,
+)
+
 PIECE_WORK = "piecework"
 
 
@@ -477,22 +485,32 @@ def set_adjustment_failed(doc):
     frappe.db.commit()
 
 
-def create_product_incentive(employee, company, payroll_date, amount):
-    existing_incentives = frappe.get_all(
+def get_existing_product_incentives(employees, from_date, to_date):
+    incentives = frappe.get_all(
         "Additional Salary",
         filters={
-            "employee": employee,
-            "payroll_date": payroll_date,
+            "employee": ["in", employees],
+            "payroll_date": ["between", [from_date, to_date]],
             "salary_component": "Product Incentive",
             "docstatus": 1,
         },
-        pluck="name",
+        fields=["name", "employee"],
     )
 
-    for name in existing_incentives:
+    incentive_map = defaultdict(list)
+    for incentive in incentives:
+        incentive_map[incentive.employee].append(incentive.name)
+
+    return incentive_map
+
+
+def cancel_product_incentives(incentive_names):
+    for name in incentive_names:
         frappe.db.set_value("Additional Salary", name, "docstatus", 2)
         frappe.clear_document_cache("Additional Salary", name)
 
+
+def create_product_incentive(employee, company, payroll_date, amount):
     additional_salary = frappe.get_doc(
         {
             "doctype": "Additional Salary",
@@ -530,51 +548,66 @@ def create_employee_checkin(employee, time, log_type):
         raise
 
 
-def get_checkin_log_types_by_date(employee, start, end):
-    checkins = frappe.get_all(
-        "Employee Checkin",
+def get_existing_attendance_dates(employees, from_date, to_date):
+    """Return (employee, date) pairs that already have a draft or submitted Attendance."""
+    attendances = frappe.get_all(
+        "Attendance",
         filters={
-            "employee": employee,
-            "time": [
-                "between",
-                [
-                    "{0} 00:00:00".format(add_days(start, -1)),
-                    "{0} 23:59:59".format(add_days(end, 1)),
-                ],
-            ],
+            "employee": ["in", employees],
+            "docstatus": ["<", 2],
+            "attendance_date": ["between", [from_date, to_date]],
         },
-        fields=["time", "log_type"],
+        fields=["employee", "attendance_date"],
     )
+    return {
+        (attendance.employee, getdate(attendance.attendance_date))
+        for attendance in attendances
+    }
 
-    checkin_map = defaultdict(set)
-    for checkin in checkins:
-        checkin_map[getdate(checkin.time)].add(checkin.log_type)
-    return checkin_map
+
+def get_sandwich_context(employees, from_date, to_date):
+    """Batch fetch the attendance data the Sandwich Rule needs for all employees of the tool."""
+    lookup_start, lookup_end = get_lookup_window(from_date, to_date)
+    return frappe._dict(
+        day_status_map=get_day_status_map(employees, lookup_start, lookup_end),
+        attendance_request_dates=get_attendance_request_dates(
+            employees, lookup_start, lookup_end
+        ),
+        existing_attendance=get_existing_attendance_dates(
+            employees, from_date, to_date
+        ),
+    )
 
 
 def mark_unpaid_sandwich_holidays(
-    employee, start, end, weekly_off_dates, paid_holiday_dates
+    employee, start, end, present_dates, public_holidays, weekly_offs, sandwich_context
 ):
-    """Mark a paid holiday as Leave Without Pay when the working day before or after it has no full punch."""
-    if not paid_holiday_dates:
+    """Mark paid holidays in the period as Leave Without Pay using the shared Sandwich Rule.
+
+    Inside the period, a working date is Present when the tool created checkins for it
+    and Absent otherwise. Dates outside the period use the employee's attendance.
+    """
+    candidate_holidays = {date for date in public_holidays if start <= date <= end}
+    if not candidate_holidays:
         return
 
-    checkin_map = get_checkin_log_types_by_date(employee, start, end)
-    holiday_dates = weekly_off_dates | paid_holiday_dates
-    full_punch = {"IN", "OUT"}
+    non_working_days = public_holidays | weekly_offs
 
-    for holiday_date in sorted(paid_holiday_dates):
-        previous_date = getdate(add_days(holiday_date, -1))
-        while previous_date in holiday_dates:
-            previous_date = getdate(add_days(previous_date, -1))
+    def get_status(day):
+        if start <= day <= end and day not in non_working_days:
+            return "Present" if day in present_dates else "Absent"
+        return sandwich_context.day_status_map.get((employee, day), "Present")
 
-        next_date = getdate(add_days(holiday_date, 1))
-        while next_date in holiday_dates:
-            next_date = getdate(add_days(next_date, 1))
+    sandwiched_holidays = get_sandwiched_holidays(
+        public_holidays,
+        weekly_offs,
+        candidate_holidays,
+        get_status,
+        sandwich_context.attendance_request_dates.get(employee, set()),
+    )
 
-        if full_punch.issubset(checkin_map[previous_date]) and full_punch.issubset(
-            checkin_map[next_date]
-        ):
+    for holiday_date in sorted(sandwiched_holidays):
+        if (employee, holiday_date) in sandwich_context.existing_attendance:
             continue
 
         attendance = frappe.get_doc(
@@ -583,7 +616,7 @@ def mark_unpaid_sandwich_holidays(
                 "employee": employee,
                 "attendance_date": holiday_date,
                 "status": "On Leave",
-                "leave_type": "Leave Without Pay",
+                "leave_type": LEAVE_WITHOUT_PAY,
             }
         )
         attendance.insert(ignore_permissions=True)
@@ -606,10 +639,17 @@ def update_proceed_check_in_modify(docname):
         log_flagged_employees(doc, flagged)
 
         holiday_lists = get_employee_holiday_lists(employee_map)
+        lookup_start, lookup_end = get_lookup_window(doc.from_date, doc.to_date)
         weekly_off_map, paid_holiday_map = get_holiday_map(
             [holiday_lists[row.employee] for row in valid_rows],
-            doc.from_date,
-            doc.to_date,
+            lookup_start,
+            lookup_end,
+        )
+        sandwich_context = get_sandwich_context(
+            [row.employee for row in valid_rows], doc.from_date, doc.to_date
+        )
+        existing_incentives = get_existing_product_incentives(
+            [row.employee for row in valid_rows], doc.from_date, doc.to_date
         )
 
         for row in valid_rows:
@@ -628,6 +668,8 @@ def update_proceed_check_in_modify(docname):
                 },
             )
             clear_conflicting_records(employee, start, end)
+            # The latest tool run replaces any incentive created by an earlier run for this period
+            cancel_product_incentives(existing_incentives[employee])
 
             monthly_salary = flt(row.monthly_salary)
             actual_salary = flt(row.actual_salary)
@@ -696,8 +738,15 @@ def update_proceed_check_in_modify(docname):
                 create_employee_checkin(employee, shift_start, "IN")
                 create_employee_checkin(employee, shift_end, "OUT")
 
+            holiday_list = holiday_lists[employee]
             mark_unpaid_sandwich_holidays(
-                employee, start, end, weekly_off_dates, paid_holiday_dates
+                employee,
+                start,
+                end,
+                set(dates_to_create),
+                paid_holiday_map[holiday_list],
+                weekly_off_map[holiday_list],
+                sandwich_context,
             )
             frappe.db.commit()
 
