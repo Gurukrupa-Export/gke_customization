@@ -1,13 +1,7 @@
 // Copyright (c) 2026, Gurukrupa Export and contributors
 // For license information, please see license.txt
 
-// frappe.ui.form.on("Attendance Adjustment Tool", {
-// 	refresh(frm) {
-
-// 	},
-// });
-// Copyright (c) 2026, Gurukrupa Export and contributors
-// For license information, please see license.txt
+const ADJUSTMENT_API = "gke_customization.gke_hrms.api.generate_attendence_adjusment";
 
 frappe.ui.form.on("Attendance Adjustment Tool", {
 	from_date(frm) {
@@ -18,55 +12,36 @@ frappe.ui.form.on("Attendance Adjustment Tool", {
 		set_shift_details(frm);
 	},
 
-	// onload: function (frm) {
-	//   if (frm.is_new()) return;
-	//   frappe.call({
-	//     method:
-	//       "gke_customization.gke_hrms.api.generate_attendence_adjusment.process_salary_adjustment",
-	//     args: {
-	//       docname: frm.doc.name,
-	//     },
-	//     callback: function (r) {
-	//       if (r.message) {
-	//         //  yaha data pass kar diya
-	//         render_preview(frm, r.message);
-	//       }
-	//     },
-	//   });
-	//   // frm.set_df_property("adjustment_details", "hidden", 1);
-	// },
-
-	onload: function (frm) {
+	onload(frm) {
 		if (frm.is_new()) return;
 
 		frappe.call({
-			method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.process_salary_adjustment",
+			method: `${ADJUSTMENT_API}.process_salary_adjustment`,
 			args: {
 				docname: frm.doc.name,
 			},
-			callback: function (r) {
+			callback(r) {
 				if (!r.message) return;
 
-				// employees collect karo
-				let employees = [];
-
-				(r.message || []).forEach((row) => {
-					if (row.employee) {
-						employees.push(row.employee);
-					}
-				});
-
-				// duplicate remove
-				employees = [...new Set(employees)];
-				console.log(employees);
+				let employees = [...(r.message.rows || []), ...(r.message.flagged || [])]
+					.map((row) => row.employee)
+					.filter(Boolean);
 
 				frappe.call({
-					method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.check_employee_active_validation_based_on_doj",
+					method: `${ADJUSTMENT_API}.check_employee_active_validation_based_on_doj`,
 					args: {
-						employees: employees,
+						employees: [...new Set(employees)],
+						from_date: frm.doc.from_date,
 					},
-					callback: function () {
-						// validation pass hui to preview render karo
+					callback(warning_response) {
+						let warnings = warning_response.message || [];
+						if (warnings.length) {
+							frappe.msgprint({
+								title: __("Warning"),
+								indicator: "orange",
+								message: warnings.join("<br>"),
+							});
+						}
 						render_preview(frm, r.message);
 					},
 				});
@@ -74,36 +49,34 @@ frappe.ui.form.on("Attendance Adjustment Tool", {
 		});
 	},
 
-	generate_btn: function (frm) {
+	generate_btn(frm) {
 		frappe.call({
-			method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.process_salary_adjustment",
+			method: `${ADJUSTMENT_API}.process_salary_adjustment`,
 			args: {
 				docname: frm.doc.name,
 			},
-			callback: function (r) {
-				if (r.message) {
-					console.log("child", r.message);
+			callback(r) {
+				if (!r.message) return;
 
-					frm.clear_table("adjustment_details");
+				frm.clear_table("adjustment_details");
 
-					r.message.forEach(function (row) {
-						let child = frm.add_child("adjustment_details");
-						child.employee = row.employee;
-						child.employee_name = row.employee_name;
-						child.full_days = row.full_days;
-						child.calendar_days = row.calendar_days;
-						child.difference_days = row.remove_days;
-						child.shift_hours = row.shift_hours;
-						child.payable_days = row.full_days;
-						child.monthly_salary = row.monthly_salary;
-						child.actual_salary = row.actual_salary;
-						child.fractional_hours = row.fractional_hours;
-						child.action = row.action;
-					});
-					// frm.set_df_property("adjustment_details", "hidden", 0);
-					frm.refresh_field("adjustment_details");
-					// frm.fields_dict.adjustment_details.grid.refresh();
-				}
+				(r.message.rows || []).forEach((row) => {
+					let child = frm.add_child("adjustment_details");
+					child.employee = row.employee;
+					child.employee_name = row.employee_name;
+					child.full_days = row.full_days;
+					child.calendar_days = row.calendar_days;
+					child.difference_days = row.remove_days;
+					child.shift_hours = row.shift_hours;
+					child.payable_days = row.full_days;
+					child.monthly_salary = row.monthly_salary;
+					child.actual_salary = row.actual_salary;
+					child.fractional_hours = row.fractional_hours;
+					child.action = row.action;
+				});
+
+				frm.refresh_field("adjustment_details");
+				render_preview(frm, r.message);
 			},
 		});
 	},
@@ -115,35 +88,29 @@ frappe.ui.form.on("Attendance Adjustment Tool", {
 		) {
 			setTimeout(() => {
 				frm.reload_doc();
-			}, 1000); // 3 sec baad reload
+			}, 1000);
 		}
 
-		// child table name change kar lena agar alag hai
-		let has_error = frm.doc.error_details && frm.doc.error_details.length > 0;
-
-		// Error Details tab show/hide
+		let has_error = Boolean(frm.doc.error_details);
 		frm.toggle_display("error_details", has_error);
-
-		// ya agar tab break field hai to uska fieldname use karo
 		frm.set_df_property("error_details", "hidden", has_error ? 0 : 1);
 	},
 
-	preview_btn: function (frm) {
+	preview_btn(frm) {
 		frappe.call({
-			method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.process_salary_adjustment",
+			method: `${ADJUSTMENT_API}.process_salary_adjustment`,
 			args: {
 				docname: frm.doc.name,
 			},
-			callback: function (r) {
+			callback(r) {
 				if (r.message) {
-					// 🔥 yaha data pass kar diya
 					render_preview(frm, r.message);
 				}
 			},
 		});
 	},
 
-	processed: function (frm) {
+	processed(frm) {
 		let value = frm.doc.processed ? 1 : 0;
 
 		(frm.doc.adjustment_details || []).forEach((row) => {
@@ -153,156 +120,129 @@ frappe.ui.form.on("Attendance Adjustment Tool", {
 		frm.refresh_field("adjustment_details");
 	},
 
-	after_workflow_action: function (frm) {
+	after_workflow_action(frm) {
 		if (frm.doc.workflow_state === "Modify CheckIn In Queue") {
 			frappe.call({
-				method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.enqueue_modify_checkin",
+				method: `${ADJUSTMENT_API}.enqueue_modify_checkin`,
 				args: {
 					docname: frm.doc.name,
 				},
-				callback: function () {
-					frappe.msgprint("Modify CheckIn Process In Working");
+				callback() {
+					frappe.msgprint(__("Modify CheckIn Process In Working"));
 				},
 			});
 		}
 
 		if (frm.doc.workflow_state === "Update Attendance In Queue") {
 			frappe.call({
-				method: "gke_customization.gke_hrms.api.generate_attendence_adjusment.enqueue_modify_attendance",
+				method: `${ADJUSTMENT_API}.enqueue_modify_attendance`,
 				args: {
 					docname: frm.doc.name,
 				},
-				callback: function () {
-					frappe.msgprint("Modify Attendance Process In Working");
+				callback() {
+					frappe.msgprint(__("Modify Attendance Process In Working"));
 				},
 			});
 		}
 	},
 });
 
-// function render_preview(frm) {
-//   let data = frm.doc.adjustment_details || [];
+function get_blocked_employees_html(flagged) {
+	if (!flagged.length) return "";
 
-//   let html = `
-//         <h4>Adjustment Preview</h4>
-//         <table class="table table-bordered table-striped">
-//             <thead>
-//                 <tr>
-//                     <th>No</th>
-//                     <th>Employee</th>
-//                     <th>Name</th>
-//                     <th>Calendar Days</th>
-//                     <th>Difference Days</th>
-//                     <th>Shift Hours</th>
-//                     <th>Full Days</th>
-//                     <th>Remove Days</th>
-//                     <th>Monthly Salary</th>
-//                     <th>Actual Salary</th>
-//                     <th>Fractional Hours</th>
-//                     <th>Action</th>
-//                 </tr>
-//             </thead>
-//             <tbody>
-//     `;
+	let rows = flagged
+		.map(
+			(row) => `
+				<tr>
+					<td>${frappe.utils.escape_html(row.employee || "")}</td>
+					<td>${frappe.utils.escape_html(row.employee_name || "")}</td>
+					<td>${frappe.utils.escape_html(row.reason || "")}</td>
+				</tr>
+			`
+		)
+		.join("");
 
-//   data.forEach((row, i) => {
-//     html += `
-//             <tr>
-//                 <td>${i + 1}</td>
-//                 <td>${row.employee || ""}</td>
-//                 <td>${row.employee_name || ""}</td>
-//                 <td>${row.calendar_days || 0}</td>
-//                 <td>${row.difference_days || 0}</td>
-//                 <td>${row.shift_hours || 0}</td>
-//                 <td>${row.payable_days || 0}</td>
-//                 <td>${row.difference_days || 0}</td>
-//                 <td>${row.monthly_salary || 0}</td>
-//                 <td>${row.actual_salary || 0}</td>
-//                 <td>${row.fractional_hours || 0}</td>
-//                 <td>${row.action || 0}</td>
-//             </tr>
-//         `;
-//   });
-
-//   html += `</tbody></table>`;
-
-//   frm.fields_dict.preview_html.$wrapper.html(html);
-// }
+	return `
+		<div style="margin-bottom: 15px;">
+			<div style="font-size: 16px; font-weight: 600; color: var(--red-600); margin-bottom: 10px;">
+				${__("Blocked Employees")}
+			</div>
+			<div class="table-responsive">
+				<table class="table table-bordered">
+					<thead>
+						<tr>
+							<th>${__("Employee")}</th>
+							<th>${__("Name")}</th>
+							<th>${__("Reason")}</th>
+						</tr>
+					</thead>
+					<tbody>${rows}</tbody>
+				</table>
+			</div>
+		</div>
+	`;
+}
 
 function render_preview(frm, data) {
-	let rows = data || frm.doc.adjustment_details || [];
+	let rows = (data && data.rows) || [];
+	let flagged = (data && data.flagged) || [];
 
-	let html = `
-      <details class="adjustment-preview-box" open>
+	let html = get_blocked_employees_html(flagged);
 
-        <summary
-          style="
-            cursor:pointer;
-            font-size:16px;
-            font-weight:600;
-            margin-bottom:15px;
-          "
-        >
-          Adjustment Preview
-        </summary>
+	html += `
+		<details class="adjustment-preview-box" open>
+			<summary style="cursor: pointer; font-size: 16px; font-weight: 600; margin-bottom: 15px;">
+				${__("Adjustment Preview")}
+			</summary>
 
-        <div class="table-responsive">
-          <table class="table table-bordered table-striped">
-
-            <thead>
-              <tr>
-                <th>No</th>
-                <th>Employee</th>
-                <th>Name</th>
-                <th>Actual Salary</th>
-                <th>Monthly Salary</th>
-                <th>Calendar Days</th>
-                <th>Payable Days</th>
-                <th>Difference Days</th>
-                <th>Remove Days</th>
-                <th>Fractional Hours</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-
-            <tbody>
-    `;
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped">
+					<thead>
+						<tr>
+							<th>${__("No")}</th>
+							<th>${__("Employee")}</th>
+							<th>${__("Name")}</th>
+							<th>${__("Actual Salary")}</th>
+							<th>${__("Monthly Salary")}</th>
+							<th>${__("Calendar Days")}</th>
+							<th>${__("Payable Days")}</th>
+							<th>${__("Holidays")}</th>
+							<th>${__("Present Days")}</th>
+							<th>${__("Remove Days")}</th>
+							<th>${__("Fractional Hours")}</th>
+							<th>${__("Action")}</th>
+						</tr>
+					</thead>
+					<tbody>
+	`;
 
 	rows.forEach((row, i) => {
 		html += `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${row.employee || ""}</td>
-          <td>${row.employee_name || ""}</td>
-          <td>${row.actual_salary || 0}</td>
-          <td>${row.monthly_salary || 0}</td>
-          <td>${row.calendar_days || 0}</td>
-          <td>${row.full_days || 0}</td>
-          <td>${row.remove_days || row.difference_days || 0}</td>
-          <td>${row.remove_days || 0}</td>
-          <td>${row.fractional_hours || 0}</td>
-          <td>${row.action || ""}</td>
-        </tr>
-      `;
+			<tr>
+				<td>${i + 1}</td>
+				<td>${frappe.utils.escape_html(row.employee || "")}</td>
+				<td>${frappe.utils.escape_html(row.employee_name || "")}</td>
+				<td>${row.actual_salary || 0}</td>
+				<td>${row.monthly_salary || 0}</td>
+				<td>${row.calendar_days || 0}</td>
+				<td>${row.full_days || 0}</td>
+				<td>${row.holidays || 0}</td>
+				<td>${row.present_days || 0}</td>
+				<td>${row.remove_days || 0}</td>
+				<td>${row.fractional_hours || 0}</td>
+				<td>${row.action || ""}</td>
+			</tr>
+		`;
 	});
 
 	html += `
-            </tbody>
-          </table>
-        </div>
-
-      </details>
-    `;
+					</tbody>
+				</table>
+			</div>
+		</details>
+	`;
 
 	frm.fields_dict.preview_html.$wrapper.html(html);
-
-	// optional styling
-	// frm.fields_dict.preview_html.$wrapper.find(".adjustment-preview-box").css({
-	//   border: "1px solid var(--border-color)",
-	//   borderRadius: "10px",
-	//   padding: "12px",
-	//   marginTop: "10px"
-	// });
 }
 
 function set_shift_details(frm) {
@@ -322,36 +262,27 @@ function set_shift_details(frm) {
 			let from_date = frm.doc.from_date;
 			let matched_shift = null;
 
-			//  Case 1: Shift Assignment available
-			if (res.length) {
-				for (let i = 0; i < res.length; i++) {
-					let shift = res[i];
-
-					if (shift.end_date) {
-						if (from_date >= shift.start_date && from_date <= shift.end_date) {
-							matched_shift = shift;
-							break;
-						}
-					} else {
-						if (from_date >= shift.start_date) {
-							matched_shift = shift;
-							break;
-						}
+			for (let shift of res) {
+				if (shift.end_date) {
+					if (from_date >= shift.start_date && from_date <= shift.end_date) {
+						matched_shift = shift;
+						break;
 					}
-				}
-
-				if (matched_shift) {
-					return apply_shift_time(frm, matched_shift.shift_type);
+				} else if (from_date >= shift.start_date) {
+					matched_shift = shift;
+					break;
 				}
 			}
 
-			//  Case 2: No Shift Assignment → fallback to Employee default_shift
+			if (matched_shift) {
+				return apply_shift_time(frm, matched_shift.shift_type);
+			}
+
 			frappe.db.get_value("Employee", frm.doc.employee, "default_shift").then((emp) => {
 				if (emp.message && emp.message.default_shift) {
 					return apply_shift_time(frm, emp.message.default_shift);
-				} else {
-					frappe.throw("No Shift Assignment or Default Shift found");
 				}
+				frappe.throw(__("No Shift Assignment or Default Shift found"));
 			});
 		});
 }
@@ -359,12 +290,9 @@ function set_shift_details(frm) {
 function apply_shift_time(frm, shift_type) {
 	frappe.db.get_value("Shift Type", shift_type, ["start_time", "end_time"]).then((r) => {
 		if (r.message) {
-			let in_time = r.message.start_time;
-			let out_time = r.message.end_time;
-
 			frm.set_value("shift", shift_type);
-			frm.set_value("custom_in_time", in_time);
-			frm.set_value("custom_out_time", out_time);
+			frm.set_value("custom_in_time", r.message.start_time);
+			frm.set_value("custom_out_time", r.message.end_time);
 		}
 	});
 }

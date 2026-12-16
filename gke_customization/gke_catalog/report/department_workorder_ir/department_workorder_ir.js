@@ -2,9 +2,42 @@
 // For license information, please see license.txt
 
 frappe.query_reports["Department Workorder IR"] = {
+    //these 3 lines are required to make the report a "tree" report, with collapsible rows
+    tree: true,
+    name_field: "jangad_no",
+    initial_depth: 1,
+
     onload: function(report) {
         init_user_dept_permissions(report);
         show_missing_filters_by_name(report);
+    },
+    
+    formatter: function (value, row, column, data, default_formatter) {
+        const count_fields = ["manufacturing_work_order", "parent_manufacturing_order"];
+        const num_fields = ["metal_wt", "finding_wt", "dia_wt", "gemstone_wt", "other_wt", "gross_wt", "pcs"];
+        const is_total = data && data.jangad_total;
+
+        if (is_total && count_fields.includes(column.fieldname)) {
+            value = value ? frappe.utils.escape_html(value) : "";
+        } else if (is_total && num_fields.includes(column.fieldname)) {
+            // parent rows keep their subtotal in <field>_sub
+            value = default_formatter(data[column.fieldname + "_sub"], row, column, data);
+        } else {
+            value = default_formatter(value, row, column, data);
+        }
+
+        if (is_total) {
+            value = `<div style="
+                font-weight: 700;
+                background-color: rgba(206, 205, 200, 0.3);
+                border-top: 1px solid rgba(116, 116, 114, 0.8);
+                border-bottom: 1px solid rgba(21, 21, 21, 0.8);
+                margin: -6px -10px;
+                padding: 6px 10px;
+                min-height: 100%;
+            ">${value || "&nbsp;"}</div>`;
+        }
+        return value;
     },
 
     filters: [
@@ -21,26 +54,23 @@ frappe.query_reports["Department Workorder IR"] = {
             fieldtype: "Link",
             options: "Company",
             reqd: 0,
-            default: frappe.defaults.get_user_default("Company"),
-            on_change: function() {
-                frappe.query_report.set_filter_value("branch", "");
-            }
+            default: frappe.defaults.get_user_default("Company")
         },
-        {
-            fieldname: "branch",
-            label: __("Branch"),
-            fieldtype: "Link",
-            options: "Branch",
-            reqd: 0,
-            hidden: 1, // Department IR has no "branch" field in this app; kept for other apps where it exists
-            get_query: function() {
-                return {
-                    filters: {
-                        company: frappe.query_report.get_filter_value("company")
-                    }
-                };
-            }
-        },
+        // {
+        //     fieldname: "branch",
+        //     label: __("Branch"),
+        //     fieldtype: "Link",
+        //     options: "Branch",
+        //     reqd: 0,
+        //     hidden: 1, // Department IR has no "branch" field in this app; kept for other apps where it exists
+        //     get_query: function() {
+        //         return {
+        //             filters: {
+        //                 company: frappe.query_report.get_filter_value("company")
+        //             }
+        //         };
+        //     }
+        // },
         {
             fieldname: "status",
             label: __("Status"),
@@ -58,12 +88,12 @@ frappe.query_reports["Department Workorder IR"] = {
             options: "Department",
             reqd: 0,
             get_query: function() {
-                // Department has no "branch" field, so filter by company only
                 let company = frappe.query_report.get_filter_value("company");
-
-                return {
-                    filters: company ? { company: company } : {}
-                };
+                let filters = {};
+                if (company) {
+                    filters.company = company;
+                }
+                return { filters: filters };
             }
         },
         // {
@@ -80,12 +110,12 @@ frappe.query_reports["Department Workorder IR"] = {
             options: "Department",
             reqd: 0,
             get_query: function() {
-                // Department has no "branch" field, so filter by company only
                 let company = frappe.query_report.get_filter_value("company");
-
-                return {
-                    filters: company ? { company: company } : {}
-                };
+                let filters = {};
+                if (company) {
+                    filters.company = company;
+                }
+                return { filters: filters };
             }
         },
         // {
@@ -144,7 +174,7 @@ frappe.query_reports["Department Workorder IR"] = {
             reqd: 1,
             default: frappe.datetime.month_end()
         }
-    ]
+    ],
 };
 
 const MANAGEMENT_ROLES = [
@@ -202,7 +232,7 @@ function init_user_dept_permissions(report) {
             filters: {
                 user_id: frappe.session.user
             },
-            fieldname: ["company", "branch", "department"]
+            fieldname: ["company", "department"]
         },
         callback(r) {
             if (!r.message) return;
@@ -211,15 +241,6 @@ function init_user_dept_permissions(report) {
 
             if (r.message.company && report.get_filter("company")) {
                 report.set_filter_value("company", r.message.company);
-            }
-
-            if (r.message.branch && report.get_filter("branch")) {
-                report.set_filter_value("branch", r.message.branch);
-
-                if (!is_management) {
-                    report.get_filter("branch").df.read_only = 1;
-                    report.get_filter("branch").refresh();
-                }
             }
 
             apply_status_department_restriction(report);

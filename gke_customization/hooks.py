@@ -287,8 +287,14 @@ doc_events = {
         "on_submit": "gke_customization.gke_hrms.doc_events.attendance_request.on_submit",
     },
     "Attendance": {
-        "on_submit": "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
-        "on_cancel": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+        "on_submit": [
+            "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
+            "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
+        ],
+        "on_cancel": [
+            "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+            "gke_customization.gke_hrms.ot_log_auto.cancel_auto_ot_logs",
+        ],
         "on_trash": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
     },
     "Leave Application": {
@@ -328,6 +334,14 @@ doc_events = {
     # "BOM": {
     #     "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
     # },
+    # Items and BOMs the Gurukrupa sync pushes here: credit the GK editor, not the API user.
+    # `on_change`, because it runs after Frappe has written the save's Version row.
+    "Item": {
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
+    },
+    "BOM": {
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
+    },
     # "Department IR": {
     #     "autoname": "gke_customization.gke_order_forms.doc_events.department_ir.autoname"
     # },
