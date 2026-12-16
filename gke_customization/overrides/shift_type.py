@@ -29,9 +29,61 @@ class CustomShiftType(ShiftType):
         finally:
             self.process_attendance_after = original_start
 
+        self.flag_punch_errors_for_processed_logs(logs)
+
         # Reached only when super()._process finished without raising, so a failed run
         # never moves the watermark.
         self.update_absent_reconciled_till()
+
+    def flag_punch_errors_for_processed_logs(self, logs):
+        """Flag punch errors on the attendances these logs were linked to.
+
+        HRMS links the checkins after submitting the attendance, so this is the first
+        point where the punches can be checked. A failure here must not block attendance
+        marking. The nightly punch reconciliation flags anything missed.
+        """
+        from gke_customization.gke_hrms.attendance_flags import (
+            flag_punch_errors_for_attendance_rows,
+        )
+        from gke_customization.gke_hrms.utils import _log_exc
+
+        if not logs:
+            return
+
+        try:
+            attendances = self.get_submitted_attendances_of_logs(logs)
+            flag_punch_errors_for_attendance_rows(attendances)
+        except Exception:
+            _log_exc("Punch error flagging failed for Shift Type {0}".format(self.name))
+
+    def get_submitted_attendances_of_logs(self, logs):
+        """Return the submitted attendances the logs are linked to, in one query.
+
+        The `attendance` link is read from the database because HRMS sets it with a
+        direct update after the attendance is submitted, so the in-memory logs do not
+        have it.
+        """
+        checkin = frappe.qb.DocType("Employee Checkin")
+        attendance = frappe.qb.DocType("Attendance")
+
+        return (
+            frappe.qb.from_(checkin)
+            .inner_join(attendance)
+            .on(attendance.name == checkin.attendance)
+            .select(
+                attendance.name,
+                attendance.employee,
+                attendance.employee_name,
+                attendance.attendance_date,
+                attendance.docstatus,
+                attendance.in_time,
+                attendance.punch_error,
+            )
+            .distinct()
+            .where(checkin.name.isin([log.name for log in logs]))
+            .where(attendance.docstatus == 1)
+            .run(as_dict=True)
+        )
 
     def get_absent_marking_start_date(self):
         """Return the clamped start date, or None when the full range must be processed."""
@@ -83,6 +135,7 @@ def enqueue_full_absent_reconciliation():
         queue="long",
         job_id=FULL_ABSENT_RECONCILIATION_JOB_ID,
         deduplicate=True,
+        timeout=3600,
     )
     if not job:
         frappe.logger("full_absent_reconciliation").info(

@@ -1887,39 +1887,6 @@ def get_date_range(start_date, end_date):
     return range_list
 
 
-def create_monthly_in_out_log(doc, method=None):
-    """
-    Create Monthly In-Out Log when Attendance is submitted
-    """
-
-    # Safety checks
-    if not doc.employee or not doc.attendance_date:
-        return
-
-    attendance_date = getdate(doc.attendance_date)
-
-    # Prevent duplicate Monthly In-Out Log
-    if frappe.db.exists(
-        "Monthly In-Out Log",
-        {
-            "attendance": doc.name,
-            "attendance_date": attendance_date,
-            "docstatus": ["in", [0, 1]],  # only submitted,draft docs
-        },
-    ):
-        return
-
-    # Create Monthly In-Out Log
-    monthly_log = frappe.new_doc("Monthly In-Out Log")
-    monthly_log.employee = doc.employee
-    monthly_log.attendance_date = attendance_date
-    monthly_log.attendance = doc.name
-    monthly_log.status = doc.status
-
-    monthly_log.save()
-    monthly_log.submit()
-
-
 def cancel_monthly_in_out_log(doc, method=None):
     """
     Cancel Monthly In-Out Log when Attendance is cancelled

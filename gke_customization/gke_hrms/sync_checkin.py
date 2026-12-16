@@ -4,11 +4,12 @@ from datetime import datetime, timedelta
 import frappe
 import requests
 from frappe.query_builder import Order
-from frappe.utils import cint, get_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift_timings
 
 COMMIT_BATCH_SIZE = 200
 MAX_LOGGED_ROW_IDS = 20
+MAX_CATCHUP_DAYS = 7
 BIOMETRIC_SYNC_JOB_ID = "gke_biometric_sync"
 
 
@@ -39,7 +40,11 @@ def sync_biometric_checkins():
     """Fetch biometric check-in logs from the Biomatrix API and sync them
     into the Employee Checkin DocType.
 
-    * Window is the last `day_threshold` days (default 1) unless manual dates are set
+    * Window is the last `day_threshold` days (default 1) unless manual dates are set.
+      When `last_successful_sync_till` is older, the window starts from it,
+      going back at most MAX_CATCHUP_DAYS days
+    * Scheduled runs move `last_successful_sync_till` to the start of the run, or
+      to the earliest failed row so it is retried (see `_get_sync_watermark`)
     * Duplicate prevention via (employee, punch time to the minute)
     * Time-threshold filtering to ignore rapid successive punches
     * Session pairing computed once per employee, in memory, for the whole batch
@@ -48,21 +53,31 @@ def sync_biometric_checkins():
     Scheduled through `enqueue_biometric_sync`.
     """
     settings = frappe.get_cached_doc("Biometric Settings", "Biometric Settings")
+    sync_started_at = now_datetime()
 
-    from_date, to_date = _resolve_date_range(settings)
+    from_date, to_date = _resolve_date_range(settings, sync_started_at.date())
     formatted_from = from_date.strftime("%d%m%Y")
     formatted_to = to_date.strftime("%d%m%Y")
 
-    existing_punch_keys, last_punch_map = _build_checkin_lookups(from_date, to_date)
     employee_map = _build_employee_map()
     time_threshold = float(settings.time_threshold or 0)
 
     # ── Fetch from API ────────────────────────────────────────────────
     url = f"{settings.biometric_api};date-range={formatted_from}-{formatted_to}"
-    headers = {"Authorization": settings.biometric_api_key}
 
     try:
-        response = requests.get(url, headers=headers, timeout=60)
+        api_key = settings.get_password("biometric_api_key")
+    except Exception:
+        _log_error(
+            title="Biometric Sync - API Key Missing",
+            message="Set the Biometric API Key in Biometric Settings.\n\n{0}".format(
+                frappe.get_traceback()
+            ),
+        )
+        return {"status": "error", "message": "Biometric API Key is not set"}
+
+    try:
+        response = requests.get(url, headers={"Authorization": api_key}, timeout=60)
     except requests.exceptions.RequestException as exc:
         _log_error(
             title="Biometric Sync - API Request Failed",
@@ -72,7 +87,7 @@ def sync_biometric_checkins():
 
     if response.status_code != 200:
         _log_error(
-            title=f"Biometric Sync - HTTP {response.status_code}",
+            title="Biometric Sync - HTTP Error",
             message=_describe_response(response, settings),
         )
         return {"status": "error", "message": f"HTTP {response.status_code}"}
@@ -86,6 +101,15 @@ def sync_biometric_checkins():
         )
         return {"status": "error", "message": "Invalid JSON response"}
 
+    employees_in_batch = {
+        employee_map[str(log.get("userid", ""))]
+        for log in data
+        if str(log.get("userid", "")) in employee_map
+    }
+    existing_punch_keys, last_punch_map = _build_checkin_lookups(
+        from_date, to_date, employees_in_batch
+    )
+
     # ── Sort chronologically (critical for correct IN/OUT toggle) ──────
     data = sorted(
         data, key=lambda r: _parse_datetime_for_sort(r.get("edatetime_e", ""))
@@ -96,9 +120,8 @@ def sync_biometric_checkins():
         skipped=0,
         errors=0,
         error_ids=[],
+        failed_times=[],
         first_traceback=None,
-        invalid_datetimes=[],
-        unknown_device_users={},
     )
 
     candidates_by_employee = _collect_candidates(
@@ -111,21 +134,25 @@ def sync_biometric_checkins():
     )
     _insert_candidates(candidates_by_employee, stats)
 
-    if stats.unknown_device_users:
-        _log_unknown_device_ids(stats.unknown_device_users)
-    if stats.invalid_datetimes:
-        _log_invalid_datetimes(stats.invalid_datetimes)
     if stats.errors:
         _log_row_errors(stats)
+
+    status = "partial" if stats.errors else "ok"
+    if not cint(settings.manual):
+        frappe.db.set_single_value(
+            "Biometric Settings",
+            "last_successful_sync_till",
+            _get_sync_watermark(stats.failed_times, sync_started_at),
+            update_modified=False,
+        )
 
     frappe.db.commit()
 
     return {
-        "status": "partial" if stats.errors else "ok",
+        "status": status,
         "created": stats.created,
         "skipped": stats.skipped,
         "errors": stats.errors,
-        "unknown_device_ids": len(stats.unknown_device_users),
     }
 
 
@@ -142,28 +169,23 @@ def _describe_response(response, settings):
     )
 
 
-def _log_unknown_device_ids(unknown_device_users):
-    """Log every device user id without an active employee as one Error Log per run."""
-    lines = [
-        f"{userid} (username={username})"
-        for userid, username in sorted(unknown_device_users.items())
-    ]
-    _log_error(
-        title=f"Biometric Sync - {len(lines)} device user id(s) without an active employee",
-        message="\n".join(lines),
-    )
+def _get_sync_watermark(failed_times, sync_started_at):
+    """Return the value for `last_successful_sync_till` after a scheduled run.
 
-
-def _log_invalid_datetimes(invalid_datetimes):
-    """Log every punch with an unparsable time as one Error Log per run."""
-    lines = [
-        f"raw={raw!r} userid={userid} indexno={indexno}"
-        for raw, userid, indexno in invalid_datetimes[:MAX_LOGGED_ROW_IDS]
+    A failed row holds the watermark at its punch time, so the next runs fetch
+    it again. A row that is still failing after MAX_CATCHUP_DAYS - 1 days is
+    treated as a permanent failure and no longer holds the watermark, so one
+    bad row cannot pin the sync to the capped catch-up window.
+    """
+    retry_from_date = sync_started_at.date() - timedelta(days=MAX_CATCHUP_DAYS - 1)
+    retryable_times = [
+        failed_time
+        for failed_time in failed_times
+        if failed_time.date() >= retry_from_date
     ]
-    _log_error(
-        title=f"Biometric Sync - {len(invalid_datetimes)} punch(es) with invalid datetime",
-        message="\n".join(lines),
-    )
+    if not retryable_times:
+        return sync_started_at
+    return min(retryable_times)
 
 
 def _log_row_errors(stats):
@@ -174,7 +196,7 @@ def _log_row_errors(stats):
         stats.first_traceback,
     )
     _log_error(
-        title=f"Biometric Sync - {stats.errors} row(s) failed",
+        title="Biometric Sync - Rows Failed",
         message=message,
     )
 
@@ -206,13 +228,11 @@ def _collect_candidates(
         log_dt = _parse_datetime(raw_dt)
         if log_dt is None:
             stats.skipped += 1
-            stats.invalid_datetimes.append((raw_dt, userid, unique_id))
             continue
 
         employee = employee_map.get(userid)
         if not employee:
             stats.skipped += 1
-            stats.unknown_device_users.setdefault(userid, log.get("username") or "")
             continue
 
         punch_key = _get_punch_key(employee, log_dt)
@@ -259,6 +279,7 @@ def _insert_candidates(candidates_by_employee, stats):
                 frappe.db.rollback(save_point="biometric_checkin")
                 stats.errors += 1
                 stats.error_ids.append(candidate.unique_id or "?")
+                stats.failed_times.append(candidate.time)
                 if not stats.first_traceback:
                     stats.first_traceback = frappe.get_traceback()
                 continue
@@ -357,29 +378,49 @@ def _get_pairing_results(candidates_by_employee):
 
 
 def _get_checkin_history_by_employee(candidates_by_employee, history_window_hours):
-    """Existing checkins of all candidate employees, from HISTORY_WINDOW_HOURS
-    before their first new punch up to their last one, in one query."""
-    first_time = min(c[0].time for c in candidates_by_employee.values())
-    last_time = max(c[-1].time for c in candidates_by_employee.values())
+    """Existing checkins of each candidate employee, from history_window_hours
+    before their first new punch up to their last one.
 
-    rows = frappe.get_all(
-        "Employee Checkin",
-        filters=[
-            ["employee", "in", list(candidates_by_employee)],
-            ["time", ">", first_time - timedelta(hours=history_window_hours)],
-            ["time", "<", last_time],
-            ["skip_auto_attendance", "=", 0],
-        ],
-        fields=["name", "employee", "time", "log_type", "punch_rule"],
-        order_by="time asc",
-    )
+    Employees are grouped by the date of their first new punch and fetched with
+    one query per group, so a catch-up run does not load days of history for
+    employees whose new punches are all recent.
+    """
+    window = timedelta(hours=history_window_hours)
+    employees_by_first_date = {}
+    for employee, candidates in candidates_by_employee.items():
+        first_date = candidates[0].time.date()
+        employees_by_first_date.setdefault(first_date, []).append(employee)
 
     history_by_employee = {}
-    for row in rows:
-        # Same exclusion as punch_pairing.get_employee_checkin_history
-        if row.punch_rule in ("DUP", "OVERRIDE"):
-            continue
-        history_by_employee.setdefault(row.employee, []).append(row)
+    for employees in employees_by_first_date.values():
+        rows = frappe.get_all(
+            "Employee Checkin",
+            filters=[
+                ["employee", "in", employees],
+                [
+                    "time",
+                    ">",
+                    min(candidates_by_employee[e][0].time for e in employees) - window,
+                ],
+                [
+                    "time",
+                    "<",
+                    max(candidates_by_employee[e][-1].time for e in employees),
+                ],
+                ["skip_auto_attendance", "=", 0],
+            ],
+            fields=["name", "employee", "time", "log_type", "punch_rule"],
+            order_by="time asc",
+        )
+
+        for row in rows:
+            # Same exclusion as punch_pairing.get_employee_checkin_history
+            if row.punch_rule in ("DUP", "OVERRIDE"):
+                continue
+            candidates = candidates_by_employee[row.employee]
+            if candidates[0].time - window < row.time < candidates[-1].time:
+                history_by_employee.setdefault(row.employee, []).append(row)
+
     return history_by_employee
 
 
@@ -474,36 +515,31 @@ def _determine_log_type_legacy(employee, log_dt):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def _resolve_date_range(settings):
+def _resolve_date_range(settings, today):
     """Return (from_date, to_date) as `datetime.date` objects."""
-    today = datetime.now().date()
-
     if cint(settings.manual):
-        from_date = (
-            settings.from_date
-            if isinstance(settings.from_date, datetime)
-            else datetime.strptime(str(settings.from_date), "%Y-%m-%d").date()
-            if settings.from_date
-            else today
-        )
-        to_date = (
-            settings.to_date
-            if isinstance(settings.to_date, datetime)
-            else datetime.strptime(str(settings.to_date), "%Y-%m-%d").date()
-            if settings.to_date
-            else today
-        )
-        # frappe Date fields may already be date objects
-        if hasattr(from_date, "date"):
-            from_date = from_date.date()
-        if hasattr(to_date, "date"):
-            to_date = to_date.date()
-    else:
-        day_threshold = cint(settings.day_threshold) or 1
-        from_date = today - timedelta(days=day_threshold)
-        to_date = today
+        from_date = getdate(settings.from_date) if settings.from_date else today
+        to_date = getdate(settings.to_date) if settings.to_date else today
+        return from_date, to_date
 
-    return from_date, to_date
+    day_threshold = cint(settings.day_threshold) or 1
+    from_date = today - timedelta(days=day_threshold)
+
+    if settings.get("last_successful_sync_till"):
+        checkpoint_date = getdate(settings.last_successful_sync_till)
+        if checkpoint_date < from_date:
+            earliest_date = today - timedelta(days=max(MAX_CATCHUP_DAYS, day_threshold))
+            if checkpoint_date < earliest_date:
+                _log_error(
+                    title="Biometric Sync - catch-up window capped",
+                    message=(
+                        "Last successful sync was on {0}. Punches from {0} to {1} were "
+                        "not fetched. Sync them with Manual dates in Biometric Settings."
+                    ).format(checkpoint_date, earliest_date - timedelta(days=1)),
+                )
+            from_date = max(checkpoint_date, earliest_date)
+
+    return from_date, today
 
 
 def _get_range_bounds(from_date, to_date):
@@ -515,14 +551,18 @@ def _get_range_bounds(from_date, to_date):
     return start, end
 
 
-def _get_checkins_in_range(from_date, to_date):
-    """Return [{employee, time}, ...] for all Employee Checkins in the date range."""
+def _get_checkins_in_range(from_date, to_date, employees):
+    """Return [{employee, time}, ...] for the given employees in the date range."""
+    if not employees:
+        return []
+
     start, end = _get_range_bounds(from_date, to_date)
     EmployeeCheckin = frappe.qb.DocType("Employee Checkin")
 
     return (
         frappe.qb.from_(EmployeeCheckin)
         .select(EmployeeCheckin.employee, EmployeeCheckin.time)
+        .where(EmployeeCheckin.employee.isin(list(employees)))
         .where(EmployeeCheckin.time >= start)
         .where(EmployeeCheckin.time < end)
     ).run(as_dict=True)
@@ -543,7 +583,7 @@ def _build_employee_map():
     return result
 
 
-def _build_checkin_lookups(from_date, to_date):
+def _build_checkin_lookups(from_date, to_date, employees):
     """Return (existing_punch_keys, punch_map) from a single range query.
 
     existing_punch_keys: set of (employee, punch time to the minute) for
@@ -553,7 +593,7 @@ def _build_checkin_lookups(from_date, to_date):
     be compared with the checkins around it."""
     existing_punch_keys = set()
     punch_map = {}
-    for r in _get_checkins_in_range(from_date, to_date):
+    for r in _get_checkins_in_range(from_date, to_date, employees):
         punch_time = get_datetime(r["time"])
         existing_punch_keys.add(_get_punch_key(r["employee"], punch_time))
         punch_map.setdefault(r["employee"], []).append(punch_time)

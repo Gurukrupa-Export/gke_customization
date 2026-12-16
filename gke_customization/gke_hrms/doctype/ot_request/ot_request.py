@@ -124,6 +124,10 @@ class OTRequest(Document):
             self.create_checkin()
 
     def create_checkin(self):
+        from gke_customization.gke_hrms.attendance_flags import (
+            flag_punch_errors_for_attendances,
+        )
+
         if not self.order_request:
             frappe.throw("Please add order request")
 
@@ -131,7 +135,7 @@ class OTRequest(Document):
         frappe.db.savepoint(save_point)
 
         try:
-            # frappe.msgprint("Create Checkins............")
+            attendance_names = set()
             for child in self.order_request:
                 if child.employee_id and child.ot_hours and child.enable_ot_duration:
                     out_time = get_datetime(child.work_end_date)
@@ -149,8 +153,7 @@ class OTRequest(Document):
                     checkin_ids = [checkin_in_id, checkin_out_id]
                     # frappe.msgprint(f"Checkin IDs: {checkin_ids}")
 
-                    # Handle Attendance
-                    self._handle_attendance(
+                    attendance_name = self._handle_attendance(
                         child.employee_id,
                         attendance_date,
                         in_time,
@@ -158,8 +161,12 @@ class OTRequest(Document):
                         checkin_ids,
                         get_time(child.ot_hours),
                     )
+                    if attendance_name:
+                        attendance_names.add(attendance_name)
 
-            frappe.db.commit()
+            if attendance_names:
+                # The IN time may have changed, so recheck the punches already linked too.
+                flag_punch_errors_for_attendances(list(attendance_names))
         except Exception as e:
             frappe.db.rollback(save_point=save_point)
             frappe.log_error(
@@ -246,7 +253,7 @@ class OTRequest(Document):
         )
 
         if attendance_name:
-            self._update_existing_attendance(
+            return self._update_existing_attendance(
                 attendance_name, in_time, out_time, checkin_ids, ot_hours
             )
         # else:
@@ -275,11 +282,6 @@ class OTRequest(Document):
         else:
             final_out_time = out_time
 
-        # Get existing checkins linked to this attendance
-        existing_checkins = frappe.get_all(
-            "Employee Checkin", filters={"attendance": attendance_name}, pluck="name"
-        )
-
         ot_hrs = get_time(ot_hours)
         total_seconds = ot_hrs.hour * 3600 + ot_hrs.minute * 60 + ot_hrs.second
         float_hours = total_seconds / 3600
@@ -300,11 +302,7 @@ class OTRequest(Document):
             },
         )
 
-        # Link checkins
-        all_checkins = list(set((checkin_ids or []) + existing_checkins))
-        self._link_checkins_to_attendance(all_checkins, attendance_name)
-
-        frappe.db.commit()
+        return self._link_checkins_to_attendance(checkin_ids, attendance_name)
 
     def _create_new_attendance(
         self, employee, attendance_date, in_time, out_time, checkin_ids
@@ -324,17 +322,23 @@ class OTRequest(Document):
         new_attendance.submit()
 
         # Link checkins
-        self._link_checkins_to_attendance(checkin_ids, new_attendance.name)
-
         frappe.msgprint(f"Attendance created for {employee} on {attendance_date}")
+        return self._link_checkins_to_attendance(checkin_ids, new_attendance.name)
 
     def _link_checkins_to_attendance(self, checkin_ids, attendance_name):
-        """Links the checkin records to the attendance."""
-        if checkin_ids and attendance_name:
-            for checkin_id in checkin_ids:
-                frappe.db.set_value(
-                    "Employee Checkin", checkin_id, "attendance", attendance_name
-                )
+        """Links the checkin records to the attendance and returns the attendance name."""
+        if not attendance_name:
+            return None
+
+        if checkin_ids:
+            frappe.db.set_value(
+                "Employee Checkin",
+                {"name": ["in", checkin_ids]},
+                "attendance",
+                attendance_name,
+            )
+
+        return attendance_name
 
 
 @frappe.whitelist()

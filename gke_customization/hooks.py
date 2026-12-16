@@ -178,16 +178,13 @@ scheduler_events = {
             "gke_customization.gke_order_forms.doc_events.kggk_sync.reap_stale_runs"
         ],
         "0 3 * * *": [
-            "gke_customization.gke_hrms.punch_pairing.run_nightly_punch_reconciliation",
+            "gke_customization.gke_hrms.punch_pairing.enqueue_nightly_punch_reconciliation",
         ],
         "0 4 * * *": [
             "gke_customization.overrides.shift_type.enqueue_full_absent_reconciliation",
         ],
-        "5 8 * * *": [
-            "gke_customization.gke_hrms.attendance_flags.enqueue_flag_recent_attendances"
-        ],
         "0 6 * * *": [
-            "gurukrupa_biometric.gurukrupa_biometric.doc_events.employee_checkin.set_skip_attendance_check"
+            "gke_customization.gke_hrms.punch_pairing.enqueue_set_skip_attendance_check",
         ],
         "10 9 * * *": [
             "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
@@ -304,7 +301,6 @@ doc_events = {
     },
     "Attendance": {
         "on_submit": [
-            "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
             "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
             "gke_customization.gke_hrms.doc_events.attendance.create_monthly_in_out_log",
         ],

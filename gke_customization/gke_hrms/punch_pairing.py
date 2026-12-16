@@ -61,6 +61,8 @@ INTAKE_MIN_MINUTES = 120  # intake zone stays open at least 2h past shift start
 HISTORY_WINDOW_HOURS = 48  # punch history considered when classifying live
 RECONCILE_DAYS = 3  # nightly reconciliation look-back
 RECONCILIATION_WATERMARK_KEY = "gke_punch_reconciliation_last_run"
+NIGHTLY_PUNCH_RECONCILIATION_JOB_ID = "gke_nightly_punch_reconciliation"
+SKIP_ATTENDANCE_CHECK_RESET_JOB_ID = "gke_skip_attendance_check_reset"
 DEDUP_SECONDS = 120  # punches this close to the previous accepted punch are bounces
 
 HUMAN_SOURCES = ("Manual Punch", "Outdoor Duty")
@@ -542,6 +544,38 @@ def reclassify_recent_checkins(employee: str, from_dt: datetime = None) -> dict:
     return reclassify_employee_checkins(employee, from_dt, frappe.utils.now_datetime())
 
 
+def enqueue_nightly_punch_reconciliation():
+    """Cron entry: run the nightly punch reconciliation on the long queue.
+    A run that is already queued or running is not queued a second time."""
+    job = frappe.enqueue(
+        "gke_customization.gke_hrms.punch_pairing.run_nightly_punch_reconciliation",
+        queue="long",
+        timeout=3600,
+        job_id=NIGHTLY_PUNCH_RECONCILIATION_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("nightly_punch_reconciliation").info(
+            "Nightly punch reconciliation not queued, a previous run is still queued or running"
+        )
+
+
+def enqueue_set_skip_attendance_check():
+    """Cron entry: run the biometric skip attendance check reset on the long queue.
+    A run that is already queued or running is not queued a second time."""
+    job = frappe.enqueue(
+        "gurukrupa_biometric.gurukrupa_biometric.doc_events.employee_checkin.set_skip_attendance_check",
+        queue="long",
+        timeout=3600,
+        job_id=SKIP_ATTENDANCE_CHECK_RESET_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("skip_attendance_check_reset").info(
+            "Skip attendance check reset not queued, a previous run is still queued or running"
+        )
+
+
 def run_nightly_punch_reconciliation():
     """Scheduled daily (03:00): reprocess recent punches, correct delayed or
     out-of-order biometric data, and flag mismatched attendances.
@@ -578,7 +612,9 @@ def run_nightly_punch_reconciliation():
         if i % 100 == 99:
             frappe.db.commit()
 
-    # Attendance punch flagging runs in its own 08:05 cron (flag_recent_attendances).
+    # The nightly run also flags the attendances of the reprocessed employees.
+    flag_punch_errors_for_reconciled_employees(employees, from_dt)
+
     # surface orphan punches (R5) that belong to no session/shift so they
     # reach the regularization queue instead of being silently invisible
     _create_todos_for_unpaired_checkins(from_dt)
@@ -591,6 +627,35 @@ def run_nightly_punch_reconciliation():
     frappe.db.commit()
     _log(f"Nightly reconciliation completed.\n" f"Totals: {totals}")
     return totals
+
+
+def flag_punch_errors_for_reconciled_employees(employees, from_dt):
+    """Safety net for attendances the hourly run did not flag."""
+    if not employees:
+        return
+
+    from gke_customization.gke_hrms.attendance_flags import (
+        ATTENDANCE_FIELDS_FOR_PUNCH_CHECK,
+        flag_punch_errors_for_attendance_rows,
+    )
+
+    try:
+        attendances = frappe.get_all(
+            "Attendance",
+            filters={
+                "docstatus": 1,
+                "employee": ["in", list(employees)],
+                "attendance_date": [">=", from_dt.date()],
+                "in_time": ["is", "set"],
+                "punch_error": ["is", "not set"],
+            },
+            fields=ATTENDANCE_FIELDS_FOR_PUNCH_CHECK,
+        )
+        flag_punch_errors_for_attendance_rows(attendances)
+    except Exception:
+        _log(
+            f"Punch flagging failed in nightly reconciliation.\n{frappe.get_traceback()}"
+        )
 
 
 def get_employees_to_reconcile(from_dt, last_run=None):
