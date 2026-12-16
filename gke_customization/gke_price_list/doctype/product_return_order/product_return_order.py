@@ -1508,6 +1508,7 @@ def sync_product_return_order_to_gk(doc):
             "name": doc.name,
             "index": doc.index,
             "customer": "GJCU0009",
+            "is_kggk_serial_no": doc.is_kggk_serial_no,
             "customer_name": "Gurukrupa Export Private Limited - Factory",
             "item_code": doc.item_code,
             # "new_bom": doc.new_bom,
