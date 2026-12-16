@@ -560,6 +560,111 @@ class TestUpdateEligibility(unittest.TestCase):
 
 
 
+def _saved(**values):
+	"""A real Document, so `get_diff` compares it field by field. Which doctype does not matter."""
+	base = {"doctype": "ToDo", "description": "Photoshop", "status": "Open"}
+	base.update(values)
+	doc = frappe.get_doc(base)
+	doc.name = "I-1"
+	return doc
+
+
+class TestSaveWithoutChanges(unittest.TestCase):
+	"""KGGK pushes its saves of an Item back here; sending that save on undoes KGGK's edit."""
+
+	def _save(self, doc, state_status="Synced"):
+		state = frappe._dict(name="S-1", status=state_status) if state_status else None
+		with patch.object(k, "is_sync_enabled", return_value=True), patch.object(
+			k, "setting", return_value=1
+		), patch.object(
+			k, "get_sync_config", return_value=(frappe._dict(to_site="https://kggk.example.com"), None)
+		), patch.object(k, "is_on_target", return_value=True), patch.object(
+			k, "plan_linked", return_value={doc.name}
+		), patch.object(k, "mark_state"), patch.object(k, "enqueue_sync") as enqueue, patch.object(
+			frappe.db, "get_value", return_value=state
+		), patch.object(frappe.db, "set_value") as set_value:
+			k._on_master_update(doc)
+		return enqueue, set_value
+
+	def test_a_save_that_changed_nothing_is_not_sent_and_stays_current(self):
+		doc = _saved()
+		doc._doc_before_save = _saved()
+		doc.modified = "2026-12-16 12:13:44.743291"
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_not_called()
+		# Moved to this save, so the hourly reconciler does not send it either.
+		set_value.assert_called_once_with(
+			k.STATE_DOCTYPE, "S-1", "local_modified", doc.modified, update_modified=False
+		)
+
+	def test_a_save_that_changed_a_field_is_sent(self):
+		doc = _saved(status="Closed")
+		doc._doc_before_save = _saved(status="Open")
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_called_once()
+		set_value.assert_not_called()
+
+	def test_a_record_that_still_owes_kggk_a_version_is_sent_even_unchanged(self):
+		"""Saving is how a user asks for a Pending, Partial or Failed record to go again."""
+		for status in ("Pending", "Partial", "Failed"):
+			doc = _saved()
+			doc._doc_before_save = _saved()
+			enqueue, set_value = self._save(doc, state_status=status)
+			enqueue.assert_called_once()
+			set_value.assert_not_called()
+
+	def test_a_doc_with_no_saved_copy_counts_as_changed(self):
+		self.assertFalse(k._saved_without_changes(frappe._dict(doctype="Item", name="I-1")))
+
+
+class TestFieldsSentOnlyWhenChangedHere(unittest.TestCase):
+	"""Is Photoshop Images: ticked on GK it ticks on KGGK; unticked on KGGK it stays unticked."""
+
+	SINCE = "2026-12-16 12:11:47"
+
+	def _drop(self, data, local_modified, versions):
+		with patch.object(frappe.db, "get_value", return_value=local_modified), patch.object(
+			frappe, "get_all", return_value=versions
+		) as get_all:
+			k.drop_fields_not_changed_here(
+				frappe._dict(doctype="Item", name="I-1"), data, "kggk.example.com"
+			)
+		return get_all
+
+	def test_left_out_when_not_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1, "item_name": "I-1"}
+		get_all = self._drop(data, self.SINCE, versions=[])
+
+		self.assertEqual(data, {"item_name": "I-1"})
+		filters = get_all.call_args.kwargs["filters"]
+		# The save that was sent writes its own Version a moment later; it must not count.
+		self.assertEqual(
+			filters["creation"],
+			(">", k.add_to_date(self.SINCE, seconds=k.SENT_VERSION_WINDOW_SECONDS)),
+		)
+		self.assertEqual(filters["data"], ("like", '%"custom_is_photoshop_images"%'))
+
+	def test_sent_when_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+
+	def test_an_untick_here_is_sent_too(self):
+		data = {"custom_is_photoshop_images": 0}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 0})
+
+	def test_sent_when_kggk_has_not_received_any_version_yet(self):
+		data = {"custom_is_photoshop_images": 1}
+		get_all = self._drop(data, None, versions=[])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+		get_all.assert_not_called()
+
+
 class _Response(frappe._dict):
 	"""Just enough of the API response for the probe: ok / not_found / data / message()."""
 
