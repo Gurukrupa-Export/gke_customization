@@ -376,6 +376,10 @@ doc_events = {
 #     '/assets/gke_customization/js/solitaire_calculator.js'
 # ]
 
+app_include_js = [
+    '/assets/gke_customization/js/report_column_chooser.js'
+]
+
 fixtures = [
     {
         "dt": "Custom Field",
