@@ -5062,6 +5062,7 @@ def sync_product_return_form_to_remote(doc, method=None):
 			# "bom": row.bom,
 			"is_sale": row.is_sale,
 			"jewelex_tag": row.jewelex_tag,
+			"kggk_serial_no" :  row.kggk_serial_no,
 			"net_weight": row.net_weight,
 			"sales_invoice_item":row.kggk_sales_invoice_item,
 			"sales_invoice":row.kggk_sales_invoice,
