@@ -6,7 +6,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, get_datetime, getdate, today
+from frappe.utils import flt, get_datetime, today
 
 
 def execute(filters=None):
@@ -126,18 +126,48 @@ def parse_batchwise_data(batchwise_data):
 		if flt(d.balance_qty) == 0:
 			continue
 
-		d.value = flt(d.balance_qty) * flt(d.get("incoming_rate", 0))
-
 		data.append(d)
 
 	batch_nos = {d.batch_no for d in data if d.batch_no}
 	invoiced_batches = get_invoiced_batches(batch_nos)
-	batch_statuses = get_batch_statuses(batch_nos)
 	for d in data:
-		d.batch_status = batch_statuses.get(d.batch_no)
 		d.invoice_done = 1 if d.batch_no in invoiced_batches else 0
 
-	return data
+	# Billed qty is Inactive, unbilled qty is Active
+	inactive_out, inactive_stock = get_inactive_qty(batch_nos)
+	remaining = dict(inactive_stock)
+	last_index = {d.batch_no: i for i, d in enumerate(data)}
+
+	result = []
+	for i, d in enumerate(data):
+		qty = flt(d.balance_qty)
+
+		# Billed part of the stock in hand
+		billed_part = flt(min(qty, remaining.get(d.batch_no, 0)), 3)
+		if billed_part > 0:
+			remaining[d.batch_no] -= billed_part
+			result.append(make_row(d, billed_part, "Inactive"))
+
+		# Unbilled part of the stock in hand
+		active_qty = flt(qty - billed_part, 3)
+		if active_qty > 0:
+			result.append(make_row(d, active_qty, "Active"))
+
+		# Billed qty that has already left the stock (no warehouse)
+		out_qty = inactive_out.get(d.batch_no)
+		if out_qty and last_index[d.batch_no] == i:
+			result.append(make_row(d, out_qty, "Inactive", warehouse=None))
+
+	return result
+
+
+def make_row(d, qty, status, **overrides):
+	row = frappe._dict(d)
+	row.balance_qty = qty
+	row.value = qty * flt(row.get("incoming_rate", 0))
+	row.batch_status = status
+	row.update(overrides)
+	return row
 
 
 def get_invoiced_batches(batch_nos):
@@ -159,30 +189,136 @@ def get_invoiced_batches(batch_nos):
 	return {d.batch_no for d in query.run(as_dict=True)}
 
 
-def get_batch_statuses(batch_nos):
-	"""Return {batch_no: status}, using the same rules as the Batch list view."""
+def get_inactive_qty(batch_nos):
+	"""
+	Returns (inactive_out, inactive_stock), both {batch_no: qty}, based on the
+	qty received on Purchase Receipts and billed on Purchase Invoices.
+
+	Billed qty is taken to be the qty that left the stock first:
+	- inactive_out   = min(billed, received - in stock): billed qty no longer in stock
+	- inactive_stock = billed qty that is still in stock
+	The rest of the stock is unbilled, so it stays Active.
+	"""
 	if not batch_nos:
-		return {}
+		return {}, {}
 
-	batches = frappe.get_all(
-		"Batch",
-		filters={"name": ("in", list(batch_nos))},
-		fields=["name", "disabled", "batch_qty", "expiry_date"],
-	)
+	received = get_received_qty(batch_nos)
+	billed = get_billed_qty(batch_nos)
+	in_stock = get_batch_stock(batch_nos)
 
-	statuses = {}
-	for b in batches:
-		if b.disabled:
-			status = "Disabled"
-		elif not flt(b.batch_qty):
-			status = "Empty"
-		elif b.expiry_date and getdate(b.expiry_date) <= getdate(today()):
-			status = "Expired"
-		else:
-			status = "Active"
-		statuses[b.name] = status
+	inactive_out, inactive_stock = {}, {}
+	for batch_no in batch_nos:
+		received_qty = flt(received.get(batch_no), 3)
+		billed_qty = flt(billed.get(batch_no), 3)
+		stock_qty = max(flt(in_stock.get(batch_no), 3), 0)
 
-	return statuses
+		if received_qty <= 0 or billed_qty <= 0:
+			continue
+
+		out_qty = max(received_qty - stock_qty, 0)
+
+		out_part = flt(min(billed_qty, out_qty), 3)
+		stock_part = flt(min(stock_qty, max(billed_qty - out_qty, 0)), 3)
+
+		if out_part > 0:
+			inactive_out[batch_no] = out_part
+		if stock_part > 0:
+			inactive_stock[batch_no] = stock_part
+
+	return inactive_out, inactive_stock
+
+
+def get_received_qty(batch_nos):
+	"""Qty received per batch on submitted, non-return Purchase Receipts."""
+	pr = frappe.qb.DocType("Purchase Receipt")
+	pr_item = frappe.qb.DocType("Purchase Receipt Item")
+	bundle = frappe.qb.DocType("Serial and Batch Bundle")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+
+	# Batch set directly on the receipt row (no bundle)
+	direct = (
+		frappe.qb.from_(pr_item)
+		.inner_join(pr)
+		.on(pr_item.parent == pr.name)
+		.select(pr_item.batch_no, Sum(pr_item.stock_qty).as_("qty"))
+		.where(
+			(pr.docstatus == 1)
+			& (pr.is_return == 0)
+			& (pr_item.batch_no.isin(list(batch_nos)))
+			& (pr_item.serial_and_batch_bundle.isnull() | (pr_item.serial_and_batch_bundle == ""))
+		)
+		.groupby(pr_item.batch_no)
+	).run(as_dict=True)
+
+	# Batch recorded through a Serial and Batch Bundle
+	via_bundle = (
+		frappe.qb.from_(entry)
+		.inner_join(bundle)
+		.on(entry.parent == bundle.name)
+		.inner_join(pr)
+		.on(bundle.voucher_no == pr.name)
+		.select(entry.batch_no, Sum(entry.qty).as_("qty"))
+		.where(
+			(bundle.voucher_type == "Purchase Receipt")
+			& (bundle.is_cancelled == 0)
+			& (pr.docstatus == 1)
+			& (pr.is_return == 0)
+			& (entry.batch_no.isin(list(batch_nos)))
+		)
+		.groupby(entry.batch_no)
+	).run(as_dict=True)
+
+	return _sum_by_batch(direct + via_bundle)
+
+
+def get_billed_qty(batch_nos):
+	"""Qty billed per batch on submitted, non-return Purchase Invoices."""
+	pi = frappe.qb.DocType("Purchase Invoice")
+	pi_item = frappe.qb.DocType("Purchase Invoice Item")
+
+	rows = (
+		frappe.qb.from_(pi_item)
+		.inner_join(pi)
+		.on(pi_item.parent == pi.name)
+		.select(pi_item.batch_no, Sum(pi_item.stock_qty).as_("qty"))
+		.where((pi.docstatus == 1) & (pi.is_return == 0) & (pi_item.batch_no.isin(list(batch_nos))))
+		.groupby(pi_item.batch_no)
+	).run(as_dict=True)
+
+	return _sum_by_batch(rows)
+
+
+def get_batch_stock(batch_nos):
+	"""Current stock per batch from the ledger, across all warehouses."""
+	sle = frappe.qb.DocType("Stock Ledger Entry")
+	entry = frappe.qb.DocType("Serial and Batch Entry")
+
+	direct = (
+		frappe.qb.from_(sle)
+		.select(sle.batch_no, Sum(sle.actual_qty).as_("qty"))
+		.where((sle.is_cancelled == 0) & (sle.batch_no.isin(list(batch_nos))))
+		.groupby(sle.batch_no)
+	).run(as_dict=True)
+
+	via_bundle = (
+		frappe.qb.from_(sle)
+		.inner_join(entry)
+		.on(sle.serial_and_batch_bundle == entry.parent)
+		.select(entry.batch_no, Sum(entry.qty).as_("qty"))
+		.where(
+			(sle.is_cancelled == 0) & (sle.docstatus == 1) & (entry.batch_no.isin(list(batch_nos)))
+		)
+		.groupby(entry.batch_no)
+	).run(as_dict=True)
+
+	return _sum_by_batch(direct + via_bundle)
+
+
+def _sum_by_batch(rows):
+	result = defaultdict(float)
+	for d in rows:
+		result[d.batch_no] += flt(d.qty)
+	return result
 
 
 def get_batchwise_data_from_stock_ledger(filters):
@@ -295,16 +431,19 @@ def get_query_based_on_filters(query, batch, table, filters):
 
 	warehouses_selected = _as_list(getattr(filters, "warehouse", None))
 	if warehouses_selected:
-		warehouses = []
-		for name in warehouses_selected:
-			lft, rgt = frappe.db.get_value("Warehouse", name, ["lft", "rgt"])
-			warehouses += frappe.get_all(
-				"Warehouse",
-				filters={"lft": (">=", lft), "rgt": ("<=", rgt), "is_group": 0},
-				pluck="name",
-			)
+		query = query.where(table.warehouse.isin(warehouses_selected))
 
-		query = query.where(table.warehouse.isin(warehouses or [""]))
+		warehouses = frappe.get_all(
+			"Warehouse",
+			filters={
+				"lft": (">=", lft),
+				"rgt": ("<=", rgt),
+				"is_group": 0,
+			},
+			pluck="name",
+		)
+
+		query = query.where(table.warehouse.isin(warehouses))
 
 	elif filters.warehouse_type:
 		warehouses = frappe.get_all(

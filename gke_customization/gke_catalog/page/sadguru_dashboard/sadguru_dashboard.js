@@ -11,6 +11,9 @@ class SadguruDashboard {
 		this.sales_grade_sort = { by: "amount", order: "desc" };
 		this.matrix_mode = "amount";
 		this.matrix_month = "";
+		// Rows unticked by the user; they are left out of the table's Total row only
+		this.excluded_suppliers = new Set();
+		this.excluded_customers = new Set();
 
 		this.page = frappe.ui.make_app_page({
 			parent: wrapper,
@@ -313,7 +316,7 @@ class SadguruDashboard {
 		const $table = this.page.body.find(".sadguru-purchase-table");
 		this.render_sortable_table($table, rows, "supplier_name", "Supplier", this.purchase_sort, () => {
 			this.load_purchase();
-		});
+		}, { key_field: "supplier", excluded: this.excluded_suppliers });
 	}
 
 	load_sales() {
@@ -335,7 +338,7 @@ class SadguruDashboard {
 		const $table = this.page.body.find(".sadguru-sales-table");
 		this.render_sortable_table($table, rows, "label", "Customer", this.sales_sort, () => {
 			this.load_sales();
-		});
+		}, { key_field: "label_id", excluded: this.excluded_customers });
 	}
 
 	load_sales_grade() {
@@ -465,7 +468,7 @@ class SadguruDashboard {
 		`);
 	}
 
-	render_sortable_table($table, rows, label_field, label_header, sort_state, on_sort) {
+	render_sortable_table($table, rows, label_field, label_header, sort_state, on_sort, selection) {
 		const sort_arrow = (field) => {
 			if (sort_state.by !== field) return "";
 			return sort_state.order === "desc" ? " ▼" : " ▲";
@@ -499,12 +502,34 @@ class SadguruDashboard {
 			$tbody.append(`<tr><td colspan="4" class="text-muted">No data for this period.</td></tr>`);
 			return;
 		}
+		const is_excluded = (row) => !!selection && selection.excluded.has(row[selection.key_field]);
+
+		const render_total = () => {
+			const selected = rows.filter((row) => !is_excluded(row));
+			const total_qty = selected.reduce((sum, row) => sum + (row.qty || 0), 0);
+			const total_amount = selected.reduce((sum, row) => sum + (row.amount || 0), 0);
+			const total_rate = total_qty ? total_amount / total_qty : 0;
+			const count = selected.length < rows.length ? ` (${selected.length}/${rows.length})` : "";
+			$tfoot.html(`
+				<tr class="sadguru-table-total">
+					<td>Total${count}</td>
+					<td>${sadguru_format_number(total_qty)}</td>
+					<td>${sadguru_format_currency(total_rate)}</td>
+					<td>${sadguru_format_currency(total_amount)}</td>
+				</tr>
+			`);
+		};
+
 		const max_amount = Math.max(...rows.map((row) => row.amount || 0), 1);
 		rows.forEach((row) => {
 			const bar_width = ((row.amount || 0) / max_amount) * 100;
-			$tbody.append(`
-				<tr>
-					<td>${frappe.utils.escape_html(row[label_field] || "Not Set")}</td>
+			const name = frappe.utils.escape_html(row[label_field] || "Not Set");
+			const checkbox = selection
+				? `<input type="checkbox" class="sadguru-row-check" ${is_excluded(row) ? "" : "checked"}>`
+				: "";
+			const $row = $(`
+				<tr class="${is_excluded(row) ? "sadguru-row-excluded" : ""}">
+					<td><label class="sadguru-row-label">${checkbox}<span>${name}</span></label></td>
 					<td>${sadguru_format_number(row.qty)}</td>
 					<td>${sadguru_format_currency(row.rate)}</td>
 					<td class="sadguru-amount-cell">
@@ -513,19 +538,17 @@ class SadguruDashboard {
 					</td>
 				</tr>
 			`);
+			$row.find(".sadguru-row-check").on("change", (e) => {
+				const key = row[selection.key_field];
+				if (e.currentTarget.checked) selection.excluded.delete(key);
+				else selection.excluded.add(key);
+				$row.toggleClass("sadguru-row-excluded", !e.currentTarget.checked);
+				render_total();
+			});
+			$tbody.append($row);
 		});
 
-		const total_qty = rows.reduce((sum, row) => sum + (row.qty || 0), 0);
-		const total_amount = rows.reduce((sum, row) => sum + (row.amount || 0), 0);
-		const total_rate = total_qty ? total_amount / total_qty : 0;
-		$tfoot.append(`
-			<tr class="sadguru-table-total">
-				<td>Total</td>
-				<td>${sadguru_format_number(total_qty)}</td>
-				<td>${sadguru_format_currency(total_rate)}</td>
-				<td>${sadguru_format_currency(total_amount)}</td>
-			</tr>
-		`);
+		render_total();
 	}
 
 	load_chart() {
