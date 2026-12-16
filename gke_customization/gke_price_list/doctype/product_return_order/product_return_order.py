@@ -188,7 +188,8 @@ class ProductReturnOrder(Document):
 	def validate(self):
 		if self.is_jewelex_tag:
 			return
-		
+		if self.is_kggk_serial_no:
+			return		
 		if self.workflow_state=='BOM Calculated':
 			if self.bom:
 				bom_doc = frappe.get_doc("BOM", self.bom)
