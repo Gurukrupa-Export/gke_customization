@@ -316,7 +316,13 @@ class SadguruDashboard {
 		const $table = this.page.body.find(".sadguru-purchase-table");
 		this.render_sortable_table($table, rows, "supplier_name", "Supplier", this.purchase_sort, () => {
 			this.load_purchase();
-		}, { key_field: "supplier", excluded: this.excluded_suppliers });
+		}, {
+			key_field: "supplier",
+			excluded: this.excluded_suppliers,
+			doctype_route: "purchase-invoice",
+			load_invoices: (supplier, callback) =>
+				this.load_invoices("get_supplier_invoices", { supplier }, callback),
+		});
 	}
 
 	load_sales() {
@@ -338,7 +344,25 @@ class SadguruDashboard {
 		const $table = this.page.body.find(".sadguru-sales-table");
 		this.render_sortable_table($table, rows, "label", "Customer", this.sales_sort, () => {
 			this.load_sales();
-		}, { key_field: "label_id", excluded: this.excluded_customers });
+		}, {
+			key_field: "label_id",
+			excluded: this.excluded_customers,
+			doctype_route: "sales-invoice",
+			load_invoices: (customer, callback) =>
+				this.load_invoices(
+					"get_customer_invoices",
+					{ customer, grade: this.grade_field.get_value() },
+					callback
+				),
+		});
+	}
+
+	load_invoices(method, args, callback) {
+		frappe.call({
+			method: `gke_customization.gke_catalog.page.sadguru_dashboard.sadguru_dashboard.${method}`,
+			args: { ...this.get_dates(), ...args },
+			callback: (r) => callback(r.message || []),
+		});
 	}
 
 	load_sales_grade() {
@@ -529,7 +553,7 @@ class SadguruDashboard {
 				: "";
 			const $row = $(`
 				<tr class="${is_excluded(row) ? "sadguru-row-excluded" : ""}">
-					<td><label class="sadguru-row-label">${checkbox}<span>${name}</span></label></td>
+					<td><div class="sadguru-row-label">${checkbox}${selection ? `<a href="#" class="sadguru-row-link">${name}</a>` : `<span>${name}</span>`}</div></td>
 					<td>${sadguru_format_number(row.qty)}</td>
 					<td>${sadguru_format_currency(row.rate)}</td>
 					<td class="sadguru-amount-cell">
@@ -545,10 +569,66 @@ class SadguruDashboard {
 				$row.toggleClass("sadguru-row-excluded", !e.currentTarget.checked);
 				render_total();
 			});
+			$row.find(".sadguru-row-link").on("click", (e) => {
+				e.preventDefault();
+				this.show_invoices(row, row[label_field] || "Not Set", selection);
+			});
 			$tbody.append($row);
 		});
 
 		render_total();
+	}
+
+	show_invoices(row, title, selection) {
+		selection.load_invoices(row[selection.key_field], (invoices) => {
+			const dialog = new frappe.ui.Dialog({
+				title: __("Invoices — {0}", [frappe.utils.escape_html(title)]),
+				size: "large",
+			});
+
+			const sum = (field) => invoices.reduce((total, invoice) => total + (invoice[field] || 0), 0);
+			const total_qty = sum("qty");
+			const total_amount = sum("amount");
+
+			const body = invoices
+				.map(
+					(invoice) => `
+						<tr>
+							<td>
+								<a href="/app/${selection.doctype_route}/${encodeURIComponent(invoice.name)}" target="_blank">
+									${frappe.utils.escape_html(invoice.name)}
+								</a>
+							</td>
+							<td>${frappe.datetime.str_to_user(invoice.posting_date)}</td>
+							<td>${sadguru_format_number(invoice.qty)}</td>
+							<td>${sadguru_format_currency(invoice.rate)}</td>
+							<td>${sadguru_format_currency(invoice.amount)}</td>
+						</tr>
+					`
+				)
+				.join("");
+
+			dialog.$body.html(`
+				<div class="table-responsive" style="max-height: 60vh; overflow: auto;">
+					<table class="sadguru-table">
+						<thead>
+							<tr><th>Invoice</th><th>Date</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
+						</thead>
+						<tbody>${body || `<tr><td colspan="5" class="text-muted">No invoices found.</td></tr>`}</tbody>
+						<tfoot>
+							<tr>
+								<td>Total</td>
+								<td></td>
+								<td>${sadguru_format_number(total_qty)}</td>
+								<td>${sadguru_format_currency(total_qty ? total_amount / total_qty : 0)}</td>
+								<td>${sadguru_format_currency(total_amount)}</td>
+							</tr>
+						</tfoot>
+					</table>
+				</div>
+			`);
+			dialog.show();
+		});
 	}
 
 	load_chart() {
