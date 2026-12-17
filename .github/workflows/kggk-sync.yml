@@ -15,9 +15,9 @@ name: KGGK Sync
 
 on:
   push:
-    branches: [master,gurukupa-prod,gurukrupa-uat]
+    branches: [master, gurukrupa-prod, gurukrupa-uat]
   pull_request:
-    branches: [master,gurukupa-prod,gurukrupa-uat]
+    branches: [master, gurukrupa-prod, gurukrupa-uat]
     paths:
       - "gke_customization/gke_order_forms/doc_events/kggk_sync.py"
       - "gke_customization/gke_order_forms/doc_events/test_kggk_sync.py"
@@ -163,7 +163,12 @@ jobs:
             python: "3.14"
             node: "24"
             mariadb: "11.8"
+<<<<<<< HEAD
             jewellery_branch: gurukrupa-uat
+=======
+            jewellery_branch: gurukrupa-prod
+            jewellery_sha: 7e27f760c44959d892837610e2bac8adbe759332
+>>>>>>> upstream/gurukrupa-uat
     env:
       # gurukrupa_customizations is pinned, so a push to its branch cannot change this run's
       # answer. jewellery_erpnext is not (see the get-app step). Move the pin deliberately, in

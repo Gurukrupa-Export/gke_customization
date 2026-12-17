@@ -12,6 +12,9 @@ app_license = "MIT"
 # app_include_css = "/assets/gke_customization/css/gke_customization.css"
 # app_include_js = "/assets/gke_customization/js/gke_customization.js"
 
+app_include_js = "/assets/gke_customization/cancel_reason.js"
+
+
 # include js, css files in header of web template
 # web_include_css = "/assets/gke_customization/css/gke_customization.css"
 # web_include_js = "/assets/gke_customization/js/gke_customization.js"
@@ -284,6 +287,8 @@ app_include_js = "gke_customization.gke_catalog.api.item_catalog.update_xyz"
 app_include_js = "gke_customization.gke_catalog.api.reposne.get_submited_data"
 
 app_include_js = "gke_customization.gke_catalog.api.price_list.diamond_price_list"
+
+app_include_js = ["/assets/gke_customization/cancel_reason.js"]
 
 doc_events = {
     "SolitaireCalculator": {
