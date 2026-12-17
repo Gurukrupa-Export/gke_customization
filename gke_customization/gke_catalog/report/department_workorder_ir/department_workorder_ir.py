@@ -19,11 +19,11 @@ def execute(filters=None):
 
 def get_columns():
     return [
+        {"label": _("Department IR"), "fieldname": "jangad_no", "fieldtype": "Data", "width": 180},
         {"label": _("Trans Date"), "fieldname": "trans_date", "fieldtype": "Date", "width": 100},
-        {"label": _("Trans Time"), "fieldname": "trans_time", "fieldtype": "Data", "width": 90},
-        {"label": _("Department IR"), "fieldname": "jangad_no", "fieldtype": "Data", "width": 100},
-        {"label": _("Manufacturing Work Order"), "fieldname": "manufacturing_work_order", "fieldtype": "Link", "options": "Manufacturing Work Order", "width": 180},
-        {"label": _("Parent Manufacturing Order"), "fieldname": "parent_manufacturing_order", "fieldtype": "Link", "options": "Parent Manufacturing Order", "width": 180},
+        {"label": _("Trans Time"), "fieldname": "trans_time", "fieldtype": "Data", "width": 100},
+        {"label": _("Manufacturing Work Order"), "fieldname": "manufacturing_work_order", "fieldtype": "Link", "options": "Manufacturing Work Order", "width": 200},
+        {"label": _("Parent Manufacturing Order"), "fieldname": "parent_manufacturing_order", "fieldtype": "Link", "options": "Parent Manufacturing Order", "width": 200},
         {"label": _("Ref Customer"), "fieldname": "ref_customer_code", "fieldtype": "Link", "options": "Customer", "width": 130},
         {"label": _("Is Finding MWO"), "fieldname": "mwo_is_finding", "fieldtype": "Data"},
         {"label": _("From Dept"), "fieldname": "from_department", "fieldtype": "Link", "options": "Department", "width": 130},
@@ -50,7 +50,7 @@ def get_columns():
         {"label": _("Issue Employee"), "fieldname": "issue_employee", "fieldtype": "Data", "width": 130},
         {"label": _("Receive Employee"), "fieldname": "receive_employee", "fieldtype": "Data", "width": 130},
         {"label": _("Issue Date"), "fieldname": "issue_date", "fieldtype": "Date", "width": 100},
-        {"label": _("Receive Date"), "fieldname": "receive_date", "fieldtype": "Date", "width": 100},
+        {"label": _("Receive Date"), "fieldname": "receive_date", "fieldtype": "Date", "width": 120},
         {"label": _("Type"), "fieldname": "type", "fieldtype": "Data", "width": 90},
     ]
 
@@ -289,40 +289,45 @@ def get_data(filters):
 
 #Jangad-level totals are inserted after each Jangad's detail rows, so that the report can display a total row for each Jangad No group.
 def add_jangad_totals(data):
-    num_fields = ["metal_wt", "dia_wt", "gemstone_wt", "other_wt", "gross_wt", "pcs"]
+    num_fields = ["metal_wt", "dia_wt", "gemstone_wt", "other_wt", "gross_wt", "pcs", "finding_wt"]
     result = []
-    current, rows = None, []
-    all_rows = []
 
     def make_total(rows_, label=""):
         mwo_count = len({r.get("manufacturing_work_order") for r in rows_ if r.get("manufacturing_work_order")})
         pmo_count = len({r.get("parent_manufacturing_order") for r in rows_ if r.get("parent_manufacturing_order")})
-
+    
         total = {
             "jangad_no": label,
             "manufacturing_work_order": f"MWO: {mwo_count}",
             "parent_manufacturing_order": f"PMO: {pmo_count}",
             "jangad_total": 1,
             "bold": 1,
+            "is_subtotal": 1,
+            "indent": 0,
         }
         for f in num_fields:
-            total[f] = flt(sum(flt(r.get(f)) for r in rows_), 3)
+            total[f] = None                                   # standard total ignores this
+            total[f + "_sub"] = flt(sum(flt(r.get(f)) for r in rows_), 3)   # shown by formatter
         return total
 
-    def flush():
-        if rows:
-            result.extend(rows)
-            ir_count = len({r.get("jangad_no") for r in rows})
-            result.append(make_total(rows, ))
+    def flush(current, rows):
+        if not rows:
+            return
+        # parent row first (built before jangad_no is blanked on the children)
+        result.append(make_total(rows, label=current))
+        for r in rows:
+            r["indent"] = 1
+            r["jangad_no"] = ""
+            result.append(r)
 
+    current, rows = None, []
     for row in data:
         if row["jangad_no"] != current:
-            flush()
+            flush(current, rows)
             current, rows = row["jangad_no"], []
         rows.append(row)
-        all_rows.append(row)
-    flush()
-    
+    flush(current, rows)
+
     return result
 
 
