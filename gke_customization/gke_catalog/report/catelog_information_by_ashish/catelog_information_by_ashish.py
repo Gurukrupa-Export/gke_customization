@@ -62,6 +62,16 @@ def get_columns():
             "fieldname": "cad_order_id",
             "fieldtype": "Data",
         },
+         {
+            "label": _("Sketch Order From ID"),
+            "fieldname": "sketch_order_form_id",
+            "fieldtype": "Data",
+         },
+         {
+            "label": _("Sketch Order ID"),
+            "fieldname": "sketch_order_id",
+            "fieldtype": "Data",
+        },
         {
             "label": _("Item Group"),
             "fieldname": "item_group",
@@ -182,67 +192,65 @@ def get_columns():
 
 def get_data(filters):
     filters = frappe._dict(filters or {})
-    conditions = get_conditions(filters)
+    condition = get_conditions(filters)
 
     query = f"""
         SELECT
-            A.order_form_type              AS `design_created_from`,
-            A.name                         AS `item_id`,
-            A.variant_of                   AS `design_id`,
-            A.image                        AS `image`,
-            A.old_tag_no                   AS `jwelex_tag_no`,
-            A.item_category                AS `category`,
-            A.item_subcategory             AS `sub_category`,
-            A.stylebio                     AS `style_bio`,
-            A.custom_cad_order_form_id     AS `cad_order_form_id`,
-            A.custom_cad_order_id          AS `cad_order_id`,
-            A.item_group                   AS `item_group`,
-            A.master_bom                   AS `master_bom`,
-            A.setting_type                 AS `setting_type`,
-            A.sub_setting_type             AS `sub_setting_type`,
-            item_remark                    AS `remark`,
-            A.modified_by                  AS `edited_by`,
-            DATE(A.modified)               AS `edit_date`,
-            DATE(A.creation)               AS `entry_date`,
+            A.order_form_type          AS `design_created_from`,
+            A.name                     AS `item_id`,
+            A.variant_of               AS `design_id`,
+            A.custom_catalogue_image   AS `image`,
+            A.old_tag_no               AS `jwelex_tag_no`,
+            A.item_category            AS `category`,
+            A.item_subcategory         AS `sub_category`,
+            A.stylebio                 AS `style_bio`,
+            A.custom_cad_order_form_id AS `cad_order_form_id`,
+            A.custom_cad_order_id      AS `cad_order_id`,
+            A.custom_sketch_order_form_id AS `sketch_order_form_id`,
+            A.custom_sketch_order_id      AS `sketch_order_id`,
+            A.item_group               AS `item_group`,
+            A.master_bom               AS `master_bom`,
+            A.setting_type             AS `setting_type`,
+            A.sub_setting_type         AS `sub_setting_type`,
+            item_remark                AS `remark`,
+            A.modified_by              AS `edited_by`,
+            DATE(A.modified)           AS `edit_date`,
+            DATE(A.creation)           AS `entry_date`,
             IF(IFNULL(A.disabled, 0) = 0, 'Active', 'InActive') AS `status`,
             IF(A.master_bom IS NULL, A.approx_gold,    B.metal_weight)   AS `gold_wt`,
             IF(A.master_bom IS NULL, A.approx_diamond, B.diamond_weight) AS `diamond_wt`,
-            B.metal_and_finding_weight     AS `net_wt`,
-            B.gross_weight                 AS `gross_wt`,
-            B.total_diamond_pcs            AS `diamond_pcs`,
-            B.total_gemstone_weight        AS `gemstone_wt`,
-            B.total_gemstone_pcs           AS `gemstone_pcs`,
-            
-            (
-                SELECT GROUP_CONCAT(m1.design_attribute ORDER BY m1.idx SEPARATOR ', ')
-                FROM `tabDesign Attribute - Multiselect` m1
-                WHERE m1.parent = A.name
-                  AND m1.parenttype = 'Item'
-                  AND m1.parentfield = 'custom_design_style'
-            )                              AS `design_style`,
+            B.metal_and_finding_weight AS `net_wt`,
+            B.gross_weight             AS `gross_wt`,
+            B.total_diamond_pcs        AS `diamond_pcs`,
+            B.total_gemstone_weight    AS `gemstone_wt`,
+            B.total_gemstone_pcs       AS `gemstone_pcs`,
 
-            (
-                SELECT GROUP_CONCAT(m2.design_attribute ORDER BY m2.idx SEPARATOR ', ')
-                FROM `tabDesign Attribute - Multiselect` m2
-                WHERE m2.parent = A.name
-                  AND m2.parenttype = 'Item'
-                  AND m2.parentfield = 'custom_collection'
-            )                              AS `style`,
+            (SELECT GROUP_CONCAT(m1.design_attribute ORDER BY m1.idx SEPARATOR ', ')
+               FROM `tabDesign Attribute - Multiselect` m1
+              WHERE m1.parent = A.name
+                AND m1.parenttype = 'Item'
+                AND m1.parentfield = 'custom_design_style') AS `design_style`,
 
-            e.employee_name                AS `design_by`,
-            o.design_type                  AS `design_type`,
-            orf.customer_name              AS `customer_name`,
-            o.bom_or_cad                   AS `bom_or_cad`,
-            o.order_type                   AS `order_type`
+            (SELECT GROUP_CONCAT(m2.design_attribute ORDER BY m2.idx SEPARATOR ', ')
+               FROM `tabDesign Attribute - Multiselect` m2
+              WHERE m2.parent = A.name
+                AND m2.parenttype = 'Item'
+                AND m2.parentfield = 'custom_collection') AS `style`,
+
+            e.employee_name            AS `design_by`,
+            o.design_type              AS `design_type`,
+            orf.customer_name          AS `customer_name`,
+            o.bom_or_cad               AS `bom_or_cad`,
+            o.order_type               AS `order_type`
         FROM `tabItem` A
         LEFT JOIN `tabOrder Form` orf ON orf.name = A.custom_cad_order_form_id
         LEFT JOIN `tabOrder` o        ON o.name   = A.custom_cad_order_id
         LEFT JOIN `tabBOM` B          ON B.name   = A.master_bom
-        LEFT JOIN `tabEmployee` e     ON e.employee = A.designer   -- check: e.name?
-        WHERE A.is_design_code = 1
-        {conditions}
+        LEFT JOIN `tabEmployee` e     ON e.name   = A.designer
+        WHERE A.is_design_code = 1 AND A.master_bom IS NOT NULL
+        {condition}
         ORDER BY A.creation DESC
-        LIMIT 150
+        
     """
     return frappe.db.sql(query, filters, as_dict=True)
 
