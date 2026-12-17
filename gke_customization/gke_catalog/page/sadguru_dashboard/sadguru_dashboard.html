@@ -457,6 +457,28 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	.sadguru-row-label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-weight: inherit;
+	}
+	.sadguru-row-label input {
+		margin: 0;
+		cursor: pointer;
+		accent-color: #b8860b;
+	}
+	.sadguru-row-excluded .sadguru-row-link,
+	.sadguru-row-excluded td:not(:first-child) {
+		opacity: 0.4;
+	}
+
+	.sadguru-row-link:hover {
+		color: #b8860b;
+		text-decoration: underline;
+	}
+
 	.sadguru-trend-chart {
 		margin-bottom: 16px;
 	}
