@@ -61,6 +61,21 @@ TABLE_LABELS = {
     "gemstone_detail": "Gemstone Detail",
 }
 
+# Finding weights are kept per metal: each row of a Finding Sub-Category's size table holds the
+# size with its Metal Type, Metal Touch and Metal Colour, and the Order's finding weight lookup
+# (get_order_finding_weight server script) matches all of them. Order row / request field ->
+# column of that table.
+FINDING_METAL_COLUMNS = {
+    "metal_type": "custom_metal_type",
+    "metal_touch": "custom_metal_touch",
+    "metal_colour": "custom_metal_colour",
+}
+METAL_LABELS = {
+    "metal_type": "Metal Type",
+    "metal_touch": "Metal Touch",
+    "metal_colour": "Metal Colour",
+}
+
 # Size fields: where the dropdown reads its values from.
 # parent_field: the field on the Order row naming the parent Attribute Value.
 # table / column: the parent's child table and the column holding the size.
@@ -93,6 +108,8 @@ SIZE_FIELDS = {
         "column": "custom_finding_size",
         "flags": ("is_finding_size",),
         "has_weight": True,
+        # Requested with the row's metal and the weight, which the requester enters.
+        "metal_columns": FINDING_METAL_COLUMNS,
     },
 }
 
@@ -145,6 +162,7 @@ def get_request_fields(order_table):
                 "parent_field": size["parent_field"],
                 "parent_label": _(size["parent_label"]),
                 "flags": size["flags"],
+                "metal_fields": list(size.get("metal_columns") or {}),
             }
         )
     if order_table == SIEVE_FIELD[0]:
@@ -169,7 +187,14 @@ def get_request_field_map():
 
 @frappe.whitelist()
 def preview_request(
-    order_table, fieldname, typed_value, parent_attribute_value=None, order=None
+    order_table,
+    fieldname,
+    typed_value,
+    parent_attribute_value=None,
+    order=None,
+    metal_type=None,
+    metal_touch=None,
+    metal_colour=None,
 ):
     """Work out what a request for the typed value would do, without saving anything.
 
@@ -187,7 +212,16 @@ def preview_request(
     typed_value = (typed_value or "").strip()
     try:
         if size:
-            result = preview_size(size, typed_value, parent_attribute_value)
+            result = preview_size(
+                size,
+                typed_value,
+                parent_attribute_value,
+                {
+                    "metal_type": metal_type,
+                    "metal_touch": metal_touch,
+                    "metal_colour": metal_colour,
+                },
+            )
         elif sieve:
             result = preview_sieve(typed_value)
         else:
@@ -244,7 +278,7 @@ def preview_list(item_attribute, typed_value):
     }
 
 
-def preview_size(size, typed_value, parent_attribute_value):
+def preview_size(size, typed_value, parent_attribute_value, metal_input=None):
     parent_attribute_value = (parent_attribute_value or "").strip()
     if not parent_attribute_value:
         frappe.throw(
@@ -258,6 +292,7 @@ def preview_size(size, typed_value, parent_attribute_value):
         )
     if not typed_value:
         frappe.throw(_("Type the size you need in the field first."))
+    metal = get_metal(size, metal_input)
 
     canonical = canonical_size(typed_value)
     existing = frappe.db.get_value("Attribute Value", typed_value, "name")
@@ -274,14 +309,16 @@ def preview_size(size, typed_value, parent_attribute_value):
     values = {
         "item_attribute": size["item_attribute"],
         "parent_attribute_value": parent_attribute_value,
+        **metal,
     }
     if existing:
-        check_size_not_linked(size, parent_attribute_value, existing)
+        check_size_not_linked(size, parent_attribute_value, existing, metal)
         values.update(
             {
                 "case": "link_size",
                 "summary": _("Link {0} to {1}").format(
-                    frappe.bold(existing), frappe.bold(parent_attribute_value)
+                    frappe.bold(existing),
+                    frappe.bold(parent_with_metal(parent_attribute_value, metal)),
                 ),
                 "attribute_value": existing,
             }
@@ -299,13 +336,56 @@ def preview_size(size, typed_value, parent_attribute_value):
         {
             "case": "new_size",
             "summary": _("Create {0} and link it to {1}").format(
-                frappe.bold(canonical), frappe.bold(parent_attribute_value)
+                frappe.bold(canonical),
+                frappe.bold(parent_with_metal(parent_attribute_value, metal)),
             ),
             "new_size": canonical,
             "batch_abbreviation": suggest_batch_abbreviation(canonical),
         }
     )
     return values
+
+
+def get_metal(size, metal_input):
+    """The row's metal for a size kept per metal (findings); {} for other sizes."""
+    columns = size.get("metal_columns")
+    if not columns:
+        return {}
+    metal_input = metal_input or {}
+    metal = {field: (metal_input.get(field) or "").strip() for field in columns}
+    missing = [_(METAL_LABELS[field]) for field, value in metal.items() if not value]
+    if missing:
+        frappe.throw(
+            _(
+                "Select {0} on the row first. The finding weight is kept per metal."
+            ).format(
+                " and ".join(missing)
+                if len(missing) < 3
+                else "{0} and {1}".format(", ".join(missing[:-1]), missing[-1])
+            )
+        )
+    for field, value in metal.items():
+        if not frappe.db.exists("Attribute Value", value):
+            frappe.throw(
+                _("{0} {1} does not exist.").format(_(METAL_LABELS[field]), value)
+            )
+    return metal
+
+
+def get_request_metal(doc, size):
+    """The metal saved on a request. Empty for other sizes and for requests raised without it."""
+    columns = size.get("metal_columns") if size else None
+    if not columns:
+        return {}
+    metal = {field: doc.get(field) for field in columns}
+    return metal if all(metal.values()) else {}
+
+
+def parent_with_metal(parent_attribute_value, metal):
+    """'Round Box Hinge' or, for a finding, 'Round Box Hinge (Gold 22KT Yellow)'."""
+    if not metal:
+        return parent_attribute_value
+    return "{0} ({1})".format(parent_attribute_value, " ".join(metal.values()))
 
 
 def is_flagged_size(size, attribute_value):
@@ -495,6 +575,10 @@ def create_request(
     remarks=None,
     diameter=None,
     sieve_size_range=None,
+    metal_type=None,
+    metal_touch=None,
+    metal_colour=None,
+    weight=None,
 ):
     """Raise a request for a value missing from a dropdown in an Order BOM table.
 
@@ -524,6 +608,12 @@ def create_request(
                 new_size,
                 parent_attribute_value,
                 batch_abbreviation,
+                {
+                    "metal_type": metal_type,
+                    "metal_touch": metal_touch,
+                    "metal_colour": metal_colour,
+                },
+                weight,
             )
         )
     elif sieve:
@@ -651,9 +741,18 @@ def validate_sieve_request(
 
 
 def validate_size_request(
-    size, attribute_value, new_size, parent_attribute_value, batch_abbreviation
+    size,
+    attribute_value,
+    new_size,
+    parent_attribute_value,
+    batch_abbreviation,
+    metal_input=None,
+    weight=None,
 ):
-    """A size field: link an existing size to the parent, or ask for a new one."""
+    """A size field: link an existing size to the parent, or ask for a new one.
+
+    A finding size is asked for with the row's metal and its weight for that metal.
+    """
     parent_attribute_value = (parent_attribute_value or "").strip()
     if not parent_attribute_value:
         frappe.throw(
@@ -671,11 +770,18 @@ def validate_size_request(
     if bool(attribute_value) == bool(new_size):
         frappe.throw(_("Either pick an existing size or enter a new one."))
 
+    metal = get_metal(size, metal_input)
     values = {
         "item_attribute": size["item_attribute"],
         "is_size": 1,
         "parent_attribute_value": parent_attribute_value,
+        **metal,
     }
+    if metal:
+        weight = frappe.utils.flt(weight, 3)
+        if weight <= 0:
+            frappe.throw(_("Enter the weight of this size for the selected metal."))
+        values["weight"] = weight
 
     if attribute_value:
         if not frappe.db.exists("Attribute Value", attribute_value):
@@ -684,7 +790,7 @@ def validate_size_request(
                     attribute_value
                 )
             )
-        check_size_not_linked(size, parent_attribute_value, attribute_value)
+        check_size_not_linked(size, parent_attribute_value, attribute_value, metal)
         values["attribute_value"] = attribute_value
         values["item_attribute_abbreviation"] = attribute_value
         return values
@@ -722,17 +828,24 @@ def validate_size_request(
     return values
 
 
-def check_size_not_linked(size, parent_attribute_value, attribute_value):
-    if get_linked_size_row(size, parent_attribute_value, attribute_value):
+def check_size_not_linked(size, parent_attribute_value, attribute_value, metal=None):
+    if get_linked_size_row(size, parent_attribute_value, attribute_value, metal):
         frappe.throw(
             _(
                 "{0} is already available for {1}. Refresh the Order form and pick it."
-            ).format(frappe.bold(attribute_value), frappe.bold(parent_attribute_value))
+            ).format(
+                frappe.bold(attribute_value),
+                frappe.bold(parent_with_metal(parent_attribute_value, metal)),
+            )
         )
 
 
-def get_linked_size_row(size, parent_attribute_value, attribute_value):
-    """Name of the parent's size-table row holding this size, if there is one."""
+def get_linked_size_row(size, parent_attribute_value, attribute_value, metal=None):
+    """Name of the parent's size-table row holding this size, if there is one.
+
+    For a finding the row must also be for the same metal: the same size with another touch or
+    colour has its own row and weight.
+    """
     columns = [size["column"]]
     if size["table"] == "diamond_sieve_size" and parent_attribute_value == ROUND_SHAPE:
         columns.append(ROUND_COLUMN)
@@ -746,6 +859,10 @@ def get_linked_size_row(size, parent_attribute_value, attribute_value):
                 "parenttype": "Attribute Value",
                 "parentfield": size["table"],
                 column: attribute_value,
+                **{
+                    size["metal_columns"][field]: value
+                    for field, value in (metal or {}).items()
+                },
             },
             "name",
         )
@@ -836,6 +953,9 @@ def check_open_request(values):
         filters["attribute_value"] = values["attribute_value"]
     if values.get("parent_attribute_value"):
         filters["parent_attribute_value"] = values["parent_attribute_value"]
+    for field in FINDING_METAL_COLUMNS:
+        if values.get(field):
+            filters[field] = values[field]
 
     open_request = frappe.db.get_value("Attribute Value Request", filters, "name")
     if open_request:
@@ -881,6 +1001,7 @@ def get_approval_preview(request):
         return get_sieve_approval_preview(doc)
 
     size = get_request_size(doc)
+    parent = parent_with_metal(doc.parent_attribute_value, get_request_metal(doc, size))
     # A requested new size may have been created since (e.g. approved for another shape);
     # approving then links that one, so say so and do not ask for a Batch Abbreviation.
     created_since = (
@@ -890,15 +1011,15 @@ def get_approval_preview(request):
     )
     if created_since:
         summary = _("Link {0} to {1}. It was created after this request.").format(
-            frappe.bold(created_since), frappe.bold(doc.parent_attribute_value)
+            frappe.bold(created_since), frappe.bold(parent)
         )
     elif size and doc.new_size:
         summary = _("Create {0} and link it to {1}").format(
-            frappe.bold(doc.new_size), frappe.bold(doc.parent_attribute_value)
+            frappe.bold(doc.new_size), frappe.bold(parent)
         )
     elif size:
         summary = _("Link {0} to {1}").format(
-            frappe.bold(doc.attribute_value), frappe.bold(doc.parent_attribute_value)
+            frappe.bold(doc.attribute_value), frappe.bold(parent)
         )
     else:
         summary = _("Add {0} to the {1} list").format(
@@ -1059,6 +1180,7 @@ def approve_size(doc, size, batch_abbreviation, weight):
     weight = frappe.utils.flt(weight if weight not in (None, "") else doc.weight, 3)
     if size["has_weight"] and weight <= 0:
         frappe.throw(_("Enter the weight for this size."))
+    metal = get_request_metal(doc, size)
 
     if doc.new_size:
         # The approver may have edited New Size on the form; write it the standard way again so
@@ -1075,7 +1197,7 @@ def approve_size(doc, size, batch_abbreviation, weight):
         if existing:
             # The size was created after this request was raised, e.g. by approving the same
             # size for another shape. Link that one instead of creating it again.
-            check_size_not_linked(size, parent, existing)
+            check_size_not_linked(size, parent, existing, metal)
             attribute_value = existing
         else:
             batch_abbreviation = (
@@ -1099,7 +1221,7 @@ def approve_size(doc, size, batch_abbreviation, weight):
                     frappe.bold(attribute_value)
                 )
             )
-        check_size_not_linked(size, parent, attribute_value)
+        check_size_not_linked(size, parent, attribute_value, metal)
 
     if not frappe.db.exists(
         "Item Attribute Value",
@@ -1110,7 +1232,7 @@ def approve_size(doc, size, batch_abbreviation, weight):
     doc.item_attribute_abbreviation = attribute_value
 
     mark_as_size(size, attribute_value)
-    link_size_to_parent(size, parent, attribute_value, weight)
+    link_size_to_parent(size, parent, attribute_value, weight, metal)
     if size["table"] == "diamond_sieve_size" and parent != ROUND_SHAPE:
         set_fancy_diamond_weight(attribute_value, parent, weight)
     if size["has_weight"]:
@@ -1227,8 +1349,11 @@ def add_to_item_attribute(item_attribute, attribute_value, abbreviation):
     item_attribute_doc.save(ignore_permissions=True)
 
 
-def link_size_to_parent(size, parent, attribute_value, weight):
+def link_size_to_parent(size, parent, attribute_value, weight, metal=None):
     row = {size["column"]: attribute_value}
+    for field, value in (metal or {}).items():
+        # The finding's metal, so the Order's weight lookup finds this row.
+        row[size["metal_columns"][field]] = value
     if size["table"] == "diamond_sieve_size" and parent == ROUND_SHAPE:
         # The Order reads Round sizes from size_in_mm; fill both like the existing rows.
         row[ROUND_COLUMN] = attribute_value

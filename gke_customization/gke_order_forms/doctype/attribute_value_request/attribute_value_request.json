@@ -26,6 +26,9 @@
   "batch_abbreviation",
   "item_attribute_abbreviation",
   "column_break_size",
+  "metal_type",
+  "metal_touch",
+  "metal_colour",
   "weight",
   "diameter",
   "sieve_size_range",
@@ -176,11 +179,38 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "metal_type",
+   "fieldtype": "Link",
+   "label": "Metal Type",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size'",
+   "description": "Finding size only. Taken from the Order row."
+  },
+  {
+   "fieldname": "metal_touch",
+   "fieldtype": "Link",
+   "label": "Metal Touch",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size'",
+   "description": "Finding size only. Taken from the Order row."
+  },
+  {
+   "fieldname": "metal_colour",
+   "fieldtype": "Link",
+   "label": "Metal Colour",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size'",
+   "description": "Finding size only. Taken from the Order row. The size and weight are added to the Finding Sub-Category for this metal."
+  },
+  {
    "fieldname": "weight",
    "fieldtype": "Float",
    "label": "Weight",
    "precision": "3",
-   "description": "Filled by the approver. Diamond and finding sizes; for a sieve size, the weight per piece in cts."
+   "description": "Finding sizes: entered by the requester for the metal above; the approver can correct it. Diamond sizes: filled by the approver. Sieve size: the weight per piece in cts."
   },
   {
    "fieldname": "diameter",
@@ -243,7 +273,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-15 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "GKE Order Forms",
  "name": "Attribute Value Request",
