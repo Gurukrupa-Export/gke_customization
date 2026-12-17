@@ -1039,14 +1039,29 @@ function avr_link_option(control) {
 
 	const fieldname = control.df.fieldname;
 	avr_typed[row.name] = { fieldname, text: typed };
-	avr_hide_option_if_matches(control);
+
+	// Finding sizes are kept per metal, but the dropdown lists every size of the sub-category
+	// whatever the metal. A listed size may have no row (and weight) for this row's metal, so
+	// keep the request there too; the server says so if size and metal are already set up.
+	const field = avr_get_field(table, fieldname);
+	const metal_fields = (field && field.metal_fields) || [];
+	const metal = metal_fields.map((f) => row[f]).filter(Boolean);
+	if (!metal_fields.length) avr_hide_option_if_matches(control);
+
+	const text =
+		metal_fields.length && metal.length === metal_fields.length
+			? __('Request "{0}" for {1}', [
+					frappe.utils.escape_html(typed),
+					frappe.utils.escape_html(metal.join(" ")),
+			  ])
+			: __('Request "{0}" as a new value', [frappe.utils.escape_html(typed)]);
 
 	return {
 		html:
 			"<span class='link-option avr-link-option'>" +
 			frappe.utils.icon("plus", "sm", "", "margin-right: 5px;") +
 			" " +
-			__('Request "{0}" as a new value', [frappe.utils.escape_html(typed)]) +
+			text +
 			"</span>",
 		label: __("Request new value"),
 		value: AVR_OPTION_VALUE,
@@ -1054,8 +1069,9 @@ function avr_link_option(control) {
 	};
 }
 
-// Offer the request only when nothing in the dropdown matches. The hook runs before the
-// list is drawn and cannot see the results, so check just after.
+// Offer the request only when nothing in the dropdown matches (not for finding sizes, see
+// avr_link_option). The hook runs before the list is drawn and cannot see the results, so
+// check just after.
 function avr_hide_option_if_matches(control) {
 	setTimeout(() => {
 		const awesomplete = control.awesomplete;
@@ -1138,7 +1154,7 @@ function avr_show_confirm(frm, table, row, field, preview) {
 					: __("Suggested from the size. Check it: batch names are built from it."),
 			},
 			...avr_sieve_fields(is_new_sieve),
-			...avr_metal_fields(has_metal, preview),
+			...avr_metal_fields(has_metal, preview, row[AVR_ROW_WEIGHT_FIELD]),
 			{
 				fieldname: "item_attribute_abbreviation",
 				fieldtype: "Data",
@@ -1232,6 +1248,10 @@ function avr_sieve_fields(show) {
 // Finding sizes: the weight is kept per metal in the Finding Sub-Category's size table, and the
 // Order looks it up by Metal Type, Touch and Colour. The metal comes from the row; the requester
 // enters the weight.
+// The row's "Weight (in gms)": the Order fills it with the Finding Sub-Category's weight for the
+// size and metal, so a weight the user already typed there is the one to request.
+const AVR_ROW_WEIGHT_FIELD = "quantity";
+
 const AVR_METAL_LABELS = {
 	metal_type: __("Metal Type"),
 	metal_touch: __("Metal Touch"),
@@ -1244,7 +1264,7 @@ function avr_row_metal(metal_fields, source) {
 	return metal;
 }
 
-function avr_metal_fields(show, source) {
+function avr_metal_fields(show, source, weight) {
 	return Object.keys(AVR_METAL_LABELS)
 		.map((fieldname) => ({
 			fieldname,
@@ -1260,6 +1280,7 @@ function avr_metal_fields(show, source) {
 				fieldtype: "Float",
 				label: __("Weight"),
 				precision: 3,
+				default: show && weight ? weight : null,
 				reqd: show ? 1 : 0,
 				hidden: show ? 0 : 1,
 				description: __(
@@ -1341,6 +1362,7 @@ function avr_show_dialog(frm, table, row, fields) {
 					Object.keys(AVR_METAL_LABELS).forEach((fieldname) =>
 						dialog.set_value(fieldname, has_metal() ? row[fieldname] || "" : "")
 					);
+					dialog.set_value("weight", has_metal() ? row[AVR_ROW_WEIGHT_FIELD] || null : null);
 					avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
 				},
 			},
