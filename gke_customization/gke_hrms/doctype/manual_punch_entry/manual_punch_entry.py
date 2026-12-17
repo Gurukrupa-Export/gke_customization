@@ -197,6 +197,10 @@ class ManualPunchEntry(Document):
 
 
 def create_attendance_from_manual_punch(self):
+    from gke_customization.gke_hrms.attendance_flags import (
+        flag_punch_errors_for_attendance_rows,
+    )
+
     employee = self.employee
     shift_type = self.shift_name
     date = self.date
@@ -292,10 +296,14 @@ def create_attendance_from_manual_punch(self):
             new_attnd.submit()
             frappe.msgprint(_("Attendance created : {0} ").format(new_attnd.name))
 
-            for log in checkin_logs:
-                frappe.db.set_value(
-                    "Employee Checkin", log.name, "attendance", new_attnd.name
-                )
+            frappe.db.set_value(
+                "Employee Checkin",
+                {"name": ["in", [log.name for log in checkin_logs]]},
+                "attendance",
+                new_attnd.name,
+            )
+
+            flag_punch_errors_for_attendance_rows([new_attnd])
         frappe.msgprint(_("Attendance marked on {0} for {1} ").format(employee, date))
     else:
         frappe.msgprint(

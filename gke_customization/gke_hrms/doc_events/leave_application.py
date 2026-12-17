@@ -556,3 +556,47 @@ def _create_attendance_records(doc, dates, sandwich_dates):
 
 
 ####################################################################################################
+
+
+def cancel_monthly_in_out_logs_of_leave(doc, method=None):
+    attendance_list = frappe.get_all(
+        "Attendance",
+        filters={"leave_application": doc.name},
+        fields=["name", "attendance_date"],
+    )
+    if not attendance_list:
+        return
+
+    try:
+        monthly_logs = frappe.get_all(
+            "Monthly In-Out Log",
+            filters={
+                "attendance": [
+                    "in",
+                    [attendance.name for attendance in attendance_list],
+                ],
+                "docstatus": 1,
+            },
+            fields=["name", "attendance", "attendance_date"],
+            order_by="creation desc",
+        )
+
+        latest_log_by_attendance = {}
+        for log in monthly_logs:
+            latest_log_by_attendance.setdefault(
+                (log.attendance, getdate(log.attendance_date)), log.name
+            )
+
+        for attendance in attendance_list:
+            monthly_log_name = latest_log_by_attendance.get(
+                (attendance.name, getdate(attendance.attendance_date))
+            )
+            if monthly_log_name:
+                frappe.db.set_value(
+                    "Monthly In-Out Log", monthly_log_name, "docstatus", 2
+                )
+    except Exception as e:
+        frappe.log_error(
+            message=f"Error cancelling Monthly In-Out Log: \n\n{e}",
+            title=f"Monthly In-Out Log Cancellation Error {doc.name}",
+        )

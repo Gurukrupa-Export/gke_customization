@@ -23,6 +23,9 @@ class CustomEmployeeCheckin(EmployeeCheckin):
     @frappe.whitelist()
     def fetch_shift(self):
         """Session-based punch pairing when enabled in HR Settings, else legacy behaviour."""
+        if self.flags.get("punch_pairing_done"):
+            return
+
         from gke_customization.gke_hrms.punch_pairing import (
             apply_punch_result_to_checkin,
             determine_punch_in_out,
@@ -87,12 +90,6 @@ class CustomEmployeeCheckin(EmployeeCheckin):
                 self.shift_actual_end = shift_actual_timings.actual_end
                 self.shift_start = shift_actual_timings.start_datetime
                 self.shift_end = shift_actual_timings.end_datetime
-            # self.offshift = 0
-            # self.shift = shift_actual_timings.shift_type.name
-            # self.shift_actual_start = shift_actual_timings.actual_start
-            # self.shift_actual_end = shift_actual_timings.actual_end
-            # self.shift_start = shift_actual_timings.start_datetime
-            # self.shift_end = shift_actual_timings.end_datetime
         elif not self.attendance:
             self.offshift = 0
             self.shift = shift_actual_timings.shift_type.name

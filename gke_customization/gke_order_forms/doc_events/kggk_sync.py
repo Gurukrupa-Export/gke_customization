@@ -5258,6 +5258,16 @@ def _drifted(doctype, target, limit):
 	return found[:limit]
 
 
+def enqueue_reconcile_changes():
+	"""Cron entry point: a Cron frequency runs on the default queue, so hand the job to `long`."""
+	frappe.enqueue(
+		"gke_customization.gke_order_forms.doc_events.kggk_sync.reconcile_changes",
+		queue="long",
+		job_id="kggk_sync_reconcile_changes",
+		deduplicate=True,
+	)
+
+
 def reconcile_changes():
 	"""Hourly: find what drifted out of step and push it. The safety net, not the main path.
 

@@ -17,6 +17,9 @@ from hrms.hr.doctype.employee_checkin.employee_checkin import (
     calculate_working_hours,
 )
 
+from gke_customization.gke_hrms.attendance_flags import (
+    flag_punch_errors_for_attendance_rows,
+)
 from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import (
     refresh_monthly_in_out_logs,
 )
@@ -109,39 +112,40 @@ def create_employee_checkin(doc, checkin_date, log_type, time_value, status):
 
 
 def on_submit(self, method):
+    shift_doc = frappe.get_doc("Shift Type", self.shift)
     request_days = date_diff(self.to_date, self.from_date) + 1
+    attendance_dates = [
+        getdate(add_days(self.from_date, day)) for day in range(request_days)
+    ]
 
-    for day in range(request_days):
-        attendance_date = add_days(self.from_date, day)
-        attendance_name = get_attendance_record(self, attendance_date)
+    attendance_by_date = get_attendance_rows_by_date(self, attendance_dates)
+    if not attendance_by_date:
+        att_req_update_monthly_inout_log(self)
+        return
 
-        if not attendance_name:
-            continue
+    shift_windows = {
+        attendance_date: get_shift_window(shift_doc, attendance_date)
+        for attendance_date in attendance_by_date
+    }
+    request_checkins = get_request_checkins(
+        self,
+        min(window[0] for window in shift_windows.values()),
+        max(window[1] for window in shift_windows.values()),
+    )
 
-        attendance_doc = frappe.get_doc("Attendance", attendance_name)
-
-        # Get proper shift window (handles OT + night shift)
-        shift_start, shift_end = get_shift_window(self, attendance_date)
-
-        logs = frappe.db.get_all(
-            "Employee Checkin",
-            fields=["name", "time", "log_type", "source"],
-            filters={
-                "employee": self.employee,
-                # "shift": self.shift,
-                "skip_auto_attendance": 0,
-                "custom_attendance_request": self.name,
-                "time": ["between", [shift_start, shift_end]],
-            },
-            order_by="time asc",
-        )
+    linked_attendances = []
+    for attendance_date, attendance in attendance_by_date.items():
+        shift_start, shift_end = shift_windows[attendance_date]
+        logs = [log for log in request_checkins if shift_start <= log.time <= shift_end]
 
         if not logs:
             continue
 
-        attendance_data = get_attendance(self, logs, attendance_date)
+        attendance_data = get_attendance(shift_doc, logs, attendance_date)
 
-        attendance_doc.db_set(
+        frappe.db.set_value(
+            "Attendance",
+            attendance.name,
             {
                 "status": attendance_data["status"],
                 "working_hours": attendance_data["working_hours"],
@@ -151,33 +155,65 @@ def on_submit(self, method):
                 "shift": self.shift,
                 "early_exit": attendance_data["early_exit"],
                 "late_entry": attendance_data["late_entry"],
-            }
+            },
         )
 
-        attendance_doc.reload()
+        frappe.db.set_value(
+            "Employee Checkin",
+            {"name": ["in", [log.name for log in logs]]},
+            "attendance",
+            attendance.name,
+        )
 
-        # Link all logs to this attendance
-        for log in logs:
-            frappe.db.set_value(
-                "Employee Checkin", log["name"], "attendance", attendance_doc.name
-            )
+        attendance.in_time = attendance_data["in_time"]
+        linked_attendances.append(attendance)
 
+    flag_punch_errors_for_attendance_rows(linked_attendances, refresh_cards=False)
     att_req_update_monthly_inout_log(self)
 
 
-def get_attendance_record(self, attendance_date: str) -> str | None:
-    attendance = frappe.db.exists(
+def get_attendance_rows_by_date(self, attendance_dates):
+    """Return the first non-cancelled attendance of the employee for each date."""
+    attendance_rows = frappe.get_all(
         "Attendance",
-        {
+        filters={
             "employee": self.employee,
-            "attendance_date": attendance_date,
-            "docstatus": ("!=", 2),
+            "attendance_date": ["in", attendance_dates],
+            "docstatus": ["!=", 2],
         },
+        fields=[
+            "name",
+            "employee",
+            "employee_name",
+            "attendance_date",
+            "docstatus",
+            "in_time",
+            "punch_error",
+        ],
+        order_by="creation asc",
     )
-    return attendance
+
+    attendance_by_date = {}
+    for row in attendance_rows:
+        attendance_by_date.setdefault(getdate(row.attendance_date), row)
+    return attendance_by_date
 
 
-def get_attendance(self, logs, attendance_date):
+def get_request_checkins(self, window_start, window_end):
+    return frappe.get_all(
+        "Employee Checkin",
+        fields=["name", "time", "log_type", "source"],
+        filters={
+            "employee": self.employee,
+            "skip_auto_attendance": 0,
+            "custom_attendance_request": self.name,
+            "time": ["between", [window_start, window_end]],
+        },
+        order_by="time asc",
+    )
+
+
+def get_attendance(shift_doc, logs, attendance_date):
     """
     Calculate attendance based on:
     - First IN
@@ -185,23 +221,15 @@ def get_attendance(self, logs, attendance_date):
     - Shift Type settings
     - Late entry / Early exit rules
     """
-
-    shift_doc = frappe.get_doc("Shift Type", self.shift)
-
     total_working_hours, first_in_time, last_out_time = calculate_working_hours(
         logs,
         shift_doc.determine_check_in_and_check_out,
         shift_doc.working_hours_calculation_based_on,
     )
 
-    # --------------------------------------------------
-    # Late Entry & Early Exit (Using Your Exact Logic)
-    # --------------------------------------------------
-
     shift_start = get_datetime(f"{attendance_date} {shift_doc.start_time}")
     shift_end = get_datetime(f"{attendance_date} {shift_doc.end_time}")
 
-    # Handle night shift
     if shift_end <= shift_start:
         shift_end = add_days(shift_end, 1)
 
@@ -224,16 +252,8 @@ def get_attendance(self, logs, attendance_date):
     ):
         early_exit = True
 
-    # --------------------------------------------------
-    # Determine Status
-    # --------------------------------------------------
-
     source = logs[0].get("source", "")
-
-    if source == "Work From Home":
-        status = "Work From Home"
-    else:
-        status = "Present"
+    status = "Work From Home" if source == "Work From Home" else "Present"
 
     return {
         "status": status,
@@ -245,21 +265,16 @@ def get_attendance(self, logs, attendance_date):
     }
 
 
-def get_shift_window(self, attendance_date):
-    shift_doc = frappe.get_doc("Shift Type", self.shift)
-
+def get_shift_window(shift_doc, attendance_date):
     shift_start = get_datetime(f"{attendance_date} {shift_doc.start_time}")
     shift_end = get_datetime(f"{attendance_date} {shift_doc.end_time}")
 
-    # Handle night shift
     if shift_end <= shift_start:
         shift_end = add_days(shift_end, 1)
 
-    # Apply official shift settings
     shift_start -= timedelta(
         minutes=shift_doc.begin_check_in_before_shift_start_time or 0
     )
-
     shift_end += timedelta(minutes=shift_doc.allow_check_out_after_shift_end_time or 0)
 
     return shift_start, shift_end
@@ -372,23 +387,22 @@ def att_req_update_monthly_inout_log(doc, method=None):
             return
 
         # Get attendance of Attendance Request
-        attendance_list = frappe.get_all(
+        attendance_names = frappe.get_all(
             "Attendance",
             filters={
                 "employee": doc.employee,
                 "attendance_request": doc.name,
                 "docstatus": 1,
             },
-            fields=["name"],
+            pluck="name",
         )
 
-        if not attendance_list:
+        if not attendance_names:
             return
 
-        refresh_monthly_in_out_logs([att.name for att in attendance_list])
-    except Exception as e:
+        refresh_monthly_in_out_logs(attendance_names)
+    except Exception:
         frappe.log_error(
-            message=f"Error updating Monthly In-Out Log: {e}",
             title="Monthly In-Out Log Update Error - Att Req",
         )
 

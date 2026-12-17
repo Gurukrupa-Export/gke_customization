@@ -60,6 +60,9 @@ DEFAULT_MAX_SESSION_MIN = 1680  # 28 hours: longest payable IN->OUT stretch
 INTAKE_MIN_MINUTES = 120  # intake zone stays open at least 2h past shift start
 HISTORY_WINDOW_HOURS = 48  # punch history considered when classifying live
 RECONCILE_DAYS = 3  # nightly reconciliation look-back
+RECONCILIATION_WATERMARK_KEY = "gke_punch_reconciliation_last_run"
+NIGHTLY_PUNCH_RECONCILIATION_JOB_ID = "gke_nightly_punch_reconciliation"
+SKIP_ATTENDANCE_CHECK_RESET_JOB_ID = "gke_skip_attendance_check_reset"
 DEDUP_SECONDS = 120  # punches this close to the previous accepted punch are bounces
 
 HUMAN_SOURCES = ("Manual Punch", "Outdoor Duty")
@@ -74,7 +77,7 @@ def is_session_pairing_enabled() -> bool:
 
 
 def _log(message):
-    frappe.log_error(_("Punch Pairing"), _(message))
+    frappe.log_error(_("Punch Pairing"), message)
 
 
 def get_shift_config(shift_name: str) -> dict:
@@ -459,6 +462,17 @@ def reclassify_employee_checkins(
     results = determine_in_out_for_punches(punches, get_shift_instances_for_datetime)
     corrected = flagged = 0
 
+    linked_attendances = list({p.attendance for p in punches if p.attendance})
+    submitted_attendances = set()
+    if linked_attendances:
+        submitted_attendances = set(
+            frappe.get_all(
+                "Attendance",
+                filters={"name": ["in", linked_attendances], "docstatus": 1},
+                pluck="name",
+            )
+        )
+
     for p, with_result in zip(punches, results):
         # human-entered punches are authoritative: never rewrite or flag them
         if p.get("source") in HUMAN_SOURCES:
@@ -483,8 +497,7 @@ def reclassify_employee_checkins(
 
         if p.attendance:
             # linked to (possibly submitted) attendance - flag, don't rewrite
-            att_status = frappe.db.get_value("Attendance", p.attendance, "docstatus")
-            if att_status == 1:
+            if p.attendance in submitted_attendances:
                 frappe.db.set_value(
                     "Attendance",
                     p.attendance,
@@ -531,44 +544,168 @@ def reclassify_recent_checkins(employee: str, from_dt: datetime = None) -> dict:
     return reclassify_employee_checkins(employee, from_dt, frappe.utils.now_datetime())
 
 
+def enqueue_nightly_punch_reconciliation():
+    """Cron entry: run the nightly punch reconciliation on the long queue.
+    A run that is already queued or running is not queued a second time."""
+    job = frappe.enqueue(
+        "gke_customization.gke_hrms.punch_pairing.run_nightly_punch_reconciliation",
+        queue="long",
+        timeout=3600,
+        job_id=NIGHTLY_PUNCH_RECONCILIATION_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("nightly_punch_reconciliation").info(
+            "Nightly punch reconciliation not queued, a previous run is still queued or running"
+        )
+
+
+def enqueue_set_skip_attendance_check():
+    """Cron entry: run the biometric skip attendance check reset on the long queue.
+    A run that is already queued or running is not queued a second time."""
+    job = frappe.enqueue(
+        "gurukrupa_biometric.gurukrupa_biometric.doc_events.employee_checkin.set_skip_attendance_check",
+        queue="long",
+        timeout=3600,
+        job_id=SKIP_ATTENDANCE_CHECK_RESET_JOB_ID,
+        deduplicate=True,
+    )
+    if not job:
+        frappe.logger("skip_attendance_check_reset").info(
+            "Skip attendance check reset not queued, a previous run is still queued or running"
+        )
+
+
 def run_nightly_punch_reconciliation():
-    """Scheduled daily (04:00): reprocess recent punches, correct delayed or
-    out-of-order biometric data, and flag mismatched attendances."""
+    """Scheduled daily (03:00): reprocess recent punches, correct delayed or
+    out-of-order biometric data, and flag mismatched attendances.
+
+    Only employees with punches changed since the last successful run, or
+    with unlinked punches or punch errors in the window, are reprocessed."""
     if not is_session_pairing_enabled():
         return
 
     now = frappe.utils.now_datetime()
     from_dt = now - timedelta(days=RECONCILE_DAYS)
+    last_run = frappe.db.get_global(RECONCILIATION_WATERMARK_KEY)
 
-    employees = frappe.get_all(
-        "Employee Checkin",
-        filters={"time": [">=", from_dt]},
-        pluck="employee",
-        distinct=True,
-    )
+    employees = get_employees_to_reconcile(from_dt, last_run)
 
-    totals = {"employees": len(employees), "checked": 0, "corrected": 0, "flagged": 0}
+    totals = {
+        "employees": len(employees),
+        "checked": 0,
+        "corrected": 0,
+        "flagged": 0,
+        "failed": 0,
+    }
     for i, employee in enumerate(employees):
+        savepoint = "nightly_punch_reconciliation"
+        frappe.db.savepoint(savepoint)
         try:
             stats = reclassify_employee_checkins(employee, from_dt, now)
             for k in ("checked", "corrected", "flagged"):
                 totals[k] += stats[k]
         except Exception:
+            frappe.db.rollback(save_point=savepoint)
+            totals["failed"] += 1
             _log(f"Reconciliation failed for {employee}.\n" f"{frappe.get_traceback()}")
         if i % 100 == 99:
             frappe.db.commit()
 
-    # flag attendances whose linked punch sequence is not a clean IN..OUT chain
-    from gke_customization.gke_hrms.attendance_flags import flag_recent_attendances
+    # The nightly run also flags the attendances of the reprocessed employees.
+    flag_punch_errors_for_reconciled_employees(employees, from_dt)
 
-    flag_recent_attendances()
     # surface orphan punches (R5) that belong to no session/shift so they
     # reach the regularization queue instead of being silently invisible
     _create_todos_for_unpaired_checkins(from_dt)
 
+    # A failed employee may have no new or unlinked punches next night, so keep
+    # the old watermark and let the next run widen the scope again.
+    if not totals["failed"]:
+        frappe.db.set_global(RECONCILIATION_WATERMARK_KEY, str(now))
+
     frappe.db.commit()
     _log(f"Nightly reconciliation completed.\n" f"Totals: {totals}")
     return totals
+
+
+def flag_punch_errors_for_reconciled_employees(employees, from_dt):
+    """Safety net for attendances the hourly run did not flag."""
+    if not employees:
+        return
+
+    from gke_customization.gke_hrms.attendance_flags import (
+        ATTENDANCE_FIELDS_FOR_PUNCH_CHECK,
+        flag_punch_errors_for_attendance_rows,
+    )
+
+    try:
+        attendances = frappe.get_all(
+            "Attendance",
+            filters={
+                "docstatus": 1,
+                "employee": ["in", list(employees)],
+                "attendance_date": [">=", from_dt.date()],
+                "in_time": ["is", "set"],
+                "punch_error": ["is", "not set"],
+            },
+            fields=ATTENDANCE_FIELDS_FOR_PUNCH_CHECK,
+        )
+        flag_punch_errors_for_attendance_rows(attendances)
+    except Exception:
+        _log(
+            f"Punch flagging failed in nightly reconciliation.\n{frappe.get_traceback()}"
+        )
+
+
+def get_employees_to_reconcile(from_dt, last_run=None):
+    """Return employees with checkins in the window that need reprocessing.
+
+    Without a previous successful run every employee with checkins in the
+    window is returned."""
+    if not last_run:
+        return frappe.get_all(
+            "Employee Checkin",
+            filters={"time": [">=", from_dt]},
+            pluck="employee",
+            distinct=True,
+        )
+
+    employees = set(
+        frappe.get_all(
+            "Employee Checkin",
+            filters={"time": [">=", from_dt], "modified": [">=", last_run]},
+            pluck="employee",
+            distinct=True,
+        )
+    )
+    employees.update(
+        frappe.get_all(
+            "Employee Checkin",
+            filters={
+                "time": [">=", from_dt],
+                "skip_auto_attendance": 0,
+                "attendance": ["is", "not set"],
+            },
+            pluck="employee",
+            distinct=True,
+        )
+    )
+    if frappe.get_meta("Attendance").has_field("punch_error"):
+        employees.update(
+            frappe.get_all(
+                "Attendance",
+                filters={
+                    "attendance_date": [">=", from_dt.date()],
+                    "docstatus": ["<", 2],
+                    "punch_error": ["is", "set"],
+                },
+                pluck="employee",
+                distinct=True,
+            )
+        )
+
+    return sorted(employees)
 
 
 def _create_todos_for_unpaired_checkins(from_dt):
@@ -607,6 +744,10 @@ def _create_todos_for_unpaired_checkins(from_dt):
     for c in orphans:
         days.setdefault((c.employee, c.time.date()), []).append(c)
 
+    reviewer_map, default_reviewer = get_attendance_reviewers(
+        {c.employee for c in orphans}
+    )
+
     for punches in days.values():
         # one open ToDo per employee/day, whichever punch it points at
         if any(p.name in covered for p in punches):
@@ -617,13 +758,15 @@ def _create_todos_for_unpaired_checkins(from_dt):
             frappe.get_doc(
                 {
                     "doctype": "ToDo",
-                    "allocated_to": get_attendance_review_user(checkin),
+                    "allocated_to": get_attendance_review_user(
+                        checkin, reviewer_map, default_reviewer
+                    ),
                     "reference_type": "Employee Checkin",
                     "reference_name": checkin.name,
-                    "description": (
-                        f"Unpaired punch for {checkin.employee_name} at {checkin.time} "
-                        "(no shift/session match). Please regularize via Manual Punch."
-                    ),
+                    "description": _(
+                        "Unpaired punch for {0} at {1} (no shift/session match). "
+                        "Please regularize via Manual Punch."
+                    ).format(checkin.employee_name, checkin.time),
                     "priority": "Medium",
                     "status": "Open",
                 }
@@ -636,16 +779,40 @@ def _create_todos_for_unpaired_checkins(from_dt):
             )
 
 
-def get_attendance_review_user(doc):
+def get_attendance_reviewers(employees):
+    """Return the employee to reviewer map and the default HR reviewer, for
+    routing many review ToDos without a query per document."""
+    reviewer_map = {}
+    if employees:
+        reviewer_map = dict(
+            frappe.get_all(
+                "Employee",
+                filters={"name": ["in", list(employees)]},
+                fields=["name", "attendance_review_by"],
+                as_list=True,
+            )
+        )
+
+    default_reviewer = frappe.db.get_single_value(
+        "HR Settings", "default_attendance_review_user"
+    )
+    return reviewer_map, default_reviewer
+
+
+def get_attendance_review_user(doc, reviewer_map=None, default_reviewer=None):
     """Route attendance review ToDos to the employee's reviewer,
-    default HR reviewer, or Administrator."""
+    default HR reviewer, or Administrator.
+
+    Pass reviewer_map and default_reviewer from get_attendance_reviewers to
+    skip the per-document lookups."""
+    if reviewer_map is not None:
+        return reviewer_map.get(doc.employee) or default_reviewer or "Administrator"
+
     reviewer = frappe.db.get_value("Employee", doc.employee, "attendance_review_by")
     if reviewer:
         return reviewer
 
-    user = frappe.db.get_single_value("HR Settings", "default_attendance_review_user")
-
-    if user:
-        return user
-
-    return "Administrator"
+    default_reviewer = frappe.db.get_single_value(
+        "HR Settings", "default_attendance_review_user"
+    )
+    return default_reviewer or "Administrator"

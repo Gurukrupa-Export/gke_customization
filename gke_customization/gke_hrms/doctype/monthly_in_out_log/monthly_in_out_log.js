@@ -87,7 +87,7 @@ function create_ot_log(frm) {
 			} else {
 				frappe.msgprint({
 					title: __("Not Eligible"),
-					message: __("Not eligible for OT Log: {0}", [ot_reason_text(result)]),
+					message: __("Not eligible for OT Log, as {0}", [ot_reason_text(result)]),
 					indicator: "orange",
 				});
 			}
@@ -108,7 +108,7 @@ function show_ot_log_created(ot_log, ot_hours) {
 
 function ot_reason_text(result) {
 	const reasons = {
-		before_shift_end: __("check-out is on or before the shift end"),
+		before_shift_end: __("check-out is not after the shift end time"),
 		below_minimum: __("OT is under 30 minutes after deductions"),
 		not_applicable: __("OT is not applicable for this employee"),
 		no_attendance: __("no submitted attendance found for this day"),
@@ -457,7 +457,7 @@ function ot_eligibility_html(ot_result) {
 			__("Eligible for OT: {0} hrs. An OT Log will be created on submit.", [b(ot_result.ot_hours)])
 		);
 	}
-	return alert_html("alert-secondary", __("Not eligible for OT Log: {0}", [ot_reason_text(ot_result)]));
+	return alert_html("alert-secondary", __("Not eligible for OT Log, as {0}", [ot_reason_text(ot_result)]));
 }
 
 // ---------------------------------------------------------------------------
