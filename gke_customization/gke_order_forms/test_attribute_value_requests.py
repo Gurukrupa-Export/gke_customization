@@ -8,6 +8,7 @@ Run on a site with:
 """
 
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import frappe
@@ -210,3 +211,118 @@ class TestSieveSize(unittest.TestCase):
         finally:
             frappe.session.user = user
         self.assertTrue(result.get("blocked"))
+
+
+class TestFindingMetal(unittest.TestCase):
+    """Finding weights are kept per metal in the Finding Sub-Category's size table."""
+
+    FINDING = ("finding_detail", "finding_size")
+
+    def setUp(self):
+        # An existing size row with its metal, e.g. Round Box Hinge | 2.10 MM | Gold 18KT Yellow.
+        self.row = frappe.db.sql(
+            """select parent, custom_finding_size as size, custom_metal_type as metal_type,
+                custom_metal_touch as metal_touch, custom_metal_colour as metal_colour
+            from `tabAttribute Value Finding Type Weight`
+            where parenttype = 'Attribute Value' and parentfield = 'finding_size_and_weights'
+                and ifnull(custom_finding_size, '') != '' and ifnull(custom_metal_type, '') != ''
+                and ifnull(custom_metal_touch, '') != '' and ifnull(custom_metal_colour, '') != ''
+            limit 1""",
+            as_dict=True,
+        )
+        if not self.row:
+            self.skipTest("No finding size row with metal on this site.")
+        self.row = self.row[0]
+        self.metal = {
+            "metal_type": self.row.metal_type,
+            "metal_touch": self.row.metal_touch,
+            "metal_colour": self.row.metal_colour,
+        }
+
+    def preview(self, **metal):
+        return avr.preview_request(
+            "finding_detail",
+            "finding_size",
+            self.row.size,
+            parent_attribute_value=self.row.parent,
+            **metal,
+        )
+
+    def test_only_finding_size_asks_for_metal(self):
+        fields = {f["fieldname"]: f for f in avr.get_request_fields("finding_detail")}
+        self.assertEqual(
+            fields["finding_size"]["metal_fields"],
+            ["metal_type", "metal_touch", "metal_colour"],
+        )
+        diamond = {f["fieldname"]: f for f in avr.get_request_fields("diamond_detail")}
+        self.assertEqual(diamond["size_in_mm"]["metal_fields"], [])
+
+    def test_row_without_metal_is_blocked(self):
+        result = self.preview(metal_type=self.row.metal_type)
+        self.assertTrue(result.get("blocked"))
+        self.assertIn("Metal Touch", result["message"])
+        self.assertIn("Metal Colour", result["message"])
+
+    def test_same_size_and_metal_is_already_available(self):
+        result = self.preview(**self.metal)
+        self.assertTrue(result.get("blocked"))
+        self.assertIn("already available", result["message"])
+
+    def test_same_size_for_another_metal_can_be_requested(self):
+        used = frappe.db.sql_list(
+            """select custom_metal_touch from `tabAttribute Value Finding Type Weight`
+            where parent = %s and custom_finding_size = %s and custom_metal_type = %s
+                and custom_metal_colour = %s""",
+            (
+                self.row.parent,
+                self.row.size,
+                self.row.metal_type,
+                self.row.metal_colour,
+            ),
+        )
+        other = frappe.db.sql_list(
+            """select distinct custom_metal_touch from `tabAttribute Value Finding Type Weight`
+            where ifnull(custom_metal_touch, '') != ''"""
+        )
+        other = [touch for touch in other if touch not in used]
+        if not other:
+            self.skipTest("No other metal touch on this site.")
+        result = self.preview(**{**self.metal, "metal_touch": other[0]})
+        self.assertEqual(result.get("case"), "link_size", result)
+        self.assertEqual(result["metal_touch"], other[0])
+        self.assertIn(other[0], result["summary"])
+
+    def test_finding_request_needs_weight(self):
+        size = avr.SIZE_FIELDS[self.FINDING]
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_size_request(
+                size, self.row.size, None, self.row.parent, None, self.metal, 0
+            )
+        self.assertIn("weight", str(e.exception))
+        frappe.clear_messages()
+
+    def test_approval_writes_metal_and_weight_on_the_size_row(self):
+        size = avr.SIZE_FIELDS[self.FINDING]
+        parent = unittest.mock.MagicMock()
+        with patch.object(avr.frappe, "get_doc", return_value=parent):
+            avr.link_size_to_parent(
+                size, "Round Box Hinge", "6.00 MM", 0.75, self.metal
+            )
+        parent.append.assert_called_once_with(
+            "finding_size_and_weights",
+            {
+                "custom_finding_size": "6.00 MM",
+                "custom_metal_type": self.row.metal_type,
+                "custom_metal_touch": self.row.metal_touch,
+                "custom_metal_colour": self.row.metal_colour,
+                "weight": 0.75,
+            },
+        )
+        parent.save.assert_called_once()
+
+    def test_request_without_metal_keeps_old_behaviour(self):
+        size = avr.SIZE_FIELDS[self.FINDING]
+        old = frappe._dict(metal_type=None, metal_touch=None, metal_colour=None)
+        self.assertEqual(avr.get_request_metal(old, size), {})
+        new = frappe._dict(self.metal)
+        self.assertEqual(avr.get_request_metal(new, size), self.metal)

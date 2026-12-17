@@ -1085,6 +1085,7 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 				typed_value: typed,
 				parent_attribute_value: field.is_size ? row[field.parent_field] || null : null,
 				order: frm.is_new() ? null : frm.doc.name,
+				...avr_row_metal(field.metal_fields, row),
 			},
 			freeze: true,
 			callback(r) {
@@ -1107,6 +1108,7 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 function avr_show_confirm(frm, table, row, field, preview) {
 	const is_new_sieve = preview.case === "new_sieve";
 	const is_new_size = preview.case === "new_size" || is_new_sieve;
+	const has_metal = !!(field.metal_fields && field.metal_fields.length);
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value"),
 		fields: [
@@ -1136,6 +1138,7 @@ function avr_show_confirm(frm, table, row, field, preview) {
 					: __("Suggested from the size. Check it: batch names are built from it."),
 			},
 			...avr_sieve_fields(is_new_sieve),
+			...avr_metal_fields(has_metal, preview),
 			{
 				fieldname: "item_attribute_abbreviation",
 				fieldtype: "Data",
@@ -1172,6 +1175,8 @@ function avr_show_confirm(frm, table, row, field, preview) {
 					remarks: values.remarks,
 					diameter: is_new_sieve ? values.diameter : null,
 					sieve_size_range: is_new_sieve ? values.sieve_size_range : null,
+					...avr_row_metal(field.metal_fields, preview),
+					weight: has_metal ? values.weight : null,
 				},
 				freeze: true,
 				freeze_message: __("Raising request..."),
@@ -1224,6 +1229,46 @@ function avr_sieve_fields(show) {
 	];
 }
 
+// Finding sizes: the weight is kept per metal in the Finding Sub-Category's size table, and the
+// Order looks it up by Metal Type, Touch and Colour. The metal comes from the row; the requester
+// enters the weight.
+const AVR_METAL_LABELS = {
+	metal_type: __("Metal Type"),
+	metal_touch: __("Metal Touch"),
+	metal_colour: __("Metal Colour"),
+};
+
+function avr_row_metal(metal_fields, source) {
+	const metal = {};
+	(metal_fields || []).forEach((fieldname) => (metal[fieldname] = (source && source[fieldname]) || null));
+	return metal;
+}
+
+function avr_metal_fields(show, source) {
+	return Object.keys(AVR_METAL_LABELS)
+		.map((fieldname) => ({
+			fieldname,
+			fieldtype: "Data",
+			label: AVR_METAL_LABELS[fieldname],
+			read_only: 1,
+			default: (source && source[fieldname]) || "",
+			hidden: show ? 0 : 1,
+		}))
+		.concat([
+			{
+				fieldname: "weight",
+				fieldtype: "Float",
+				label: __("Weight"),
+				precision: 3,
+				reqd: show ? 1 : 0,
+				hidden: show ? 0 : 1,
+				description: __(
+					"Weight of this size for the metal above. It is added to the Finding Sub-Category with the size, so the Order fills it."
+				),
+			},
+		]);
+}
+
 function avr_request_raised(name) {
 	frappe.show_alert(
 		{
@@ -1270,6 +1315,7 @@ function avr_show_dialog(frm, table, row, fields) {
 	const is_size = () => !!current().is_size;
 	const is_sieve = () => !!current().is_sieve;
 	const is_new_size = () => (is_size() || is_sieve()) && dialog.get_value("size_choice") === "New size";
+	const has_metal = () => !!(current().metal_fields || []).length;
 
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value (Row {0})", [row.idx]),
@@ -1292,7 +1338,10 @@ function avr_show_dialog(frm, table, row, fields) {
 					);
 					dialog.set_value("size_choice", "Existing size");
 					dialog.set_value("attribute_value", "");
-					avr_toggle(dialog, is_size, is_new_size, is_sieve);
+					Object.keys(AVR_METAL_LABELS).forEach((fieldname) =>
+						dialog.set_value(fieldname, has_metal() ? row[fieldname] || "" : "")
+					);
+					avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
 				},
 			},
 			{
@@ -1309,7 +1358,7 @@ function avr_show_dialog(frm, table, row, fields) {
 				options: ["Existing size", "New size"],
 				default: "Existing size",
 				onchange() {
-					avr_toggle(dialog, is_size, is_new_size, is_sieve);
+					avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
 				},
 			},
 			{
@@ -1332,6 +1381,7 @@ function avr_show_dialog(frm, table, row, fields) {
 				description: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH; a sieve size like +11-11.5"),
 			},
 			...avr_sieve_fields(false),
+			...avr_metal_fields(false),
 			{
 				fieldname: "batch_abbreviation",
 				fieldtype: "Data",
@@ -1367,6 +1417,8 @@ function avr_show_dialog(frm, table, row, fields) {
 					remarks: values.remarks,
 					diameter: is_new_size() && f.is_sieve ? values.diameter : null,
 					sieve_size_range: is_new_size() && f.is_sieve ? values.sieve_size_range : null,
+					...avr_row_metal(f.metal_fields, values),
+					weight: has_metal() ? values.weight : null,
 				},
 				freeze: true,
 				freeze_message: __("Raising request..."),
@@ -1387,11 +1439,11 @@ function avr_show_dialog(frm, table, row, fields) {
 		},
 	});
 
-	avr_toggle(dialog, is_size, is_new_size, is_sieve);
+	avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
 	dialog.show();
 }
 
-function avr_toggle(dialog, is_size, is_new_size, is_sieve) {
+function avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal) {
 	const chosen = !!dialog.get_value("fieldname");
 	const size = is_size();
 	const sieve = is_sieve();
@@ -1410,4 +1462,8 @@ function avr_toggle(dialog, is_size, is_new_size, is_sieve) {
 		dialog.set_df_property(fieldname, "hidden", !(new_size && sieve));
 		dialog.set_df_property(fieldname, "reqd", new_size && sieve);
 	});
+	const metal = chosen && has_metal();
+	Object.keys(AVR_METAL_LABELS).forEach((fieldname) => dialog.set_df_property(fieldname, "hidden", !metal));
+	dialog.set_df_property("weight", "hidden", !metal);
+	dialog.set_df_property("weight", "reqd", metal);
 }
