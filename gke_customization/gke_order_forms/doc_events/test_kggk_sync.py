@@ -4536,6 +4536,67 @@ class TestLegacyHooksStayUnwired(unittest.TestCase):
 		self.assertIn("kggk_sync.bom_on_update", wired)
 
 
+class TestAConcurrentStateWriteIsRetried(unittest.TestCase):
+	"""gkexport 1-15 Dec: 81 TimestampMismatchError, two jobs updating one Sync State row.
+	Each lost write left the record Pending/Failed for the reconciler to push again."""
+
+	def _mark(self, outcomes):
+		saves = []
+
+		def save(**kw):
+			saves.append(kw)
+			outcome = outcomes[len(saves) - 1]
+			if outcome:
+				raise outcome("Document has been modified after you have opened it")
+
+		doc = frappe._dict(flags=frappe._dict(), save=save)
+		with patch.object(frappe.db, "get_value", return_value="STATE-1") as get_value, patch.object(
+			frappe, "get_doc", return_value=doc
+		) as get_doc, patch.object(frappe.db, "savepoint"), patch.object(
+			frappe.db, "rollback"
+		) as rollback, patch.object(k, "_edited_since", return_value=False), patch.object(
+			k, "now_datetime", return_value="2026-12-01 10:00:05"
+		), patch.object(frappe, "logger") as logger:
+			k.mark_state("Item", "I-1", "Synced", "kggk.example.com", local_modified="2026-12-01 10:00:00")
+		self.locked_reads = [
+			(lookup.kwargs.get("for_update"), load.kwargs.get("for_update"))
+			for lookup, load in zip(get_value.call_args_list, get_doc.call_args_list)
+		]
+		return doc, saves, rollback, logger
+
+	def test_a_row_changed_by_another_job_is_written_again(self):
+		doc, saves, rollback, logger = self._mark([frappe.exceptions.TimestampMismatchError, None])
+
+		self.assertEqual(len(saves), 2)
+		self.assertEqual(doc.status, "Synced")
+		rollback.assert_called_once_with(save_point="kggk_state")
+		logger.return_value.exception.assert_not_called()
+		# Under REPEATABLE READ only a locking read sees the other job's committed `modified`;
+		# a plain re-read returns the same snapshot and fails again. The first try takes no lock.
+		self.assertEqual(self.locked_reads, [(False, False), (True, True)])
+
+	def test_a_concurrent_insert_is_still_turned_into_an_update(self):
+		_doc, saves, _rollback, logger = self._mark([frappe.exceptions.DuplicateEntryError, None])
+
+		self.assertEqual(len(saves), 2)
+		logger.return_value.exception.assert_not_called()
+
+	def test_a_conflict_that_never_clears_is_logged_once_and_not_raised(self):
+		mismatch = frappe.exceptions.TimestampMismatchError
+		_doc, saves, rollback, logger = self._mark([mismatch] * k.STATE_WRITE_ATTEMPTS)
+
+		self.assertEqual(len(saves), k.STATE_WRITE_ATTEMPTS)
+		self.assertEqual(rollback.call_count, k.STATE_WRITE_ATTEMPTS)
+		logger.return_value.exception.assert_called_once()
+
+	def test_any_other_error_is_not_retried(self):
+		_doc, saves, rollback, logger = self._mark([RuntimeError, None])
+
+		self.assertEqual(len(saves), 1)
+		rollback.assert_not_called()
+		logger.return_value.exception.assert_called_once()
+
+
 class TestAnEditDuringAPushIsNotLost(unittest.TestCase):
 	"""A save made while a push runs has its own enqueue refused; marking Synced must not erase it."""
 
