@@ -156,6 +156,7 @@ scheduler_events = {
         "gke_customization.gke_hrms.doc_events.leave_allocation.get_earned_leave_allocation",
         "gke_customization.gke_hrms.doc_events.leave_allocation.infirmary_leave_allocation",
         "gke_customization.gke_hrms.doc_events.leave_allocation.compOff_leave_allocation",
+        "gke_customization.gke_order_forms.doc_events.task.enqueue_set_tasks_as_overdue",
     ],
     "cron": {
         # Offset from :00 so these do not start together with the hourly HRMS jobs.
