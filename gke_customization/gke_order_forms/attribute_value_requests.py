@@ -7,17 +7,22 @@ A user who cannot find a value raises an Attribute Value Request from the Order 
 approver then adds the value where the dropdown reads it from. Two kinds of field exist:
 
 - List fields read the Item Attribute's value list (jewellery_erpnext.query.item_attribute_query).
-  The value already exists as an Attribute Value; approving adds it to that list.
+  Approving adds the value to that list. For the attributes in NEW_VALUE_FLAGS the value may
+  also be new: approving creates it first.
 - Size fields read the size table on the row's parent record (Stone Shape or Finding
   Sub-Category). Approving links the size there, creating it first if it is new.
 - Sieve Size (Diamond Detail) reads the Diamond Sieve Size list. Approving adds an existing
   sieve size to that list, or creates a new one with its diameter, range and weight first.
 
-Only sizes and sieve sizes are ever created.
+Only sizes, sieve sizes and values of the NEW_VALUE_FLAGS attributes are ever created. A new
+Stone Shape or Finding Sub-Category may be asked for with its first size, created with it on
+approval. Diamond Type, Metal Type, Metal Colour and Finding Category take existing values only:
+a new one also needs price lists and set-up that only IT does.
 
-Fields whose dropdown is driven by something else (Metal Touch is a fixed list, Metal Purity,
-Gemstone Type and Gemstone Grade use flags on Attribute Value, Finding Sub-Category uses its
-parent category) are not listed: adding to an Item Attribute would not make them appear.
+Gemstone Type and Finding Sub-Category dropdowns list values by their checkbox (and, for a
+sub-category, its parent Finding Category), not by the Item Attribute's list: only new values can
+be requested for them (FLAG_DROPDOWNS). Metal Touch, Metal Purity and Gemstone Grade have no
+request option.
 """
 
 import re
@@ -42,6 +47,7 @@ LIST_FIELDS = {
         "sub_setting_type": "Sub Setting Type",
     },
     "gemstone_detail": {
+        "gemstone_type": "Gemstone Type",
         "stone_shape": "Stone Shape",
         "cut_or_cab": "Cut or Cab",
         "gemstone_quality": "Gemstone Quality",
@@ -50,8 +56,33 @@ LIST_FIELDS = {
     "finding_detail": {
         "metal_type": "Metal Type",
         "finding_category": "Finding Category",
+        "finding_type": "Finding Sub-Category",
         "metal_colour": "Metal Colour",
     },
+}
+
+# List attributes whose new values a request can create, with the Attribute Value checkbox that
+# marks a value as one of them (Cut or Cab values have none).
+NEW_VALUE_FLAGS = {
+    "Stone Shape": "is_stone_shape",
+    "Diamond Quality": "is_diamond_quality",
+    "Diamond Grade": "is_diamond_grade",
+    "Sub Setting Type": "is_sub_setting_type",
+    "Cut or Cab": None,
+    "Gemstone Quality": "custom_is_gemstone_quality",
+    "Gemstone Type": "is_gemstone_type",
+    "Finding Sub-Category": "is_finding_type",
+}
+
+# Batch names of items are built from these values' Batch Abbreviation, so a new one needs it.
+NEW_VALUE_BATCH = ("Stone Shape", "Gemstone Type", "Finding Sub-Category")
+
+# Dropdowns that list values by their checkbox (set_query in the "GK - Order" and "Order Filters"
+# client scripts), not by the Item Attribute's list. Value: the Order row field holding the parent
+# the dropdown also filters on (Attribute Value.parent_attribute_value) and its label, or None.
+FLAG_DROPDOWNS = {
+    "Gemstone Type": None,
+    "Finding Sub-Category": ("finding_category", "Finding Category"),
 }
 
 TABLE_LABELS = {
@@ -142,14 +173,28 @@ def get_request_fields(order_table):
 
     fields = []
     for fieldname, item_attribute in LIST_FIELDS[order_table].items():
-        fields.append(
-            {
-                "fieldname": fieldname,
-                "label": _(meta.get_label(fieldname)).strip(),
-                "item_attribute": item_attribute,
-                "is_size": 0,
+        field = {
+            "fieldname": fieldname,
+            "label": _(meta.get_label(fieldname)).strip(),
+            "item_attribute": item_attribute,
+            "is_size": 0,
+            "allows_new": 1 if item_attribute in NEW_VALUE_FLAGS else 0,
+            "needs_batch": 1 if item_attribute in NEW_VALUE_BATCH else 0,
+        }
+        parent = FLAG_DROPDOWNS.get(item_attribute)
+        if parent:
+            field["parent_field"] = parent[0]
+            field["parent_label"] = _(parent[1])
+        size_fieldname, size = get_first_size(order_table, fieldname)
+        if size and item_attribute in NEW_VALUE_FLAGS:
+            # A new value of this field may be asked for with its first size.
+            field["first_size"] = {
+                "fieldname": size_fieldname,
+                "label": _(meta.get_label(size_fieldname)).strip(),
+                "metal_fields": list(size.get("metal_columns") or {}),
+                "has_weight": 1 if size["has_weight"] else 0,
             }
-        )
+        fields.append(field)
     for (table, fieldname), size in SIZE_FIELDS.items():
         if table != order_table:
             continue
@@ -179,6 +224,18 @@ def get_request_fields(order_table):
     return fields
 
 
+def get_first_size(order_table, fieldname):
+    """The size field on the same row whose dropdown is filled from this field's value.
+
+    E.g. Size In MM for a Diamond Detail Stone Shape, Finding Size for a Finding Sub-Category.
+    Returns (size fieldname, SIZE_FIELDS entry), or (None, None).
+    """
+    for (table, size_fieldname), size in SIZE_FIELDS.items():
+        if table == order_table and size["parent_field"] == fieldname:
+            return size_fieldname, size
+    return None, None
+
+
 @frappe.whitelist()
 def get_request_field_map():
     """Request fields of all four tables, keyed by table, for the Order form to load once."""
@@ -198,7 +255,7 @@ def preview_request(
 ):
     """Work out what a request for the typed value would do, without saving anything.
 
-    Returns the case (add_to_list, link_size, new_size or new_sieve), a one-line summary and
+    Returns the case (add_to_list, new_value, link_size, new_size or new_sieve), a one-line summary and
     the values create_request needs; or {"blocked": 1, "message": ...} when it cannot be raised.
     """
     check_table(order_table)
@@ -225,7 +282,11 @@ def preview_request(
         elif sieve:
             result = preview_sieve(typed_value)
         else:
-            result = preview_list(LIST_FIELDS[order_table][fieldname], typed_value)
+            result = preview_list(
+                LIST_FIELDS[order_table][fieldname],
+                typed_value,
+                parent_attribute_value,
+            )
         check_open_request(result)
     except frappe.ValidationError as e:
         # The reason goes back in the result; drop the message frappe.throw queued so the
@@ -236,17 +297,17 @@ def preview_request(
     return result
 
 
-def preview_list(item_attribute, typed_value):
+def preview_list(item_attribute, typed_value, parent_attribute_value=None):
     if not typed_value:
         frappe.throw(_("Type the value you need in the field first."))
 
-    attribute_value = frappe.db.get_value("Attribute Value", typed_value, "name")
+    parent = get_new_value_parent(item_attribute, parent_attribute_value)
+    attribute_value = find_attribute_value(typed_value)
     if not attribute_value:
-        frappe.throw(
-            _(
-                "{0} does not exist in the system. Only sizes can be created through a request; contact IT for other new values."
-            ).format(frappe.bold(typed_value))
-        )
+        check_allows_new(item_attribute, typed_value)
+        return preview_new_value(item_attribute, typed_value, parent)
+    if item_attribute in FLAG_DROPDOWNS:
+        check_flag_dropdown_value(item_attribute, attribute_value, parent)
     if frappe.db.exists(
         "Item Attribute Value",
         {"parent": item_attribute, "attribute_value": attribute_value},
@@ -276,6 +337,148 @@ def preview_list(item_attribute, typed_value):
         "item_attribute_abbreviation": abbreviation,
         "needs_abbreviation": 0 if abbreviation else 1,
     }
+
+
+def preview_new_value(item_attribute, typed_value, parent=None):
+    name = clean_value(typed_value)
+    check_new_value_name(name)
+    return {
+        "case": "new_value",
+        "summary": new_value_summary(item_attribute, name, parent),
+        "item_attribute": item_attribute,
+        "new_size": name,
+        "parent_attribute_value": parent,
+        "item_attribute_abbreviation": "",
+        "needs_abbreviation": 1,
+        "needs_batch": 1 if item_attribute in NEW_VALUE_BATCH else 0,
+    }
+
+
+def new_value_summary(item_attribute, name, parent=None):
+    if parent:
+        return _("Create {0} as a new {1} under {2} and add it to the list").format(
+            frappe.bold(name), frappe.bold(item_attribute), frappe.bold(parent)
+        )
+    return _("Create {0} as a new {1} and add it to the list").format(
+        frappe.bold(name), frappe.bold(item_attribute)
+    )
+
+
+def get_new_value_parent(item_attribute, parent_attribute_value):
+    """The row's Finding Category for a Finding Sub-Category; None for other list fields."""
+    spec = FLAG_DROPDOWNS.get(item_attribute)
+    if not spec:
+        return None
+    parent = (parent_attribute_value or "").strip()
+    if not parent:
+        frappe.throw(_("Select the {0} on the row first.").format(_(spec[1])))
+    if not frappe.db.exists("Attribute Value", parent):
+        frappe.throw(
+            _("{0} {1} does not exist.").format(_(spec[1]), frappe.bold(parent))
+        )
+    return parent
+
+
+def check_flag_dropdown_value(item_attribute, attribute_value, parent):
+    """An existing value cannot be requested for a checkbox-driven dropdown: say why it is missing.
+
+    Ticking the checkbox or moving it to another category would change a value in use, which is
+    left to IT.
+    """
+    values = frappe.db.get_value(
+        "Attribute Value",
+        attribute_value,
+        [NEW_VALUE_FLAGS[item_attribute], "parent_attribute_value"],
+        as_dict=True,
+    )
+    if not values[NEW_VALUE_FLAGS[item_attribute]]:
+        frappe.throw(
+            _(
+                "{0} already exists but is not set up as a {1}. Contact IT to set it up, or request a different name."
+            ).format(frappe.bold(attribute_value), frappe.bold(item_attribute))
+        )
+    if parent and values.parent_attribute_value != parent:
+        frappe.throw(
+            _(
+                "{0} already exists under {1}. Select {1} on the row to pick it, or request a different name."
+            ).format(
+                frappe.bold(attribute_value),
+                frappe.bold(values.parent_attribute_value or _("no category")),
+            )
+        )
+    frappe.throw(
+        _(
+            "{0} is already available in {1}. Refresh the Order form and pick it."
+        ).format(frappe.bold(attribute_value), frappe.bold(item_attribute))
+    )
+
+
+SIZE_FORMAT_MESSAGE = (
+    "Enter the size as numbers with * between them and the unit at the end, "
+    "e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH."
+)
+
+
+@frappe.whitelist()
+def preview_first_size(order_table, fieldname, size):
+    """The first size typed with a new shape or sub-category: written the standard way, whether
+    it exists already, and a Batch Abbreviation suggestion when it does not."""
+    check_table(order_table)
+    _size_fieldname, size_config = get_first_size(order_table, fieldname)
+    if not size_config:
+        frappe.throw(_("A size cannot be requested with this field."))
+    canonical = canonical_size(size)
+    if not canonical:
+        return {"valid": 0, "message": _(SIZE_FORMAT_MESSAGE)}
+    existing = find_existing_size(size_config, canonical)
+    return {
+        "valid": 1,
+        "size": existing or canonical,
+        "is_new": 0 if existing else 1,
+        "batch_abbreviation": "" if existing else suggest_batch_abbreviation(canonical),
+    }
+
+
+def clean_value(text):
+    """Trim and collapse spaces, so "Pear  Shape " is requested as "Pear Shape"."""
+    return " ".join((text or "").split())
+
+
+def find_attribute_value(text):
+    """The existing Attribute Value for text, ignoring case and spaces, or None.
+
+    "pear shape", "Pear  Shape" and "PearShape" all find Pear Shape, so a value is not created
+    a second time under another spelling.
+    """
+    name = clean_value(text)
+    if not name:
+        return None
+    existing = frappe.db.get_value("Attribute Value", name, "name")
+    if existing:
+        return existing
+    key = name.replace(" ", "").lower()
+    found = frappe.db.sql(
+        """select name from `tabAttribute Value`
+        where replace(lower(name), ' ', '') = %s limit 1""",
+        key,
+    )
+    return found[0][0] if found else None
+
+
+def check_allows_new(item_attribute, value):
+    if item_attribute not in NEW_VALUE_FLAGS:
+        frappe.throw(
+            _(
+                "{0} does not exist in the system. A new {1} cannot be requested here; contact IT."
+            ).format(frappe.bold(value), frappe.bold(item_attribute))
+        )
+
+
+def check_new_value_name(name):
+    if not name:
+        frappe.throw(_("Enter the name of the new value."))
+    if len(name) > 140:
+        frappe.throw(_("The name of the new value can be at most 140 characters."))
 
 
 def preview_size(size, typed_value, parent_attribute_value, metal_input=None):
@@ -579,6 +782,8 @@ def create_request(
     metal_touch=None,
     metal_colour=None,
     weight=None,
+    size=None,
+    size_batch_abbreviation=None,
 ):
     """Raise a request for a value missing from a dropdown in an Order BOM table.
 
@@ -588,9 +793,9 @@ def create_request(
     check_table(order_table)
     check_order_permission(order)
 
-    size = SIZE_FIELDS.get((order_table, fieldname))
+    size_field = SIZE_FIELDS.get((order_table, fieldname))
     sieve = (order_table, fieldname) == SIEVE_FIELD
-    if not size and not sieve and fieldname not in LIST_FIELDS[order_table]:
+    if not size_field and not sieve and fieldname not in LIST_FIELDS[order_table]:
         frappe.throw(_("A request cannot be raised for this field."))
 
     values = {
@@ -600,10 +805,10 @@ def create_request(
         "order_field": fieldname,
         "remarks": remarks,
     }
-    if size:
+    if size_field:
         values.update(
             validate_size_request(
-                size,
+                size_field,
                 attribute_value,
                 new_size,
                 parent_attribute_value,
@@ -632,6 +837,18 @@ def create_request(
                 LIST_FIELDS[order_table][fieldname],
                 attribute_value,
                 item_attribute_abbreviation,
+                new_size,
+                parent=parent_attribute_value,
+                batch_abbreviation=batch_abbreviation,
+                first_size=get_first_size(order_table, fieldname)[1],
+                size=size,
+                size_batch_abbreviation=size_batch_abbreviation,
+                metal_input={
+                    "metal_type": metal_type,
+                    "metal_touch": metal_touch,
+                    "metal_colour": metal_colour,
+                },
+                weight=weight,
             )
         )
 
@@ -644,16 +861,51 @@ def create_request(
     return request.name
 
 
-def validate_list_request(item_attribute, attribute_value, abbreviation):
-    """A list field: the value must exist and not be in the Item Attribute's list yet."""
+def validate_list_request(
+    item_attribute,
+    attribute_value,
+    abbreviation,
+    new_value=None,
+    parent=None,
+    batch_abbreviation=None,
+    first_size=None,
+    size=None,
+    size_batch_abbreviation=None,
+    metal_input=None,
+    weight=None,
+):
+    """A list field: an existing value not in the Item Attribute's list yet, or a new value."""
     attribute_value = (attribute_value or "").strip()
+    new_value = clean_value(new_value)
+    if attribute_value and new_value:
+        frappe.throw(_("Either pick an existing value or enter a new one."))
+    if new_value:
+        return validate_new_value_request(
+            item_attribute,
+            new_value,
+            abbreviation,
+            parent=parent,
+            batch_abbreviation=batch_abbreviation,
+            first_size=first_size,
+            size=size,
+            size_batch_abbreviation=size_batch_abbreviation,
+            metal_input=metal_input,
+            weight=weight,
+        )
     if not attribute_value:
         frappe.throw(_("Select the value you need."))
     if not frappe.db.exists("Attribute Value", attribute_value):
+        check_allows_new(item_attribute, attribute_value)
         frappe.throw(
-            _(
-                "{0} does not exist in the system. Only sizes can be created through a request; contact IT for other new values."
-            ).format(frappe.bold(attribute_value))
+            _("{0} does not exist yet. Request it as a new value.").format(
+                frappe.bold(attribute_value)
+            )
+        )
+    if item_attribute in FLAG_DROPDOWNS:
+        check_flag_dropdown_value(
+            item_attribute,
+            attribute_value,
+            get_new_value_parent(item_attribute, parent),
         )
 
     if frappe.db.exists(
@@ -685,6 +937,107 @@ def validate_list_request(item_attribute, attribute_value, abbreviation):
         "attribute_value": attribute_value,
         "item_attribute_abbreviation": abbreviation,
     }
+
+
+def validate_new_value_request(
+    item_attribute,
+    name,
+    abbreviation,
+    parent=None,
+    batch_abbreviation=None,
+    first_size=None,
+    size=None,
+    size_batch_abbreviation=None,
+    metal_input=None,
+    weight=None,
+):
+    """A new value: not in the system under any spelling, with an abbreviation free in the list.
+
+    Shapes, gemstone types and sub-categories also need a Batch Abbreviation; a shape or
+    sub-category may come with its first size (first_size: the SIZE_FIELDS entry it goes to).
+    """
+    check_allows_new(item_attribute, name)
+    check_new_value_name(name)
+    parent = get_new_value_parent(item_attribute, parent)
+    existing = find_attribute_value(name)
+    if existing:
+        frappe.throw(
+            _(
+                "{0} already exists as {1}. Pick it as an existing value instead."
+            ).format(frappe.bold(name), frappe.bold(existing))
+        )
+
+    abbreviation = (abbreviation or "").strip()
+    if not abbreviation:
+        frappe.throw(
+            _("Enter the Item Attribute Abbreviation for {0}.").format(
+                frappe.bold(name)
+            )
+        )
+    check_item_attribute_abbreviation(item_attribute, abbreviation)
+
+    values = {
+        "item_attribute": item_attribute,
+        "is_size": 0,
+        "new_size": name,
+        "parent_attribute_value": parent,
+        "item_attribute_abbreviation": abbreviation,
+    }
+    if item_attribute in NEW_VALUE_BATCH:
+        batch_abbreviation = (batch_abbreviation or "").strip().upper()
+        if not batch_abbreviation:
+            frappe.throw(
+                _(
+                    "Enter the Batch Abbreviation for {0}. Batch names are built from it."
+                ).format(frappe.bold(name))
+            )
+        warn_batch_abbreviation_in_use(batch_abbreviation)
+        values["batch_abbreviation"] = batch_abbreviation
+
+    if (size or "").strip():
+        if not first_size:
+            frappe.throw(
+                _("A size cannot be requested with a new {0}.").format(
+                    frappe.bold(item_attribute)
+                )
+            )
+        values.update(
+            validate_first_size(
+                first_size, size, size_batch_abbreviation, metal_input, weight
+            )
+        )
+    return values
+
+
+def validate_first_size(size, text, size_batch_abbreviation, metal_input, weight):
+    """The first size asked for with a new shape or sub-category.
+
+    An existing size is linked as it is; a new one needs its Batch Abbreviation. Finding sizes
+    also need the row's metal and the weight, as in a Finding Size request.
+    """
+    canonical = canonical_size(text)
+    if not canonical:
+        frappe.throw(_(SIZE_FORMAT_MESSAGE))
+    existing = find_existing_size(size, canonical)
+    values = {"size": existing or canonical, "size_batch_abbreviation": None}
+    if not existing:
+        size_batch_abbreviation = (size_batch_abbreviation or "").strip().upper()
+        if not size_batch_abbreviation:
+            frappe.throw(
+                _(
+                    "Enter the Size Batch Abbreviation for the new size {0}. Batch names are built from it."
+                ).format(frappe.bold(canonical))
+            )
+        values["size_batch_abbreviation"] = size_batch_abbreviation
+
+    metal = get_metal(size, metal_input)
+    if metal:
+        weight = frappe.utils.flt(weight, 3)
+        if weight <= 0:
+            frappe.throw(_("Enter the weight of this size for the selected metal."))
+        values.update(metal)
+        values["weight"] = weight
+    return values
 
 
 def validate_sieve_request(
@@ -951,11 +1304,14 @@ def check_open_request(values):
         filters["new_size"] = values["new_size"]
     else:
         filters["attribute_value"] = values["attribute_value"]
-    if values.get("parent_attribute_value"):
-        filters["parent_attribute_value"] = values["parent_attribute_value"]
-    for field in FINDING_METAL_COLUMNS:
-        if values.get(field):
-            filters[field] = values[field]
+    if values["item_attribute"] not in NEW_VALUE_FLAGS:
+        # Sizes: one pending request per size, parent and metal. A new list value is one name,
+        # whatever parent or first size it comes with.
+        if values.get("parent_attribute_value"):
+            filters["parent_attribute_value"] = values["parent_attribute_value"]
+        for field in FINDING_METAL_COLUMNS:
+            if values.get(field):
+                filters[field] = values[field]
 
     open_request = frappe.db.get_value("Attribute Value Request", filters, "name")
     if open_request:
@@ -1001,6 +1357,8 @@ def get_approval_preview(request):
         return get_sieve_approval_preview(doc)
 
     size = get_request_size(doc)
+    if not size and doc.new_size:
+        return get_new_value_approval_preview(doc)
     parent = parent_with_metal(doc.parent_attribute_value, get_request_metal(doc, size))
     # A requested new size may have been created since (e.g. approved for another shape);
     # approving then links that one, so say so and do not ask for a Batch Abbreviation.
@@ -1055,6 +1413,89 @@ def get_approval_preview(request):
     }
 
 
+def get_new_value_approval_preview(doc):
+    # The value may have been created since (e.g. by another request); approving then only adds
+    # it to the list.
+    created_since = find_attribute_value(doc.new_size)
+    in_list = created_since and frappe.db.exists(
+        "Item Attribute Value",
+        {"parent": doc.item_attribute, "attribute_value": created_since},
+    )
+    warning = None
+    size_label, size = get_request_first_size(doc)
+    if in_list:
+        summary = _("{0} is already in the {1} list. Reject this request.").format(
+            frappe.bold(created_since), frappe.bold(doc.item_attribute)
+        )
+    elif created_since:
+        summary = _(
+            "Add {0} to the {1} list. It was created after this request."
+        ).format(frappe.bold(created_since), frappe.bold(doc.item_attribute))
+    else:
+        summary = new_value_summary(
+            doc.item_attribute, doc.new_size, doc.parent_attribute_value
+        )
+        if size and not doc.size:
+            warning = _(
+                "{0} has no sizes yet. Request its sizes from the {1} field."
+            ).format(frappe.bold(doc.new_size), frappe.bold(size_label))
+
+    first_size = {}
+    if size and doc.size:
+        existing_size = find_existing_size(size, canonical_size(doc.size) or doc.size)
+        parent = parent_with_metal(
+            created_since or doc.new_size, get_request_metal(doc, size)
+        )
+        if existing_size:
+            summary += ". " + _("Then link {0} to {1}").format(
+                frappe.bold(existing_size), frappe.bold(parent)
+            )
+        else:
+            summary += ". " + _("Then create {0} and link it to {1}").format(
+                frappe.bold(doc.size), frappe.bold(parent)
+            )
+        first_size = {
+            "has_size": 1,
+            "size": existing_size or doc.size,
+            "size_label": size_label,
+            "size_is_new": 0 if existing_size else 1,
+            "size_batch_abbreviation": doc.size_batch_abbreviation,
+            "needs_weight": 1 if size["has_weight"] else 0,
+        }
+    return {
+        "summary": summary,
+        "warning": warning,
+        "is_new_size": 0,
+        "is_new_value": 0 if created_since else 1,
+        "new_value": doc.new_size,
+        "needs_list_abbreviation": 0 if in_list else 1,
+        "needs_batch": 1
+        if not created_since and doc.item_attribute in NEW_VALUE_BATCH
+        else 0,
+        "needs_weight": 0,
+        "has_size": 0,
+        "batch_abbreviation": doc.batch_abbreviation,
+        "item_attribute_abbreviation": doc.item_attribute_abbreviation,
+        "weight": doc.weight,
+        **first_size,
+    }
+
+
+def get_request_first_size(doc):
+    """(label, SIZE_FIELDS entry) of the size field a new value of this request has, or (None, None)."""
+    if doc.item_attribute not in NEW_VALUE_FLAGS:
+        return None, None
+    table = next(
+        (key for key, label in TABLE_LABELS.items() if label == doc.order_table), None
+    )
+    size_fieldname, size = get_first_size(table, doc.order_field)
+    if not size:
+        return None, None
+    child_doctype = frappe.get_meta("Order").get_field(table).options
+    label = _(frappe.get_meta(child_doctype).get_label(size_fieldname)).strip()
+    return label, size
+
+
 def get_sieve_approval_preview(doc):
     # A requested new sieve size may have been created since; approving then only adds it to
     # the list.
@@ -1103,6 +1544,9 @@ def approve_request(
     weight=None,
     diameter=None,
     sieve_size_range=None,
+    new_value=None,
+    size=None,
+    size_batch_abbreviation=None,
 ):
     """Add the requested value where the Order dropdown reads it from, then mark the request Approved.
 
@@ -1110,13 +1554,21 @@ def approve_request(
     """
     doc = lock_pending_request(request)
 
-    size = get_request_size(doc)
+    size_field = get_request_size(doc)
     if is_sieve_request(doc):
         approve_sieve(doc, batch_abbreviation, weight, diameter, sieve_size_range)
-    elif size:
-        approve_size(doc, size, batch_abbreviation, weight)
+    elif size_field:
+        approve_size(doc, size_field, batch_abbreviation, weight)
     else:
-        approve_list_value(doc, item_attribute_abbreviation)
+        approve_list_value(
+            doc,
+            item_attribute_abbreviation,
+            new_value,
+            batch_abbreviation=batch_abbreviation,
+            size=size,
+            size_batch_abbreviation=size_batch_abbreviation,
+            weight=weight,
+        )
 
     doc.status = "Approved"
     doc.decided_by = frappe.session.user
@@ -1143,7 +1595,43 @@ def reject_request(request, reason=None):
     return doc.status
 
 
-def approve_list_value(doc, abbreviation):
+def approve_list_value(
+    doc,
+    abbreviation,
+    new_value=None,
+    batch_abbreviation=None,
+    size=None,
+    size_batch_abbreviation=None,
+    weight=None,
+):
+    abbreviation = (abbreviation or doc.item_attribute_abbreviation or "").strip()
+    if doc.new_size:
+        # The approver may have corrected the name in the dialog or on the form.
+        name = clean_value(new_value or doc.new_size)
+        check_new_value_name(name)
+        doc.new_size = name
+        existing = find_attribute_value(name)
+        if existing:
+            doc.attribute_value = existing
+        else:
+            if doc.item_attribute in NEW_VALUE_BATCH:
+                batch_abbreviation = (
+                    (batch_abbreviation or doc.batch_abbreviation or "").strip().upper()
+                )
+                if not batch_abbreviation:
+                    frappe.throw(
+                        _(
+                            "Enter the Batch Abbreviation for {0}. Batch names are built from it."
+                        ).format(frappe.bold(name))
+                    )
+                doc.batch_abbreviation = batch_abbreviation
+            doc.attribute_value = create_list_value(
+                doc.item_attribute,
+                name,
+                abbreviation,
+                doc.batch_abbreviation,
+                doc.parent_attribute_value,
+            )
     attribute_value = doc.attribute_value
     if not frappe.db.exists("Attribute Value", attribute_value):
         frappe.throw(
@@ -1161,11 +1649,69 @@ def approve_list_value(doc, abbreviation):
             )
         )
 
-    abbreviation = (abbreviation or doc.item_attribute_abbreviation or "").strip()
     if not abbreviation:
         frappe.throw(_("Enter the Item Attribute Abbreviation."))
     add_to_item_attribute(doc.item_attribute, attribute_value, abbreviation)
     doc.item_attribute_abbreviation = abbreviation
+
+    if (size or doc.size or "").strip():
+        approve_first_size(doc, size, size_batch_abbreviation, weight)
+
+
+def approve_first_size(doc, size_text, size_batch_abbreviation, weight):
+    """Create or link the first size asked for with a new shape or sub-category.
+
+    Runs the same steps as a size request whose parent is the value just added.
+    """
+    _label, size = get_request_first_size(doc)
+    if not size:
+        frappe.throw(
+            _("A size cannot be added to a {0}.").format(
+                frappe.bold(doc.item_attribute)
+            )
+        )
+    canonical = canonical_size(size_text or doc.size)
+    if not canonical:
+        frappe.throw(_(SIZE_FORMAT_MESSAGE))
+    existing = find_existing_size(size, canonical)
+    size_request = frappe._dict(
+        parent_attribute_value=doc.attribute_value,
+        new_size=None if existing else canonical,
+        attribute_value=existing,
+        batch_abbreviation=size_batch_abbreviation or doc.size_batch_abbreviation,
+        weight=doc.weight,
+        **{field: doc.get(field) for field in FINDING_METAL_COLUMNS},
+    )
+    approve_size(size_request, size, size_request.batch_abbreviation, weight)
+    doc.size = size_request.attribute_value
+    doc.size_batch_abbreviation = None if existing else size_request.batch_abbreviation
+    if size["has_weight"]:
+        doc.weight = size_request.weight
+
+
+def create_list_value(
+    item_attribute, name, abbreviation, batch_abbreviation=None, parent=None
+):
+    check_allows_new(item_attribute, name)
+    if not abbreviation:
+        frappe.throw(_("Enter the Item Attribute Abbreviation."))
+    # Checked before the value is created, so a taken abbreviation leaves nothing behind.
+    check_item_attribute_abbreviation(item_attribute, abbreviation)
+    # The abbreviation goes on the Item Attribute's list row only: Attribute Value's own
+    # Abbreviation field holds at most 3 characters and existing values leave it empty.
+    values = {"doctype": "Attribute Value", "attribute_value": name}
+    flag = NEW_VALUE_FLAGS[item_attribute]
+    if flag:
+        values[flag] = 1
+    if batch_abbreviation:
+        values["custom_batch_abbreviation"] = batch_abbreviation
+    if parent and FLAG_DROPDOWNS.get(item_attribute):
+        # The Finding Sub-Category dropdown lists sub-categories of the row's Finding Category.
+        values["parent_attribute_value"] = parent
+    # Approvers are not given create rights on Attribute Value; the role was checked already.
+    attribute_value = frappe.get_doc(values)
+    attribute_value.insert(ignore_permissions=True)
+    return attribute_value.name
 
 
 def approve_size(doc, size, batch_abbreviation, weight):

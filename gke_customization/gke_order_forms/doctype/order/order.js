@@ -1099,7 +1099,8 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 				order_table: table,
 				fieldname,
 				typed_value: typed,
-				parent_attribute_value: field.is_size ? row[field.parent_field] || null : null,
+				// Size fields: the shape or sub-category; Finding Sub-Category: the row's category.
+				parent_attribute_value: field.parent_field ? row[field.parent_field] || null : null,
 				order: frm.is_new() ? null : frm.doc.name,
 				...avr_row_metal(field.metal_fields, row),
 			},
@@ -1124,7 +1125,12 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 function avr_show_confirm(frm, table, row, field, preview) {
 	const is_new_sieve = preview.case === "new_sieve";
 	const is_new_size = preview.case === "new_size" || is_new_sieve;
+	const is_new_value = preview.case === "new_value";
+	const needs_batch = is_new_size || (is_new_value && !!preview.needs_batch);
 	const has_metal = !!(field.metal_fields && field.metal_fields.length);
+	// A new Stone Shape or Finding Sub-Category may be asked for with its first size.
+	const first = is_new_value && field.first_size ? field.first_size : null;
+	const first_metal = !!(first && first.metal_fields.length);
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value"),
 		fields: [
@@ -1141,30 +1147,52 @@ function avr_show_confirm(frm, table, row, field, preview) {
 				</div>`,
 			},
 			{
+				fieldname: "new_value",
+				fieldtype: "Data",
+				label: __("New Value"),
+				default: preview.new_size || "",
+				reqd: is_new_value ? 1 : 0,
+				hidden: is_new_value ? 0 : 1,
+				description: __("Check the spelling: the value is created with this name."),
+			},
+			{
 				fieldname: "batch_abbreviation",
 				fieldtype: "Data",
 				label: __("Batch Abbreviation"),
 				default: preview.batch_abbreviation || "",
-				reqd: is_new_size ? 1 : 0,
-				hidden: is_new_size ? 0 : 1,
-				description: is_new_sieve
+				reqd: needs_batch ? 1 : 0,
+				hidden: needs_batch ? 0 : 1,
+				description: is_new_value
+					? __("Used in batch names of items with this {0}.", [preview.item_attribute])
+					: is_new_sieve
 					? __(
 							"Suggested from the sieve size, e.g. K05L00 for +11.5-12. Check it: batch names are built from it."
 					  )
 					: __("Suggested from the size. Check it: batch names are built from it."),
 			},
 			...avr_sieve_fields(is_new_sieve),
-			...avr_metal_fields(has_metal, preview, row[AVR_ROW_WEIGHT_FIELD]),
+			...avr_first_size_fields(first, table, field, () => dialog),
+			...avr_metal_fields(
+				has_metal || first_metal,
+				has_metal ? preview : row,
+				row[AVR_ROW_WEIGHT_FIELD],
+				has_metal
+			),
 			{
 				fieldname: "item_attribute_abbreviation",
 				fieldtype: "Data",
 				label: __("Item Attribute Abbreviation"),
 				reqd: preview.needs_abbreviation ? 1 : 0,
 				hidden: preview.needs_abbreviation ? 0 : 1,
-				description: __("{0} has no abbreviation in the {1} list yet, e.g. OVL for Oval.", [
-					preview.attribute_value,
-					preview.item_attribute,
-				]),
+				description: is_new_value
+					? __(
+							"Short code for the new value in the {0} list, e.g. OVL for Oval. Must not be used by another value.",
+							[preview.item_attribute]
+					  )
+					: __("{0} has no abbreviation in the {1} list yet, e.g. OVL for Oval.", [
+							preview.attribute_value,
+							preview.item_attribute,
+					  ]),
 			},
 			{
 				fieldname: "remarks",
@@ -1182,9 +1210,11 @@ function avr_show_confirm(frm, table, row, field, preview) {
 					order: frm.is_new() ? null : frm.doc.name,
 					row_no: row.idx,
 					attribute_value: preview.attribute_value || null,
-					new_size: preview.new_size || null,
+					new_size: is_new_value ? values.new_value : preview.new_size || null,
 					parent_attribute_value: preview.parent_attribute_value || null,
-					batch_abbreviation: is_new_size ? values.batch_abbreviation : null,
+					batch_abbreviation: needs_batch ? values.batch_abbreviation : null,
+					size: first ? values.first_size || null : null,
+					size_batch_abbreviation: first ? values.size_batch_abbreviation || null : null,
 					item_attribute_abbreviation: preview.needs_abbreviation
 						? values.item_attribute_abbreviation
 						: preview.item_attribute_abbreviation || null,
@@ -1192,7 +1222,8 @@ function avr_show_confirm(frm, table, row, field, preview) {
 					diameter: is_new_sieve ? values.diameter : null,
 					sieve_size_range: is_new_sieve ? values.sieve_size_range : null,
 					...avr_row_metal(field.metal_fields, preview),
-					weight: has_metal ? values.weight : null,
+					...(first_metal && values.first_size ? avr_row_metal(first.metal_fields, row) : {}),
+					weight: has_metal || (first_metal && values.first_size) ? values.weight : null,
 				},
 				freeze: true,
 				freeze_message: __("Raising request..."),
@@ -1264,7 +1295,62 @@ function avr_row_metal(metal_fields, source) {
 	return metal;
 }
 
-function avr_metal_fields(show, source, weight) {
+// First size of a new Stone Shape or Finding Sub-Category, optional. Typing it fills in the
+// standard spelling and, for a size that does not exist yet, a Batch Abbreviation suggestion.
+function avr_first_size_fields(first, table, field, get_dialog) {
+	return [
+		{
+			fieldname: "first_size_section",
+			fieldtype: "Section Break",
+			label: first ? __("First {0} (optional)", [first.label]) : "",
+			hidden: first ? 0 : 1,
+			description: first
+				? __("Approving creates the new value and adds this size to it.") +
+				  (first.metal_fields.length
+						? " " + __("Kept for the metal on the row, with the weight below.")
+						: "")
+				: "",
+		},
+		{
+			fieldname: "first_size",
+			fieldtype: "Data",
+			label: first ? first.label : "",
+			hidden: first ? 0 : 1,
+			description: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH"),
+			onchange() {
+				const dialog = get_dialog();
+				const typed = dialog.get_value("first_size");
+				if (!first || !typed) return;
+				frappe
+					.xcall(`${AVR_METHOD}.preview_first_size`, {
+						order_table: table,
+						fieldname: field.fieldname,
+						size: typed,
+					})
+					.then((r) => {
+						if (!r.valid) {
+							frappe.show_alert({ message: r.message, indicator: "orange" }, 7);
+							return;
+						}
+						if (r.size !== typed) dialog.set_value("first_size", r.size);
+						dialog.set_df_property("size_batch_abbreviation", "hidden", !r.is_new);
+						if (r.is_new && !dialog.get_value("size_batch_abbreviation")) {
+							dialog.set_value("size_batch_abbreviation", r.batch_abbreviation);
+						}
+					});
+			},
+		},
+		{
+			fieldname: "size_batch_abbreviation",
+			fieldtype: "Data",
+			label: __("Size Batch Abbreviation"),
+			hidden: 1,
+			description: __("Needed for a size that does not exist yet. Suggested from the size; check it."),
+		},
+	];
+}
+
+function avr_metal_fields(show, source, weight, reqd = show) {
 	return Object.keys(AVR_METAL_LABELS)
 		.map((fieldname) => ({
 			fieldname,
@@ -1281,7 +1367,7 @@ function avr_metal_fields(show, source, weight) {
 				label: __("Weight"),
 				precision: 3,
 				default: show && weight ? weight : null,
-				reqd: show ? 1 : 0,
+				reqd: reqd ? 1 : 0,
 				hidden: show ? 0 : 1,
 				description: __(
 					"Weight of this size for the metal above. It is added to the Finding Sub-Category with the size, so the Order fills it."
@@ -1335,8 +1421,12 @@ function avr_show_dialog(frm, table, row, fields) {
 	const current = () => by_name[dialog.get_value("fieldname")] || {};
 	const is_size = () => !!current().is_size;
 	const is_sieve = () => !!current().is_sieve;
-	const is_new_size = () => (is_size() || is_sieve()) && dialog.get_value("size_choice") === "New size";
+	const allows_new = () => !!(current().is_size || current().is_sieve || current().allows_new);
+	const is_new = () => allows_new() && dialog.get_value("size_choice") === "New";
+	const is_new_size = () => (is_size() || is_sieve()) && is_new();
 	const has_metal = () => !!(current().metal_fields || []).length;
+	const toggle = () =>
+		avr_toggle(dialog, { is_size, is_sieve, allows_new, is_new, is_new_size, has_metal });
 
 	const dialog = new frappe.ui.Dialog({
 		title: __("Request New Value (Row {0})", [row.idx]),
@@ -1357,13 +1447,26 @@ function avr_show_dialog(frm, table, row, fields) {
 						"label",
 						f.parent_label || __("Stone Shape / Finding Sub-Category")
 					);
-					dialog.set_value("size_choice", "Existing size");
+					dialog.set_df_property("size_choice", "label", f.allows_new ? __("Value") : __("Size"));
+					dialog.set_df_property(
+						"new_size",
+						"label",
+						f.allows_new ? __("New Value") : __("New Size")
+					);
+					dialog.set_df_property(
+						"new_size",
+						"description",
+						f.allows_new
+							? __("The name of the new {0}. Check the spelling.", [f.item_attribute])
+							: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH; a sieve size like +11-11.5")
+					);
+					dialog.set_value("size_choice", "Existing");
 					dialog.set_value("attribute_value", "");
 					Object.keys(AVR_METAL_LABELS).forEach((fieldname) =>
 						dialog.set_value(fieldname, has_metal() ? row[fieldname] || "" : "")
 					);
 					dialog.set_value("weight", has_metal() ? row[AVR_ROW_WEIGHT_FIELD] || null : null);
-					avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
+					toggle();
 				},
 			},
 			{
@@ -1377,10 +1480,10 @@ function avr_show_dialog(frm, table, row, fields) {
 				fieldname: "size_choice",
 				fieldtype: "Select",
 				label: __("Size"),
-				options: ["Existing size", "New size"],
-				default: "Existing size",
+				options: ["Existing", "New"],
+				default: "Existing",
 				onchange() {
-					avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
+					toggle();
 				},
 			},
 			{
@@ -1419,6 +1522,12 @@ function avr_show_dialog(frm, table, row, fields) {
 		primary_action_label: __("Raise Request"),
 		primary_action(values) {
 			const f = current();
+			if (f.allows_new && is_new()) {
+				// A new list value: the popup asks for its abbreviations and first size.
+				dialog.hide();
+				avr_open_confirm(frm, table, row, f.fieldname, values.new_size);
+				return;
+			}
 			if (f.is_size && !values.parent_attribute_value) {
 				frappe.msgprint(__("Select the {0} on the row first.", [f.parent_label]));
 				return;
@@ -1430,9 +1539,13 @@ function avr_show_dialog(frm, table, row, fields) {
 					fieldname: values.fieldname,
 					order: frm.is_new() ? null : frm.doc.name,
 					row_no: row.idx,
-					attribute_value: is_new_size() ? null : values.attribute_value,
-					new_size: is_new_size() ? values.new_size : null,
-					parent_attribute_value: f.is_size ? values.parent_attribute_value : null,
+					attribute_value: is_new() ? null : values.attribute_value,
+					new_size: is_new() ? values.new_size : null,
+					parent_attribute_value: f.is_size
+						? values.parent_attribute_value
+						: f.parent_field
+						? row[f.parent_field] || null
+						: null,
 					batch_abbreviation: is_new_size() ? values.batch_abbreviation : null,
 					item_attribute_abbreviation:
 						f.is_size || f.is_sieve ? null : values.item_attribute_abbreviation,
@@ -1461,30 +1574,33 @@ function avr_show_dialog(frm, table, row, fields) {
 		},
 	});
 
-	avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal);
+	toggle();
 	dialog.show();
 }
 
-function avr_toggle(dialog, is_size, is_new_size, is_sieve, has_metal) {
+function avr_toggle(dialog, state) {
 	const chosen = !!dialog.get_value("fieldname");
-	const size = is_size();
-	const sieve = is_sieve();
-	const new_size = is_new_size();
+	const size = state.is_size();
+	const sieve = state.is_sieve();
+	const is_new = state.is_new();
+	const new_size = state.is_new_size();
+	const list = chosen && !size && !sieve;
 
 	dialog.set_df_property("parent_attribute_value", "hidden", !(chosen && size));
-	dialog.set_df_property("size_choice", "hidden", !(chosen && (size || sieve)));
-	dialog.set_df_property("attribute_value", "hidden", !chosen || new_size);
-	dialog.set_df_property("attribute_value", "reqd", chosen && !new_size);
-	dialog.set_df_property("item_attribute_abbreviation", "hidden", !chosen || size || sieve);
-	dialog.set_df_property("new_size", "hidden", !new_size);
-	dialog.set_df_property("new_size", "reqd", new_size);
+	dialog.set_df_property("size_choice", "hidden", !(chosen && state.allows_new()));
+	dialog.set_df_property("attribute_value", "hidden", !chosen || is_new);
+	dialog.set_df_property("attribute_value", "reqd", chosen && !is_new);
+	// A new list value continues in the confirm popup, which asks for the abbreviation.
+	dialog.set_df_property("item_attribute_abbreviation", "hidden", !list || is_new);
+	dialog.set_df_property("new_size", "hidden", !is_new);
+	dialog.set_df_property("new_size", "reqd", is_new);
 	dialog.set_df_property("batch_abbreviation", "hidden", !new_size);
 	dialog.set_df_property("batch_abbreviation", "reqd", new_size);
 	["diameter", "sieve_size_range"].forEach((fieldname) => {
 		dialog.set_df_property(fieldname, "hidden", !(new_size && sieve));
 		dialog.set_df_property(fieldname, "reqd", new_size && sieve);
 	});
-	const metal = chosen && has_metal();
+	const metal = chosen && state.has_metal();
 	Object.keys(AVR_METAL_LABELS).forEach((fieldname) => dialog.set_df_property(fieldname, "hidden", !metal));
 	dialog.set_df_property("weight", "hidden", !metal);
 	dialog.set_df_property("weight", "reqd", metal);

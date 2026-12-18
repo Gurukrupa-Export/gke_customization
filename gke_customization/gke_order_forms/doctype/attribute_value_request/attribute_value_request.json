@@ -25,6 +25,8 @@
   "parent_attribute_value",
   "batch_abbreviation",
   "item_attribute_abbreviation",
+  "size",
+  "size_batch_abbreviation",
   "column_break_size",
   "metal_type",
   "metal_touch",
@@ -69,9 +71,10 @@
   {
    "fieldname": "order_table",
    "fieldtype": "Select",
-   "label": "Order Table",
+   "label": "Material",
    "options": "\nMetal Detail\nFinding Detail\nDiamond Detail\nGemstone Detail",
-   "read_only": 1
+   "read_only": 1,
+   "description": "The Order BOM table the request was raised from."
   },
   {
    "fieldname": "row_no",
@@ -139,40 +142,53 @@
    "label": "Existing Value",
    "options": "Attribute Value",
    "in_list_view": 1,
-   "description": "The value already in the system. Empty for a new size or sieve size until it is approved."
+   "description": "The value already in the system. Empty for a new value until it is approved."
   },
   {
    "fieldname": "new_size",
    "fieldtype": "Data",
-   "label": "New Size",
-   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size'",
-   "description": "Only for a size or sieve size that does not exist yet, e.g. 6.30*4.30 MM or +11-11.5."
+   "label": "New Value",
+   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size' || doc.new_size",
+   "description": "Only for a value that does not exist yet: a size or sieve size, e.g. 6.30*4.30 MM or +11-11.5, or a new Stone Shape, Diamond Quality, Diamond Grade, Sub Setting Type, Cut or Cab or Gemstone Quality."
   },
   {
    "fieldname": "size_section",
    "fieldtype": "Section Break",
-   "label": "Size Details",
-   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size'"
+   "label": "Details"
   },
   {
    "fieldname": "parent_attribute_value",
    "fieldtype": "Link",
-   "label": "Stone Shape / Finding Sub-Category",
+   "label": "Parent (Shape / Sub-Category / Category)",
    "options": "Attribute Value",
    "read_only": 1,
-   "description": "The record whose size list the size is added to.",
-   "depends_on": "eval:doc.is_size"
+   "description": "For a size: the Stone Shape or Finding Sub-Category whose size list it is added to. For a new Finding Sub-Category: its Finding Category.",
+   "depends_on": "eval:doc.parent_attribute_value"
   },
   {
    "fieldname": "batch_abbreviation",
    "fieldtype": "Data",
    "label": "Batch Abbreviation",
-   "description": "Used in batch names. Needed for a new size."
+   "description": "Used in batch names. Needed for a new size, and for a new Stone Shape, Gemstone Type or Finding Sub-Category."
   },
   {
    "fieldname": "item_attribute_abbreviation",
    "fieldtype": "Data",
    "label": "Item Attribute Abbreviation"
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Data",
+   "label": "Size",
+   "depends_on": "eval:doc.size",
+   "description": "Optional first size asked for with a new Stone Shape or Finding Sub-Category. Approving creates it (or uses the existing size) and adds it to the new value's size list."
+  },
+  {
+   "fieldname": "size_batch_abbreviation",
+   "fieldtype": "Data",
+   "label": "Size Batch Abbreviation",
+   "depends_on": "eval:doc.size",
+   "description": "Used in batch names. Needed only when the size is new."
   },
   {
    "fieldname": "column_break_size",
@@ -184,7 +200,7 @@
    "label": "Metal Type",
    "options": "Attribute Value",
    "read_only": 1,
-   "depends_on": "eval:doc.order_field=='finding_size'",
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
    "description": "Finding size only. Taken from the Order row."
   },
   {
@@ -193,7 +209,7 @@
    "label": "Metal Touch",
    "options": "Attribute Value",
    "read_only": 1,
-   "depends_on": "eval:doc.order_field=='finding_size'",
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
    "description": "Finding size only. Taken from the Order row."
   },
   {
@@ -202,7 +218,7 @@
    "label": "Metal Colour",
    "options": "Attribute Value",
    "read_only": 1,
-   "depends_on": "eval:doc.order_field=='finding_size'",
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
    "description": "Finding size only. Taken from the Order row. The size and weight are added to the Finding Sub-Category for this metal."
   },
   {
@@ -273,7 +289,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-18 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "GKE Order Forms",
  "name": "Attribute Value Request",
