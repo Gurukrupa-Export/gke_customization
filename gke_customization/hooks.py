@@ -1,5 +1,3 @@
-from . import __version__
-
 app_name = "gke_customization"
 app_title = "Gke Customization"
 app_publisher = "Gurukrupa Export"
@@ -158,17 +156,21 @@ scheduler_events = {
         "gke_customization.gke_hrms.doc_events.leave_allocation.get_earned_leave_allocation",
         "gke_customization.gke_hrms.doc_events.leave_allocation.infirmary_leave_allocation",
         "gke_customization.gke_hrms.doc_events.leave_allocation.compOff_leave_allocation",
+        "gke_customization.gke_order_forms.doc_events.task.enqueue_set_tasks_as_overdue",
     ],
-    "hourly": [
-        "gke_customization.gke_hrms.sync_checkin.sync_biometric_checkins"  # new script for Sync biometric checkins
-    ],
-    "hourly_long": [
+    "cron": {
+        # Offset from :00 so these do not start together with the hourly HRMS jobs.
+        "10 * * * *": [
+            "gke_customization.gke_hrms.sync_checkin.enqueue_biometric_sync"
+        ],
         # Catches what the save hooks could not: an edit made while KGGK was down, a job lost
         # to a worker restart, a record changed by a patch or a bulk import. Reads and
         # enqueues only, and does nothing at all unless "Hourly Change Check" is ticked.
-        "gke_customization.gke_order_forms.doc_events.kggk_sync.reconcile_changes"
-    ],
-    "cron": {
+        # A Cron frequency runs on the default queue, so this entry only enqueues the job on
+        # the long queue.
+        "40 * * * *": [
+            "gke_customization.gke_order_forms.doc_events.kggk_sync.enqueue_reconcile_changes"
+        ],
         # Sweeping stranded sync runs is deliberately NOT on `hourly_long`. A run is usually
         # stranded because the long queue is wedged or a worker died, and a reaper queued
         # behind that jam cannot clear it. Frappe puts a Cron frequency on the `default`
@@ -176,11 +178,14 @@ scheduler_events = {
         "*/10 * * * *": [
             "gke_customization.gke_order_forms.doc_events.kggk_sync.reap_stale_runs"
         ],
+        "0 3 * * *": [
+            "gke_customization.gke_hrms.punch_pairing.enqueue_nightly_punch_reconciliation",
+        ],
         "0 4 * * *": [
-            "gke_customization.overrides.shift_type.process_full_absent_reconciliation"
+            "gke_customization.overrides.shift_type.enqueue_full_absent_reconciliation",
         ],
         "0 6 * * *": [
-            "gurukrupa_biometric.gurukrupa_biometric.doc_events.employee_checkin.set_skip_attendance_check"
+            "gke_customization.gke_hrms.punch_pairing.enqueue_set_skip_attendance_check",
         ],
         "10 9 * * *": [
             "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
@@ -295,6 +300,18 @@ doc_events = {
     "Employee Advance": {
         "validate": "gke_customization.gke_hrms.doc_events.employee_advance.calculate_working_days"
     },
+    "Attendance": {
+        "on_submit": [
+            "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
+            "gke_customization.gke_hrms.doc_events.attendance.create_monthly_in_out_log",
+        ],
+        "on_cancel": [
+            "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+            "gke_customization.gke_hrms.ot_log_auto.cancel_auto_ot_logs",
+            "gke_customization.gke_hrms.doc_events.attendance.cancel_monthly_in_out_log",
+        ],
+        "on_trash": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+    },
     "Attendance Request": {
         "validate": "gke_customization.gke_hrms.doc_events.attendance_request.validate",
         "on_submit": "gke_customization.gke_hrms.doc_events.attendance_request.on_submit",
@@ -302,6 +319,7 @@ doc_events = {
     "Leave Application": {
         "validate": "gke_customization.gke_hrms.doc_events.leave_application.validate",
         "on_submit": "gke_customization.gke_hrms.doc_events.leave_application.on_submit",
+        "on_cancel": "gke_customization.gke_hrms.doc_events.leave_application.cancel_monthly_in_out_logs_of_leave",
     },
     "Loan Application": {
         "validate": "gke_customization.gke_hrms.doc_events.loan_application.validate"
@@ -325,9 +343,6 @@ doc_events = {
         ],
         "on_cancel": "gke_customization.gke_hrms.doc_events.journal_entry.update_withholding_release_status",
         "on_trash": "gke_customization.gke_hrms.doc_events.journal_entry.cancel_withholding_releases_on_trash",
-    },
-    "Item": {
-        "before_validate": "gke_customization.gke_order_forms.doc_events.item.before_validate"
     },
     # The KGGK push. `on_update`, not `before_validate`: the old hooks called
     # `item.create_item_kggk` / `item.create_bom_kggk`, which did blocking HTTP inside the save

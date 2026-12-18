@@ -2219,8 +2219,11 @@ def _value_differs(current, wanted):
 	return str(current) != str(wanted)
 
 
-def _submitted_update(config, doctype, target_id, path, update_data, refusal, run=None):
+def _submitted_update(config, doctype, target_id, path, update_data, refusal, run=None, editor=None):
 	"""Apply what a submitted record on the target still allows, and name the rest.
+
+	``editor`` goes on the retry only, and only when there is something to retry with: it is
+	not a field, so it is no change, and the target does not refuse it.
 
 	Compared against what the target holds now, so only fields that would actually *change*
 	count: an unchanged frozen field is not a blocked change. If the target's after-submit rules
@@ -2267,7 +2270,7 @@ def _submitted_update(config, doctype, target_id, path, update_data, refusal, ru
 	blocked = sorted(set(changed) - set(reduced))
 	if not reduced:
 		return refusal, "updated", target_id, blocked
-	retry = api_put(config, path, json=reduced)
+	retry = api_put(config, path, json={**reduced, **(editor or {})})
 	action = "updated (submitted on target)" if retry.ok else "updated"
 	return retry, action, target_id, blocked
 
@@ -2297,6 +2300,56 @@ TARGET_OWNED_ON_UPDATE = {"Item": {"item_defaults"}}
 def _update_exclusions(doctype):
 	"""Everything an update must leave alone on the target."""
 	return IMMUTABLE_ON_UPDATE.get(doctype, set()) | TARGET_OWNED_ON_UPDATE.get(doctype, set())
+
+
+# Fields both sites edit, where an update carries a value only if it was changed here since the
+# version KGGK last received. Sent in full when the record is created on KGGK.
+#
+# "Is Photoshop Images" is ticked on GK and must tick on KGGK, but KGGK may untick it and keep it
+# unticked. Sent on every update, any later save here - even one that touched nothing else -
+# put GK's tick straight back.
+CHANGED_HERE_ONLY_ON_UPDATE = {"Item": ("custom_is_photoshop_images",)}
+
+# A Version is written a moment after the save whose `modified` a push records as `local_modified`.
+# One within this window of that timestamp belongs to the save that was already sent.
+SENT_VERSION_WINDOW_SECONDS = 2
+
+
+def _changed_here_since_last_push(doctype, name, fieldname, target):
+	"""Was ``fieldname`` changed on this site after the version KGGK last received?
+
+	True when nothing has been received yet - the record is being created or adopted, and the
+	value is needed to seed it.
+	"""
+	since = frappe.db.get_value(
+		STATE_DOCTYPE,
+		{"record_doctype": doctype, "record_name": name, "target_site": target},
+		"local_modified",
+	)
+	if not since:
+		return True
+	return bool(
+		frappe.get_all(
+			"Version",
+			filters={
+				"ref_doctype": doctype,
+				"docname": name,
+				"creation": (">", add_to_date(since, seconds=SENT_VERSION_WINDOW_SECONDS)),
+				"data": ("like", f'%"{fieldname}"%'),
+			},
+			limit=1,
+			pluck="name",
+		)
+	)
+
+
+def drop_fields_not_changed_here(doc, data, target):
+	"""Leave out of an update the `CHANGED_HERE_ONLY_ON_UPDATE` fields this site has not changed."""
+	for fieldname in CHANGED_HERE_ONLY_ON_UPDATE.get(doc.doctype, ()):
+		if fieldname in data and not _changed_here_since_last_push(
+			doc.doctype, doc.name, fieldname, target
+		):
+			data.pop(fieldname)
 
 
 def explicit_clears(doc, allowed_fields=None):
@@ -3034,7 +3087,10 @@ def _apply_deferred_links(config, run):
 
 		run.heartbeat()
 		response = api_put(
-			config, f"/api/resource/{segment(doctype)}/{segment(known)}", json=fields
+			config,
+			f"/api/resource/{segment(doctype)}/{segment(known)}",
+			# The link completes the change somebody made here, so it is theirs on KGGK too.
+			json={**fields, **_editor_values(_editor_of_record(doctype, name))},
 		)
 		if response.ok:
 			run.line("RELINKED", doctype, name, ", ".join(sorted(fields)))
@@ -3221,10 +3277,13 @@ def _record_lock(config, doctype, name):
 				pass
 
 
-def _send(config, doctype, name, data, lookup=None, run=None, clears=None, version=None):
+def _send(config, doctype, name, data, lookup=None, run=None, clears=None, version=None, editor=None):
 	"""Upsert one record on the target, addressed by where it came from.
 
 	Returns ``(response, action, target_name, blocked_fields)``.
+
+	``editor`` (from `_editor_of`) says who made the change here. The REST requests carry it so
+	KGGK can credit that person instead of the API user these requests run as.
 
 	When the target runs `kggk_receiver`, this is one atomic call there: it locks the record's
 	origin, finds or creates it, and commits - so concurrent pushes and a retried 502 land on
@@ -3247,7 +3306,40 @@ def _send(config, doctype, name, data, lookup=None, run=None, clears=None, versi
 			)
 		if identified and receiver_available(config):
 			return _send_via_receiver(config, doctype, name, data, clears, version, run, known_name=lookup)
-		return _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
+		return _send_via_rest(
+			config, doctype, name, data, lookup, run, clears, identified, editor=_editor_values(editor)
+		)
+
+
+# Who made the change being pushed. Not fields: KGGK reads them off the request (see
+# `kggk_editor.credit_gk_editor` on KGGK) to credit that person in Modified By, Created By and the
+# Version row, instead of the API user the request runs as. Frappe ignores keys that are not fields.
+EDITOR_USER_KEY = "kggk_source_user"
+EDITOR_OWNER_KEY = "kggk_source_owner"
+
+
+def _editor_of(doc):
+	"""Who last saved this record here, and who created it.
+
+	From the record, not the session: the push runs in a worker, or from the hourly reconcile, as
+	Administrator. ``modified_by`` is whoever saved the version that is being sent.
+	"""
+	return {"user": doc.modified_by, "owner": doc.owner}
+
+
+def _editor_of_record(doctype, name):
+	"""`_editor_of` for a record known only by name. ``None`` if it is no longer here."""
+	return frappe.db.get_value(doctype, name, ["modified_by as user", "owner"], as_dict=True)
+
+
+def _editor_values(editor):
+	"""The request keys for ``editor``; empty when there is nobody to name."""
+	if not editor or not editor.get("user"):
+		return {}
+	values = {EDITOR_USER_KEY: editor["user"]}
+	if editor.get("owner"):
+		values[EDITOR_OWNER_KEY] = editor["owner"]
+	return values
 
 
 def _send_via_receiver(config, doctype, name, data, clears, version, run=None, known_name=None):
@@ -3295,10 +3387,13 @@ def _send_via_receiver(config, doctype, name, data, clears, version, run=None, k
 	)
 
 
-def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified):
+def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified, editor=None):
 	"""Lookup, then PUT or POST - for a target without the receiver.
 
 	``data`` already carries the identity stamp.
+
+	``editor`` (`_editor_values`) rides on every PUT and POST but is kept out of ``data``: it is
+	not a field, so it must never count as a change or as a field the target refused.
 
 	``data`` is the create payload. An update sends it minus `_update_exclusions`, plus
 	``clears`` - the fields emptied here, see `explicit_clears` - so a removal reaches the
@@ -3350,7 +3445,7 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 		update_data.update({k: v for k, v in data.items() if k not in excluded})
 		_merge_company_defaults(config, doctype, target_id, update_data, run=run)
 		path = f"/api/resource/{segment(doctype)}/{segment(target_id)}"
-		response = api_put(config, path, json=update_data)
+		response = api_put(config, path, json={**update_data, **(editor or {})})
 
 		if response.ok:
 			return response, "updated", target_id, []
@@ -3365,7 +3460,9 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 		# that would overwrite the record if it went wrong. Records land as drafts and KGGK
 		# submits them.
 		if response.exc_type == "UpdateAfterSubmitError":
-			return _submitted_update(config, doctype, target_id, path, update_data, response, run=run)
+			return _submitted_update(
+				config, doctype, target_id, path, update_data, response, run=run, editor=editor
+			)
 
 		if not response.not_found:
 			return response, "updated", target_id, []
@@ -3385,7 +3482,7 @@ def _send_via_rest(config, doctype, name, data, lookup, run, clears, identified)
 	# either: a proxy can answer 502 for a create the target committed, and sending it again is
 	# how one BOM became two. An unclear answer is settled by asking the target instead.
 	response = api_post(
-		config, f"/api/resource/{segment(doctype)}", json=data, attempts=1
+		config, f"/api/resource/{segment(doctype)}", json={**data, **(editor or {})}, attempts=1
 	)
 
 	# The target has a record of this name already and the identity lookup did not find it, so
@@ -3618,15 +3715,20 @@ def push_item(item_code, config, run, seen=None):
 		run.item_failed(item_code, message)
 		return False
 
+	lookup = target_name_if_known("Item", item_code, target_host)
+	if lookup:
+		drop_fields_not_changed_here(doc, data, target_host)
+
 	response, action, target_id, blocked = _send(
 		config,
 		"Item",
 		item_code,
 		data,
-		lookup=target_name_if_known("Item", item_code, target_host),
+		lookup=lookup,
 		run=run,
 		clears=explicit_clears(doc, allowed),
 		version=sent_version,
+		editor=_editor_of(doc),
 	)
 	if blocked:
 		run.mismatch(
@@ -3657,8 +3759,12 @@ def push_item(item_code, config, run, seen=None):
 		if not_sent:
 			run.unfinished("Item", item_code, "attachment(s) not transferred: " + ", ".join(not_sent))
 		if resolved:
+			# Its own save on KGGK, after the push: without the editor it would be the API user's,
+			# and the last word in the item's history and Modified By.
 			follow_up = api_put(
-				config, f"/api/resource/Item/{segment(target_id)}", json=resolved
+				config,
+				f"/api/resource/Item/{segment(target_id)}",
+				json={**resolved, **_editor_values(_editor_of(doc))},
 			)
 			if follow_up.ok:
 				note = f"{note}, {len(resolved)} attachment(s)"
@@ -3755,6 +3861,7 @@ def _push_bom(bom_name, config, run):
 		run=run,
 		clears=explicit_clears(doc, allowed),
 		version=sent_version,
+		editor=_editor_of(doc),
 	)
 	if blocked:
 		run.mismatch(
@@ -3788,7 +3895,12 @@ def _push_bom(bom_name, config, run):
 		if not_sent:
 			run.unfinished("BOM", bom_name, "attachment(s) not transferred: " + ", ".join(not_sent))
 		if resolved:
-			follow_up = api_put(config, f"/api/resource/BOM/{segment(target_id)}", json=resolved)
+			# Its own save on KGGK, after the push: carries the editor for the same reason as an Item's.
+			follow_up = api_put(
+				config,
+				f"/api/resource/BOM/{segment(target_id)}",
+				json={**resolved, **_editor_values(_editor_of(doc))},
+			)
 			if follow_up.ok:
 				note = f"{note}, {len(resolved)} attachment(s)"
 			else:
@@ -4608,6 +4720,9 @@ def _on_master_update(doc):
 			_queue_probe(doc.doctype, doc.name, target_host)
 			return
 
+		if _saved_without_changes(doc) and _mark_still_current(doc, target_host):
+			return
+
 		# Durable intent, written before the queue is touched. `frappe.enqueue` can refuse -
 		# redis unreachable, or `deduplicate` declining because a job with this id is already
 		# running, in which case the *current* edit is simply dropped - and an exception here
@@ -4632,6 +4747,41 @@ def _on_master_update(doc):
 		frappe.logger("kggk_sync").exception(
 			f"could not queue the KGGK push for {doc.doctype} {doc.name}"
 		)
+
+
+def _saved_without_changes(doc):
+	"""Did this save leave every field as it was?
+
+	KGGK pushes its own saves of an Item back here, usually carrying the values it got from here.
+	Sent on again, that save puts this site's whole record back over KGGK's, a moment after the
+	user there changed it.
+	"""
+	get_before = getattr(doc, "get_doc_before_save", None)
+	before = get_before() if callable(get_before) else None
+	if not before:
+		return False
+	from frappe.core.doctype.version.version import get_diff
+
+	diff = get_diff(before, doc)
+	return not (diff and (diff.changed or diff.added or diff.removed or diff.row_changed))
+
+
+def _mark_still_current(doc, target):
+	"""Move a Synced record's `local_modified` to this save, so the reconciler does not send it.
+
+	Only a Synced record: anything else still owes KGGK a version, and a save is how a user asks
+	for it to be sent again. Returns whether the record was marked.
+	"""
+	state = frappe.db.get_value(
+		STATE_DOCTYPE,
+		{"record_doctype": doc.doctype, "record_name": doc.name, "target_site": target},
+		["name", "status"],
+		as_dict=True,
+	)
+	if not state or state.status != "Synced":
+		return False
+	frappe.db.set_value(STATE_DOCTYPE, state.name, "local_modified", doc.modified, update_modified=False)
+	return True
 
 
 def item_on_update(doc, method=None):
@@ -5037,6 +5187,11 @@ RECONCILE_LIMIT = 200
 MAX_RECONCILE_ATTEMPTS = 5
 
 
+# Candidates read per query in `_drifted`. Each page is filtered by `plan_linked` before the
+# next is read, so a pass stops as soon as it has its budget instead of loading every row.
+DRIFT_PAGE_SIZE = 500
+
+
 def _drifted(doctype, target, limit):
 	"""Records whose local version is newer than what KGGK last received.
 
@@ -5046,40 +5201,71 @@ def _drifted(doctype, target, limit):
 
 	Only records a plan still links (`plan_linked`) count - the same rule as a save. The limit
 	is applied after that filter, not in the query: otherwise the oldest unlinked rows would
-	fill every pass and the linked ones behind them would never be reached.
+	fill every pass and the linked ones behind them would never be reached. Candidates are
+	read in keyset pages (oldest first, name as tie-breaker) and each page is filtered before
+	the next is read, so unlinked rows are stepped over rather than counted, and a pass stops
+	once it has `limit` linked records instead of reading the whole table.
 	"""
+	limit = cint(limit)
 	if limit <= 0:
 		return []
-	rows = frappe.db.sql(
-		f"""
-		select   state.record_name
-		from     `tabKGGK Sync State` state
-		join     `tab{doctype}` source on source.name = state.record_name
-		where    state.record_doctype = %(doctype)s
-		and      state.target_site = %(target)s
-		and      (
-		             (state.status = 'Synced' and (
-		                 state.local_modified is null or source.modified > state.local_modified
-		             ))
-		             -- Pending is a push that was asked for and may never have been queued:
-		             -- redis was down, the worker died, or the deduplicated job id was
-		             -- refused because one was already running. It is the only record of
-		             -- that intent, so it has to be visible here.
-		             or (state.status in ('Pending', 'Partial')
-		                 and state.attempts < %(max_attempts)s)
-		             or (state.status = 'Failed' and state.attempts < %(max_attempts)s)
-		         )
-		order by source.modified asc
-		""",
-		{
-			"doctype": doctype,
-			"target": target,
-			"max_attempts": MAX_RECONCILE_ATTEMPTS,
-		},
-		pluck=True,
+
+	found = []
+	after = None
+	while len(found) < limit:
+		rows = frappe.db.sql(
+			f"""
+			select   state.record_name, source.modified
+			from     `tabKGGK Sync State` state
+			join     `tab{doctype}` source on source.name = state.record_name
+			where    state.record_doctype = %(doctype)s
+			and      state.target_site = %(target)s
+			and      (
+			             (state.status = 'Synced' and (
+			                 state.local_modified is null or source.modified > state.local_modified
+			             ))
+			             -- Pending is a push that was asked for and may never have been queued:
+			             -- redis was down, the worker died, or the deduplicated job id was
+			             -- refused because one was already running. It is the only record of
+			             -- that intent, so it has to be visible here.
+			             or (state.status in ('Pending', 'Partial')
+			                 and state.attempts < %(max_attempts)s)
+			             or (state.status = 'Failed' and state.attempts < %(max_attempts)s)
+			         )
+			{"and (source.modified > %(after_modified)s or (source.modified = %(after_modified)s and state.record_name > %(after_name)s))" if after else ""}
+			order by source.modified asc, state.record_name asc
+			limit    %(page)s
+			""",
+			{
+				"doctype": doctype,
+				"target": target,
+				"max_attempts": MAX_RECONCILE_ATTEMPTS,
+				"after_modified": after[1] if after else None,
+				"after_name": after[0] if after else None,
+				"page": DRIFT_PAGE_SIZE,
+			},
+		)
+		if not rows:
+			break
+		names = [row[0] for row in rows]
+		linked = plan_linked(doctype, names)
+		# A record edited mid-pass moves to a later page; take it once.
+		found.extend(name for name in names if name in linked and name not in found)
+		if len(rows) < DRIFT_PAGE_SIZE:
+			break
+		after = rows[-1]
+
+	return found[:limit]
+
+
+def enqueue_reconcile_changes():
+	"""Cron entry point: a Cron frequency runs on the default queue, so hand the job to `long`."""
+	frappe.enqueue(
+		"gke_customization.gke_order_forms.doc_events.kggk_sync.reconcile_changes",
+		queue="long",
+		job_id="kggk_sync_reconcile_changes",
+		deduplicate=True,
 	)
-	linked = plan_linked(doctype, rows)
-	return [name for name in rows or [] if name in linked][: cint(limit)]
 
 
 def reconcile_changes():

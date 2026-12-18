@@ -4,11 +4,13 @@
 from unittest.mock import MagicMock, patch
 
 import frappe
+import requests
 from frappe.tests import UnitTestCase
 
 from gke_customization.gke_price_list import kggk_push
 
 MOD = "gke_customization.gke_price_list.kggk_push"
+ITEM = "gke_customization.gke_order_forms.doc_events.item"
 
 
 class TestRunPush(UnitTestCase):
@@ -74,3 +76,88 @@ class TestPushAfterCommit(UnitTestCase):
 		with patch("frappe.enqueue") as enqueue:
 			kggk_push.push_after_commit("Product Return Order", "PRO-1", [])
 		enqueue.assert_not_called()
+
+
+def _response(body=None, status=417, text=None):
+	response = requests.Response()
+	response.status_code = status
+	response._content = (text if text is not None else frappe.as_json(body)).encode()
+	return response
+
+
+class TestRemoteErrorText(UnitTestCase):
+	"""The remote site's own reason, which a bare raise_for_status() message leaves out."""
+
+	def test_server_messages_win(self):
+		response = _response(
+			{
+				"exception": "frappe.exceptions.LinkValidationError: Could not find Return Subtype: X",
+				"_server_messages": frappe.as_json(
+					[frappe.as_json({"message": "Could not find <strong>Return Subtype</strong>: X"})]
+				),
+			}
+		)
+		self.assertEqual(kggk_push.remote_error_text(response), "Could not find Return Subtype: X")
+
+	def test_exception_without_its_class(self):
+		response = _response({"exception": "frappe.exceptions.ValidationError: New BOM is not set"})
+		self.assertEqual(kggk_push.remote_error_text(response), "New BOM is not set")
+
+	def test_plain_body_is_cut(self):
+		response = _response(text="<html>" + "x" * 1000 + "</html>", status=502)
+		self.assertEqual(len(kggk_push.remote_error_text(response)), 500)
+
+	def test_no_response(self):
+		self.assertEqual(kggk_push.remote_error_text(None), "")
+
+
+class TestBomPushGate(UnitTestCase):
+	"""create_bom_kggk skipped Product Return Order BOMs silently; now it says why."""
+
+	def setUp(self):
+		self.sites = {"from_site": "https://gk.example.invalid", "to_site": "https://kg.example.invalid"}
+		self._patch(
+			"frappe.db.get_single_value", side_effect=lambda doctype, field: self.sites.get(field)
+		)
+		self.get_single = self._patch("frappe.get_single")
+		self.requests = self._patch(f"{ITEM}.requests")
+
+	def _patch(self, target, **kwargs):
+		patcher = patch(target, **kwargs)
+		self.addCleanup(patcher.stop)
+		return patcher.start()
+
+	def bom(self, **fields):
+		bom = frappe._dict(
+			doctype="BOM",
+			name="BOM-G-1",
+			setting_type="Nova Glow",
+			custom_kggk_source_doctype="Product Return Order",
+			custom_kggk_source_name="PRO-G-1",
+		)
+		bom.update(fields)
+		return bom
+
+	def test_bom_of_another_source_is_left_alone(self):
+		from gke_customization.gke_order_forms.doc_events.item import create_bom_kggk
+
+		self.assertIsNone(create_bom_kggk(self.bom(custom_kggk_source_doctype=None), "PRO-G-1"))
+		self.requests.get.assert_not_called()
+		self.requests.post.assert_not_called()
+
+	def test_return_bom_that_is_not_nova_glow_is_reported(self):
+		from gke_customization.gke_order_forms.doc_events.item import create_bom_kggk
+
+		for setting_type in (None, "Open"):
+			with self.subTest(setting_type=setting_type):
+				with self.assertRaisesRegex(frappe.ValidationError, "not sent to KGGK"):
+					create_bom_kggk(self.bom(setting_type=setting_type), "PRO-G-1")
+		self.requests.get.assert_not_called()
+
+	def test_blank_sites_are_reported(self):
+		from gke_customization.gke_order_forms.doc_events.item import create_bom_kggk
+
+		self.sites["to_site"] = None
+		with self.assertRaisesRegex(frappe.ValidationError, "To Site"):
+			create_bom_kggk(self.bom(), "PRO-G-1")
+		self.requests.get.assert_not_called()

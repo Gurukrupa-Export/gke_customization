@@ -9,6 +9,7 @@ Runs that would otherwise open a KGGK Sync Log pass ``log=k.LOG_NEVER``, so the 
 tests stay pure and do not litter the database with documents.
 """
 
+import inspect
 import io
 import json
 import unittest
@@ -557,6 +558,111 @@ class TestUpdateEligibility(unittest.TestCase):
 		# And on, it still does its job.
 		self._save(item, synced=True, sync_updates=1).assert_called_once()
 
+
+
+def _saved(**values):
+	"""A real Document, so `get_diff` compares it field by field. Which doctype does not matter."""
+	base = {"doctype": "ToDo", "description": "Photoshop", "status": "Open"}
+	base.update(values)
+	doc = frappe.get_doc(base)
+	doc.name = "I-1"
+	return doc
+
+
+class TestSaveWithoutChanges(unittest.TestCase):
+	"""KGGK pushes its saves of an Item back here; sending that save on undoes KGGK's edit."""
+
+	def _save(self, doc, state_status="Synced"):
+		state = frappe._dict(name="S-1", status=state_status) if state_status else None
+		with patch.object(k, "is_sync_enabled", return_value=True), patch.object(
+			k, "setting", return_value=1
+		), patch.object(
+			k, "get_sync_config", return_value=(frappe._dict(to_site="https://kggk.example.com"), None)
+		), patch.object(k, "is_on_target", return_value=True), patch.object(
+			k, "plan_linked", return_value={doc.name}
+		), patch.object(k, "mark_state"), patch.object(k, "enqueue_sync") as enqueue, patch.object(
+			frappe.db, "get_value", return_value=state
+		), patch.object(frappe.db, "set_value") as set_value:
+			k._on_master_update(doc)
+		return enqueue, set_value
+
+	def test_a_save_that_changed_nothing_is_not_sent_and_stays_current(self):
+		doc = _saved()
+		doc._doc_before_save = _saved()
+		doc.modified = "2026-12-16 12:13:44.743291"
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_not_called()
+		# Moved to this save, so the hourly reconciler does not send it either.
+		set_value.assert_called_once_with(
+			k.STATE_DOCTYPE, "S-1", "local_modified", doc.modified, update_modified=False
+		)
+
+	def test_a_save_that_changed_a_field_is_sent(self):
+		doc = _saved(status="Closed")
+		doc._doc_before_save = _saved(status="Open")
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_called_once()
+		set_value.assert_not_called()
+
+	def test_a_record_that_still_owes_kggk_a_version_is_sent_even_unchanged(self):
+		"""Saving is how a user asks for a Pending, Partial or Failed record to go again."""
+		for status in ("Pending", "Partial", "Failed"):
+			doc = _saved()
+			doc._doc_before_save = _saved()
+			enqueue, set_value = self._save(doc, state_status=status)
+			enqueue.assert_called_once()
+			set_value.assert_not_called()
+
+	def test_a_doc_with_no_saved_copy_counts_as_changed(self):
+		self.assertFalse(k._saved_without_changes(frappe._dict(doctype="Item", name="I-1")))
+
+
+class TestFieldsSentOnlyWhenChangedHere(unittest.TestCase):
+	"""Is Photoshop Images: ticked on GK it ticks on KGGK; unticked on KGGK it stays unticked."""
+
+	SINCE = "2026-12-16 12:11:47"
+
+	def _drop(self, data, local_modified, versions):
+		with patch.object(frappe.db, "get_value", return_value=local_modified), patch.object(
+			frappe, "get_all", return_value=versions
+		) as get_all:
+			k.drop_fields_not_changed_here(
+				frappe._dict(doctype="Item", name="I-1"), data, "kggk.example.com"
+			)
+		return get_all
+
+	def test_left_out_when_not_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1, "item_name": "I-1"}
+		get_all = self._drop(data, self.SINCE, versions=[])
+
+		self.assertEqual(data, {"item_name": "I-1"})
+		filters = get_all.call_args.kwargs["filters"]
+		# The save that was sent writes its own Version a moment later; it must not count.
+		self.assertEqual(
+			filters["creation"],
+			(">", k.add_to_date(self.SINCE, seconds=k.SENT_VERSION_WINDOW_SECONDS)),
+		)
+		self.assertEqual(filters["data"], ("like", '%"custom_is_photoshop_images"%'))
+
+	def test_sent_when_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+
+	def test_an_untick_here_is_sent_too(self):
+		data = {"custom_is_photoshop_images": 0}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 0})
+
+	def test_sent_when_kggk_has_not_received_any_version_yet(self):
+		data = {"custom_is_photoshop_images": 1}
+		get_all = self._drop(data, None, versions=[])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+		get_all.assert_not_called()
 
 
 class _Response(frappe._dict):
@@ -1669,12 +1775,30 @@ class TestReconciler(unittest.TestCase):
 
 	def test_drift_counts_only_plan_linked_records_and_limits_after_filtering(self):
 		"""Unlinked rows sort first here; limiting before the filter would starve I-3 forever."""
-		with patch.object(frappe.db, "sql", return_value=["I-1", "I-2", "I-3", "I-4"]) as sql, patch.object(
+		rows = [("I-1", "2026-01-01"), ("I-2", "2026-01-02"), ("I-3", "2026-01-03"), ("I-4", "2026-01-04")]
+		with patch.object(frappe.db, "sql", return_value=rows), patch.object(
 			k, "plan_linked", return_value={"I-3", "I-4"}
 		) as linked:
 			self.assertEqual(k._drifted("Item", "kggk.example.com", 1), ["I-3"])
-		self.assertNotIn("limit", sql.call_args.args[0].lower().split("order by")[1])
 		linked.assert_called_once_with("Item", ["I-1", "I-2", "I-3", "I-4"])
+
+	def test_drift_pages_past_unlinked_rows_and_stops_at_the_limit(self):
+		"""A full page of unlinked rows must not end the pass, and a pass that has its budget
+		must not read further pages."""
+		pages = [
+			[("U-1", "2026-01-01"), ("U-2", "2026-01-01")],
+			[("I-1", "2026-01-02"), ("U-3", "2026-01-02")],
+			[("I-2", "2026-01-03"), ("I-3", "2026-01-04")],
+			[("I-4", "2026-01-05")],
+		]
+		with patch.object(k, "DRIFT_PAGE_SIZE", 2), patch.object(
+			frappe.db, "sql", side_effect=pages
+		) as sql, patch.object(k, "plan_linked", side_effect=lambda dt, names: {n for n in names if n.startswith("I")}):
+			self.assertEqual(k._drifted("Item", "kggk.example.com", 2), ["I-1", "I-2"])
+		self.assertEqual(sql.call_count, 3)
+		# Each later page starts strictly after the last row of the one before.
+		second = sql.call_args_list[1].args[1]
+		self.assertEqual((second["after_modified"], second["after_name"]), ("2026-01-01", "U-2"))
 
 	def test_nothing_drifted_queues_nothing(self):
 		with patch.object(k, "setting", side_effect=lambda f, d=None: 1 if f == "auto_reconcile" else 200), patch.object(
@@ -4434,4 +4558,89 @@ class TestAnEditDuringAPushIsNotLost(unittest.TestCase):
 
 	def test_the_notice_is_by_modified_not_by_clock(self):
 		self.assertFalse(k._edited_since("Item", "I-1", None))
+
+
+class TestTheEditorTravelsWithThePush(unittest.TestCase):
+	"""KGGK credits the API user unless the request says who made the change here."""
+
+	EDITOR = {"user": "ramesh@example.com", "owner": "suresh@example.com"}
+	SENT = {k.EDITOR_USER_KEY: "ramesh@example.com", k.EDITOR_OWNER_KEY: "suresh@example.com"}
+
+	def setUp(self):
+		self.cfg = frappe._dict(to_site="https://t", headers={})
+
+	def test_the_editor_comes_from_the_record_not_the_worker_session(self):
+		"""The push runs in a worker as Administrator; the record knows who saved it."""
+		doc = frappe._dict(modified_by="ramesh@example.com", owner="suresh@example.com")
+		self.assertNotEqual(frappe.session.user, "ramesh@example.com")
+		self.assertEqual(k._editor_of(doc), self.EDITOR)
+
+	def test_nobody_to_name_sends_nothing_extra(self):
+		self.assertEqual(k._editor_values(None), {})
+		self.assertEqual(k._editor_values({"user": None, "owner": "x@example.com"}), {})
+		self.assertEqual(k._editor_values({"user": "r@example.com", "owner": None}), {k.EDITOR_USER_KEY: "r@example.com"})
+
+	def test_an_update_carries_the_editor(self):
+		with patch.object(k, "api_put", return_value=k.Response(status_code=200)) as put, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		):
+			k._send(self.cfg, "Item", "I-1", {"item_name": "Ring"}, lookup="I-1", editor=self.EDITOR)
+		sent = put.call_args.kwargs["json"]
+		self.assertEqual(sent["item_name"], "Ring")
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def test_a_create_carries_the_editor(self):
+		with patch.object(k, "api_post", return_value=k.Response(status_code=200, data={"data": {"name": "I-1"}})) as post, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		), patch.object(k, "lookup_by_identity", return_value=None):
+			k._send(self.cfg, "Item", "I-1", {"item_code": "I-1"}, editor=self.EDITOR)
+		sent = post.call_args.kwargs["json"]
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def _submitted(self, data, current, allowed):
+		refusal = k.Response(
+			status_code=417, data={"exc_type": "UpdateAfterSubmitError", "exception": "Cannot Update After Submit"}
+		)
+		with patch.object(k, "api_put", side_effect=[refusal, k.Response(status_code=200)]) as put, patch.object(
+			k, "get_target_submit_fields", return_value=allowed
+		), patch.object(k, "ensure_identity_fields", return_value=True), patch.object(
+			k, "api_get", return_value=k.Response(status_code=200, data={"data": dict(current, **k._identity_values("BOM", "B-1"))})
+		):
+			result = k._send(self.cfg, "BOM", "B-1", data, lookup="B-1", editor=self.EDITOR)
+		return result, put
+
+	def test_a_submitted_record_gets_the_editor_with_what_it_still_allows(self):
+		(response, action, target, blocked), put = self._submitted(
+			{"is_active": 1, "quantity": 5}, {"is_active": 0, "quantity": 1}, {"is_active"}
+		)
+		self.assertEqual(put.call_args.kwargs["json"], {"is_active": 1, **self.SENT})
+		self.assertEqual(blocked, ["quantity"])
+
+	def test_the_editor_is_never_a_change_or_a_refused_field(self):
+		"""Not a field: it must not turn an unchanged submitted record into a blocked one."""
+		(response, action, target, blocked), put = self._submitted({"quantity": 5}, {"quantity": 5}, set())
+		self.assertEqual(put.call_count, 1)
+		self.assertIn("unchanged", action)
+		self.assertEqual(blocked, [])
+
+	def test_push_item_and_push_bom_name_the_editor(self):
+		source = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(source.count("editor=_editor_of(doc)"), 2)
+
+	def test_the_follow_up_saves_name_the_editor_too(self):
+		"""Each is a save of its own on KGGK. Without the editor the API user would be the last to
+		touch the record - in Modified By and in the history - whenever it has an image."""
+		attachments = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(attachments.count("**_editor_values(_editor_of(doc))"), 2)
+		self.assertIn("**_editor_values(_editor_of_record(doctype, name))", inspect.getsource(k._apply_deferred_links))
+
+	def test_a_record_known_by_name_is_read_for_its_editor(self):
+		row = frappe._dict(user="ramesh@example.com", owner="suresh@example.com")
+		with patch.object(frappe.db, "get_value", return_value=row) as get_value:
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "I-1")), self.SENT)
+		self.assertEqual(get_value.call_args.args[:2], ("Item", "I-1"))
+
+	def test_a_record_gone_from_here_names_nobody(self):
+		with patch.object(frappe.db, "get_value", return_value=None):
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "GONE")), {})
 
