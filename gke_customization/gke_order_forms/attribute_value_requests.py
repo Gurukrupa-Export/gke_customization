@@ -442,6 +442,20 @@ def check_flag_dropdown_value_for_approval(item_attribute, attribute_value, pare
     frappe.throw(message + ". " + _("Reject this request or enter a different name."))
 
 
+def weight_required(size):
+    """Only a finding size needs its weight, and only to be approved: the Order fills the row's
+    finding weight from it. Diamond, sieve and gemstone weights are optional."""
+    return bool(size and size.get("metal_columns"))
+
+
+def clean_weight(weight):
+    """The weight to 3 decimals, or None when none was given."""
+    weight = frappe.utils.flt(weight, 3)
+    if weight < 0:
+        frappe.throw(_("The weight cannot be negative."))
+    return weight or None
+
+
 SIZE_FORMAT_MESSAGE = (
     "Enter the size as numbers with * between them and the unit at the end, "
     "e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH."
@@ -1042,7 +1056,7 @@ def validate_first_size(size, text, size_batch_abbreviation, metal_input, weight
     """The first size asked for with a new shape or sub-category.
 
     An existing size is linked as it is; a new one needs its Batch Abbreviation. Finding sizes
-    also need the row's metal and the weight, as in a Finding Size request.
+    also need the row's metal; the weight is optional, as in a Finding Size request.
     """
     canonical = canonical_size(text)
     if not canonical:
@@ -1061,11 +1075,9 @@ def validate_first_size(size, text, size_batch_abbreviation, metal_input, weight
 
     metal = get_metal(size, metal_input)
     if metal:
-        weight = frappe.utils.flt(weight, 3)
-        if weight <= 0:
-            frappe.throw(_("Enter the weight of this size for the selected metal."))
         values.update(metal)
-        values["weight"] = weight
+        # Optional here; the approver enters it if it is left empty.
+        values["weight"] = clean_weight(weight)
     return values
 
 
@@ -1160,10 +1172,8 @@ def validate_size_request(
         **metal,
     }
     if metal:
-        weight = frappe.utils.flt(weight, 3)
-        if weight <= 0:
-            frappe.throw(_("Enter the weight of this size for the selected metal."))
-        values["weight"] = weight
+        # Optional here; the approver enters it if it is left empty.
+        values["weight"] = clean_weight(weight)
 
     if attribute_value:
         if not frappe.db.exists("Attribute Value", attribute_value):
@@ -1430,12 +1440,16 @@ def get_approval_preview(request):
                 frappe.bold(value),
                 frappe.bold(value.upper().replace(" MM", "").strip()),
             )
+    if weight_required(size) and not doc.weight:
+        warning = _("Weight not given by the requester. Enter it to approve.")
     return {
         "summary": summary,
         "warning": warning,
         "is_new_size": 1 if doc.new_size and not created_since else 0,
         "needs_list_abbreviation": 0 if (size or in_list) else 1,
-        "needs_weight": 1 if size and size["has_weight"] else 0,
+        # The approver enters a weight for finding sizes only.
+        "needs_weight": 1 if weight_required(size) else 0,
+        "weight_required": 1 if weight_required(size) else 0,
         "batch_abbreviation": doc.batch_abbreviation,
         "item_attribute_abbreviation": doc.item_attribute_abbreviation,
         "weight": doc.weight,
@@ -1489,8 +1503,11 @@ def get_new_value_approval_preview(doc):
             "size_label": size_label,
             "size_is_new": 0 if existing_size else 1,
             "size_batch_abbreviation": doc.size_batch_abbreviation,
-            "needs_weight": 1 if size["has_weight"] else 0,
+            "needs_weight": 1 if weight_required(size) else 0,
+            "weight_required": 1 if weight_required(size) else 0,
         }
+        if weight_required(size) and not doc.weight:
+            warning = _("Weight not given by the requester. Enter it to approve.")
     return {
         "summary": summary,
         "warning": warning,
@@ -1555,7 +1572,7 @@ def get_sieve_approval_preview(doc):
         "is_new_size": is_new,
         "is_new_sieve": is_new,
         "needs_list_abbreviation": 0,
-        "needs_weight": is_new,
+        "needs_weight": 0,
         "batch_abbreviation": doc.batch_abbreviation,
         "item_attribute_abbreviation": doc.item_attribute_abbreviation,
         "weight": doc.weight,
@@ -1756,9 +1773,14 @@ def approve_size(doc, size, batch_abbreviation, weight):
             )
         )
 
-    weight = frappe.utils.flt(weight if weight not in (None, "") else doc.weight, 3)
-    if size["has_weight"] and weight <= 0:
-        frappe.throw(_("Enter the weight for this size."))
+    # Only finding sizes take a weight; diamond sizes are approved without one.
+    weight = (
+        clean_weight(weight if weight not in (None, "") else doc.weight)
+        if weight_required(size)
+        else None
+    )
+    if weight_required(size) and not weight:
+        frappe.throw(_("Enter the weight of this size for the selected metal."))
     metal = get_request_metal(doc, size)
 
     if doc.new_size:
@@ -1812,7 +1834,7 @@ def approve_size(doc, size, batch_abbreviation, weight):
 
     mark_as_size(size, attribute_value)
     link_size_to_parent(size, parent, attribute_value, weight, metal)
-    if size["table"] == "diamond_sieve_size" and parent != ROUND_SHAPE:
+    if weight and size["table"] == "diamond_sieve_size" and parent != ROUND_SHAPE:
         set_fancy_diamond_weight(attribute_value, parent, weight)
     if size["has_weight"]:
         doc.weight = weight
@@ -1833,9 +1855,8 @@ def approve_sieve(doc, batch_abbreviation, weight, diameter, sieve_size_range):
 
     attribute_value = frappe.db.get_value("Attribute Value", name, "name")
     if not attribute_value:
-        weight = frappe.utils.flt(weight if weight not in (None, "") else doc.weight, 3)
-        if weight <= 0:
-            frappe.throw(_("Enter the weight per piece in cts for this sieve size."))
+        # The weight per piece is not asked for at approval.
+        weight = None
         details = check_new_sieve(
             name,
             diameter if diameter not in (None, "") else doc.diameter,
@@ -1936,7 +1957,7 @@ def link_size_to_parent(size, parent, attribute_value, weight, metal=None):
     if size["table"] == "diamond_sieve_size" and parent == ROUND_SHAPE:
         # The Order reads Round sizes from size_in_mm; fill both like the existing rows.
         row[ROUND_COLUMN] = attribute_value
-    if size["has_weight"]:
+    if size["has_weight"] and weight:
         row["weight"] = weight
 
     parent_doc = frappe.get_doc("Attribute Value", parent)
