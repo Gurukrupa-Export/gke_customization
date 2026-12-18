@@ -326,3 +326,328 @@ class TestFindingMetal(unittest.TestCase):
         self.assertEqual(avr.get_request_metal(old, size), {})
         new = frappe._dict(self.metal)
         self.assertEqual(avr.get_request_metal(new, size), self.metal)
+
+
+class TestNewListValue(unittest.TestCase):
+    """New values for Stone Shape, Diamond Quality, Diamond Grade, Sub Setting Type, Cut or Cab
+    and Gemstone Quality are created on approval; other list fields take existing values only."""
+
+    NEW_NAME = "Zz Avr Unit Test Shape"
+
+    def setUp(self):
+        if frappe.db.exists("Attribute Value", self.NEW_NAME):
+            self.skipTest("The test name exists on this site.")
+        self.shape = frappe.db.get_value(
+            "Item Attribute Value",
+            {"parent": "Stone Shape", "abbr": ("!=", "")},
+            ["attribute_value", "abbr"],
+            as_dict=True,
+        )
+        if not self.shape:
+            self.skipTest("No Stone Shape with an abbreviation on this site.")
+
+    def tearDown(self):
+        frappe.clear_messages()
+
+    def test_new_values_offered_only_for_the_allowed_attributes(self):
+        diamond = {f["fieldname"]: f for f in avr.get_request_fields("diamond_detail")}
+        for fieldname in (
+            "stone_shape",
+            "quality",
+            "diamond_grade",
+            "sub_setting_type",
+        ):
+            self.assertEqual(diamond[fieldname]["allows_new"], 1, fieldname)
+        self.assertEqual(diamond["diamond_type"]["allows_new"], 0)
+        gemstone = {
+            f["fieldname"]: f for f in avr.get_request_fields("gemstone_detail")
+        }
+        self.assertEqual(gemstone["cut_or_cab"]["allows_new"], 1)
+        self.assertEqual(gemstone["gemstone_quality"]["allows_new"], 1)
+        self.assertEqual(gemstone["gemstone_type"]["allows_new"], 1)
+        finding = {f["fieldname"]: f for f in avr.get_request_fields("finding_detail")}
+        self.assertEqual(finding["finding_type"]["allows_new"], 1)
+        for fieldname in ("metal_type", "metal_colour", "finding_category"):
+            self.assertFalse(finding[fieldname].get("allows_new"), fieldname)
+        for f in avr.get_request_fields("metal_detail"):
+            self.assertFalse(f.get("allows_new"), f["fieldname"])
+
+    def test_unknown_value_is_previewed_as_new(self):
+        result = avr.preview_request(
+            "gemstone_detail", "stone_shape", "  Zz Avr  Unit Test Shape "
+        )
+        self.assertEqual(result.get("case"), "new_value", result)
+        self.assertEqual(result["new_size"], self.NEW_NAME)
+        self.assertEqual(result["needs_abbreviation"], 1)
+
+    def test_unknown_value_blocked_where_only_it_can_add(self):
+        result = avr.preview_request("diamond_detail", "diamond_type", self.NEW_NAME)
+        self.assertTrue(result.get("blocked"))
+        self.assertIn("contact IT", result["message"])
+
+    def test_other_spelling_finds_the_existing_value(self):
+        name = self.shape.attribute_value
+        self.assertEqual(avr.find_attribute_value(f"  {name.upper()} "), name)
+        self.assertEqual(avr.find_attribute_value(name.replace(" ", "")), name)
+
+    def test_existing_value_cannot_be_requested_as_new(self):
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_new_value_request(
+                "Stone Shape", self.shape.attribute_value.lower(), "ZZQX"
+            )
+        self.assertIn("already exists", str(e.exception))
+
+    def test_new_value_needs_a_free_abbreviation(self):
+        with self.assertRaises(frappe.ValidationError):
+            avr.validate_new_value_request("Stone Shape", self.NEW_NAME, "")
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_new_value_request(
+                "Stone Shape", self.NEW_NAME, self.shape.abbr
+            )
+        self.assertIn("already used", str(e.exception))
+
+    def test_new_value_request_values(self):
+        values = avr.validate_list_request(
+            "Stone Shape", None, "ZZQX", self.NEW_NAME, batch_abbreviation="zzqb"
+        )
+        self.assertEqual(values["new_size"], self.NEW_NAME)
+        self.assertEqual(values["batch_abbreviation"], "ZZQB")
+        self.assertEqual(values["item_attribute_abbreviation"], "ZZQX")
+        self.assertNotIn("attribute_value", values)
+
+    def test_created_value_gets_its_flag(self):
+        created = unittest.mock.MagicMock()
+        created.name = self.NEW_NAME
+        with patch.object(avr.frappe, "get_doc", return_value=created) as get_doc:
+            avr.create_list_value("Stone Shape", self.NEW_NAME, "ZZQX")
+            avr.create_list_value("Cut or Cab", self.NEW_NAME, "ZZQX")
+        shape, cut = (c.args[0] for c in get_doc.call_args_list)
+        self.assertEqual(shape["is_stone_shape"], 1)
+        self.assertEqual(set(shape), {"doctype", "attribute_value", "is_stone_shape"})
+        self.assertEqual(set(cut), {"doctype", "attribute_value"})
+
+    def test_approver_is_told_a_new_shape_has_no_sizes(self):
+        doc = frappe._dict(
+            new_size=self.NEW_NAME,
+            item_attribute="Stone Shape",
+            item_attribute_abbreviation="ZZQX",
+            order_table="Diamond Detail",
+            order_field="stone_shape",
+        )
+        preview = avr.get_new_value_approval_preview(doc)
+        self.assertEqual(preview["is_new_value"], 1)
+        self.assertEqual(preview["needs_list_abbreviation"], 1)
+        self.assertEqual(preview["needs_batch"], 1)
+        self.assertIn("no sizes yet", preview["warning"])
+        self.assertIn("Size In MM", preview["warning"])
+        doc.update(item_attribute="Diamond Quality", order_field="quality")
+        preview = avr.get_new_value_approval_preview(doc)
+        self.assertIsNone(preview["warning"])
+        self.assertEqual(preview["needs_batch"], 0)
+
+    def test_approver_sees_the_first_size(self):
+        doc = frappe._dict(
+            new_size=self.NEW_NAME,
+            item_attribute="Stone Shape",
+            order_table="Diamond Detail",
+            order_field="stone_shape",
+            size="9.99*8.88 MM",
+            size_batch_abbreviation="III0HHH",
+        )
+        preview = avr.get_new_value_approval_preview(doc)
+        self.assertIsNone(preview["warning"])
+        self.assertEqual(preview["has_size"], 1)
+        self.assertEqual(preview["size_is_new"], 1)
+        self.assertEqual(preview["needs_weight"], 1)
+        self.assertIn("Then create", preview["summary"])
+
+
+class TestNewParentAndFirstSize(unittest.TestCase):
+    """New Gemstone Type and Finding Sub-Category, and a first size asked for with a new shape or
+    sub-category (the client's test cases FIND, DIA, GEM, E2E-01..03)."""
+
+    NEW_NAME = "Zz Avr Unit Test Sub"
+
+    def setUp(self):
+        if frappe.db.exists("Attribute Value", self.NEW_NAME):
+            self.skipTest("The test name exists on this site.")
+        self.sub = frappe.db.get_value(
+            "Attribute Value",
+            {"is_finding_type": 1, "parent_attribute_value": ("is", "set")},
+            ["name", "parent_attribute_value"],
+            as_dict=True,
+        )
+        if not self.sub:
+            self.skipTest("No Finding Sub-Category with a category on this site.")
+        self.other_category = frappe.db.get_value(
+            "Attribute Value",
+            {"is_finding_category": 1, "name": ("!=", self.sub.parent_attribute_value)},
+        )
+
+    def tearDown(self):
+        frappe.clear_messages()
+
+    def preview(self, typed, category):
+        return avr.preview_request(
+            "finding_detail", "finding_type", typed, parent_attribute_value=category
+        )
+
+    def test_first_size_fields(self):
+        self.assertEqual(
+            avr.get_first_size("diamond_detail", "stone_shape")[0], "size_in_mm"
+        )
+        self.assertEqual(
+            avr.get_first_size("gemstone_detail", "stone_shape")[0], "gemstone_size"
+        )
+        self.assertEqual(
+            avr.get_first_size("finding_detail", "finding_type")[0], "finding_size"
+        )
+        self.assertEqual(
+            avr.get_first_size("gemstone_detail", "gemstone_type"), (None, None)
+        )
+        finding = {f["fieldname"]: f for f in avr.get_request_fields("finding_detail")}
+        self.assertEqual(finding["finding_type"]["parent_field"], "finding_category")
+        self.assertEqual(
+            finding["finding_type"]["first_size"]["metal_fields"],
+            ["metal_type", "metal_touch", "metal_colour"],
+        )
+
+    def test_sub_category_needs_the_row_category(self):
+        result = self.preview(self.NEW_NAME, None)
+        self.assertTrue(result.get("blocked"))
+        self.assertIn("Finding Category", result["message"])
+
+    def test_new_sub_category_is_created_under_the_row_category(self):
+        result = self.preview(self.NEW_NAME, self.sub.parent_attribute_value)
+        self.assertEqual(result.get("case"), "new_value", result)
+        self.assertEqual(
+            result["parent_attribute_value"], self.sub.parent_attribute_value
+        )
+        self.assertEqual(result["needs_batch"], 1)
+
+    def test_existing_sub_category(self):
+        result = self.preview(self.sub.name, self.sub.parent_attribute_value)
+        self.assertIn("already available", result["message"])
+        if self.other_category:
+            result = self.preview(self.sub.name, self.other_category)
+            self.assertIn("already exists under", result["message"])
+
+    def test_existing_gemstone_type(self):
+        gem_type = frappe.db.get_value("Attribute Value", {"is_gemstone_type": 1})
+        result = avr.preview_request("gemstone_detail", "gemstone_type", gem_type)
+        self.assertIn("already available", result["message"])
+        not_type = frappe.db.get_value(
+            "Attribute Value", {"is_gemstone_type": 0, "is_stone_shape": 1}
+        )
+        result = avr.preview_request("gemstone_detail", "gemstone_type", not_type)
+        self.assertIn("not set up as a", result["message"])
+
+    def test_new_value_needs_batch_abbreviation(self):
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_new_value_request("Gemstone Type", self.NEW_NAME, "ZZQX")
+        self.assertIn("Batch Abbreviation", str(e.exception))
+
+    def test_first_size_checks(self):
+        size = avr.SIZE_FIELDS[("diamond_detail", "size_in_mm")]
+        with self.assertRaises(frappe.ValidationError):
+            avr.validate_first_size(size, "big", "X", None, None)
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_first_size(size, "9.99*8.88 mm", "", None, None)
+        self.assertIn("Size Batch Abbreviation", str(e.exception))
+        values = avr.validate_first_size(size, "9.99*8.88 mm", "iii0hhh", None, None)
+        self.assertEqual(values["size"], "9.99*8.88 MM")
+        self.assertEqual(values["size_batch_abbreviation"], "III0HHH")
+
+        existing = frappe.db.get_value("Attribute Value", {"is_finding_size": 1})
+        finding = avr.SIZE_FIELDS[("finding_detail", "finding_size")]
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_first_size(finding, existing, None, {}, None)
+        self.assertIn("Metal", str(e.exception))
+        metal = {"metal_type": "Gold", "metal_touch": "22KT", "metal_colour": "Yellow"}
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.validate_first_size(finding, existing, None, metal, 0)
+        self.assertIn("weight", str(e.exception))
+        values = avr.validate_first_size(finding, existing, None, metal, 0.5)
+        self.assertIsNone(values["size_batch_abbreviation"])
+        self.assertEqual(values["metal_touch"], "22KT")
+        self.assertEqual(values["weight"], 0.5)
+
+    def test_created_sub_category_gets_parent_and_batch(self):
+        created = unittest.mock.MagicMock()
+        created.name = self.NEW_NAME
+        with patch.object(avr.frappe, "get_doc", return_value=created) as get_doc:
+            avr.create_list_value(
+                "Finding Sub-Category", self.NEW_NAME, "ZZQX", "ZZQB", "Chains"
+            )
+            avr.create_list_value(
+                "Stone Shape", self.NEW_NAME, "ZZQX", "ZZQB", "Chains"
+            )
+        sub, shape = (c.args[0] for c in get_doc.call_args_list)
+        self.assertEqual(sub["is_finding_type"], 1)
+        self.assertEqual(sub["parent_attribute_value"], "Chains")
+        self.assertEqual(sub["custom_batch_abbreviation"], "ZZQB")
+        self.assertNotIn("parent_attribute_value", shape)
+
+    def test_create_request_receives_the_first_size(self):
+        # Through the whitelisted method itself, so the size argument reaches the checks.
+        with self.assertRaises(frappe.ValidationError) as e:
+            frappe.call(
+                avr.create_request,
+                order_table="gemstone_detail",
+                fieldname="gemstone_type",
+                new_size=self.NEW_NAME,
+                item_attribute_abbreviation="ZZQX",
+                batch_abbreviation="ZZQB",
+                size="1.00 MM",
+            )
+        self.assertIn("cannot be requested", str(e.exception))
+
+    def test_fields_that_take_only_new_values(self):
+        gem = {f["fieldname"]: f for f in avr.get_request_fields("gemstone_detail")}
+        self.assertEqual(gem["gemstone_type"]["only_new"], 1)
+        self.assertEqual(gem["stone_shape"]["only_new"], 0)
+        finding = {f["fieldname"]: f for f in avr.get_request_fields("finding_detail")}
+        self.assertEqual(finding["finding_type"]["only_new"], 1)
+
+    def approve_as(self, item_attribute, new_value, parent=None):
+        doc = frappe._dict(
+            item_attribute=item_attribute,
+            new_size=self.NEW_NAME,
+            parent_attribute_value=parent,
+            item_attribute_abbreviation="ZZQX",
+            batch_abbreviation="ZZQB",
+        )
+        avr.approve_list_value(doc, "ZZQX", new_value=new_value)
+
+    def test_approval_refuses_a_value_the_dropdown_would_not_show(self):
+        # The approver corrects the name to an existing value that is not set up for the field.
+        not_type = frappe.db.get_value(
+            "Attribute Value", {"is_gemstone_type": 0, "is_stone_shape": 1}
+        )
+        with self.assertRaises(frappe.ValidationError) as e:
+            self.approve_as("Gemstone Type", not_type.lower())
+        self.assertIn("not set up as a", str(e.exception))
+        self.assertFalse(
+            frappe.db.exists(
+                "Item Attribute Value",
+                {"parent": "Gemstone Type", "attribute_value": not_type},
+            )
+        )
+        if self.other_category:
+            with self.assertRaises(frappe.ValidationError) as e:
+                self.approve_as(
+                    "Finding Sub-Category", self.sub.name, self.other_category
+                )
+            self.assertIn("under", str(e.exception))
+
+    def test_approval_accepts_a_value_the_dropdown_shows(self):
+        self.assertIsNone(
+            avr.check_flag_dropdown_value_for_approval(
+                "Finding Sub-Category", self.sub.name, self.sub.parent_attribute_value
+            )
+        )
+
+    def test_typed_name_is_escaped_in_the_summary(self):
+        summary = avr.new_value_summary("Stone Shape", "<img src=x>")
+        self.assertNotIn("<img", summary)
+        self.assertIn("&lt;img", summary)
