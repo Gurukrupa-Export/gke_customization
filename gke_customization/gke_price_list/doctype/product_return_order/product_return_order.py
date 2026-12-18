@@ -397,7 +397,7 @@ class ProductReturnOrder(Document):
             serial.status = "Delivered"
             serial.custom_manufacturer = "Labh"
             serial.custom_sales_type = "Repair"
-            serial.custom_order_type = "Repair"
+            serial.custom_order_type = self.return_type
             serial.custom_gross_wt = self.gross_weight or 0
             compose_series = self.genrate_serial_no(self.new_bom)
             kggk = self.get_kggk_serial_target()

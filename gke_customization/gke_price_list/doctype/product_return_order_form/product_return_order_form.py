@@ -1274,12 +1274,8 @@ class ProductReturnOrderForm(Document):
 			elif item_row.jewelex_tag and not item_row.is_sale:
 				jewelex_data = self.get_data_from_jwelex(item_row.jewelex_tag,jewelex_company,0)
 			elif item_row.serial_no:
-				bom_name = frappe.db.get_value("Serial No", item_row.serial_no, "custom_bom_no")
-				if not bom_name:
-					frappe.throw(f"BOM not found against Serial No {frappe.bold(item_row.serial_no)}")
-				# bom = frappe.get_doc("BOM", bom_name)
-			# else:
-				bom = frappe.get_doc("BOM", item_row.bom)
+				if item_row.bom:
+					bom = frappe.get_doc("BOM", item_row.bom)
 
 			product_order = frappe.new_doc("Product Return Order")
 			product_order.customer = self.customer
@@ -1409,7 +1405,7 @@ class ProductReturnOrderForm(Document):
 				product_order.total_diamond_pcs = sum(
 					(d.get("Pcs") or 0) for d in materials.get("diamond_details", [])
 				)
-			else:
+			elif bom:
 				product_order.total_finding_pcs = bom.finding_pcs
 				product_order.total_finding_pcs = 1
 				product_order.total_gemstone_pcs = bom.total_gemstone_pcs
@@ -1431,8 +1427,7 @@ class ProductReturnOrderForm(Document):
 				if not item_row.qty:
 					frappe.throw(f"Quantity is mandatory for item {frappe.bold(item_row.item_code)}")
 
-				# A demo customer's pieces are returned at 0 (see demo_customer.py).
-				if not item_row.rate and not is_demo_customer(self.customer):
+				if not item_row.rate:
 					frappe.throw(f"Rate is mandatory for item {frappe.bold(item_row.item_code)}")
 
 				sales_invoice_item = frappe.db.get_value("Sales Invoice Item", item_row.sales_invoice_item, ["warehouse"], as_dict=1)
@@ -1442,7 +1437,7 @@ class ProductReturnOrderForm(Document):
 					frappe.throw(f"Ware house not found for item {frappe.bold(item_row.item_code)}")
 
 				serial_no_doc = frappe.get_doc("Serial No", item_row.get("serial_no"))
-				bom_doc = frappe.get_doc("BOM", item_row.get("bom"))
+				bom_doc = frappe.get_doc("BOM", item_row.get("bom")) if item_row.get("bom") else None
 
 				if not serial_no_doc:
 					frappe.throw(f"Serial No not found for item {frappe.bold(item_row.item_code)}")
