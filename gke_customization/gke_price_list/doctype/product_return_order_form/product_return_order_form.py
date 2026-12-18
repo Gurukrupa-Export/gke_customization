@@ -1419,6 +1419,8 @@ class ProductReturnOrderForm(Document):
 				continue
 			if item_row.kggk_serial_no:
 				continue
+			if item_row.custom_is_other_company_manufacture:
+				continue
 
 			if not item_row.is_jewelex_tag and not item_row.jewelex_tag:
 				if not item_row.sales_invoice_item or not item_row.sales_invoice:
