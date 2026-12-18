@@ -1088,7 +1088,7 @@ function avr_hide_option_if_matches(control) {
 }
 
 // The filled-in popup: say what the request will do, let the user confirm.
-function avr_open_confirm(frm, table, row, fieldname, typed) {
+function avr_open_confirm(frm, table, row, fieldname, typed, remarks) {
 	avr_load_field_map().then(() => {
 		const field = avr_get_field(table, fieldname);
 		if (!field) return;
@@ -1116,13 +1116,13 @@ function avr_open_confirm(frm, table, row, fieldname, typed) {
 					});
 					return;
 				}
-				avr_show_confirm(frm, table, row, field, preview);
+				avr_show_confirm(frm, table, row, field, preview, remarks);
 			},
 		});
 	});
 }
 
-function avr_show_confirm(frm, table, row, field, preview) {
+function avr_show_confirm(frm, table, row, field, preview, remarks) {
 	const is_new_sieve = preview.case === "new_sieve";
 	const is_new_size = preview.case === "new_size" || is_new_sieve;
 	const is_new_value = preview.case === "new_value";
@@ -1198,6 +1198,7 @@ function avr_show_confirm(frm, table, row, field, preview) {
 				fieldname: "remarks",
 				fieldtype: "Small Text",
 				label: __("Remarks"),
+				default: remarks || "",
 			},
 		],
 		primary_action_label: __("Confirm"),
@@ -1460,7 +1461,8 @@ function avr_show_dialog(frm, table, row, fields) {
 							? __("The name of the new {0}. Check the spelling.", [f.item_attribute])
 							: __("e.g. 6.30*4.30 MM, 1.65 MM or 18.00 INCH; a sieve size like +11-11.5")
 					);
-					dialog.set_value("size_choice", "Existing");
+					// Gemstone Type and Finding Sub-Category: only a new value can be requested.
+					dialog.set_value("size_choice", f.only_new ? "New" : "Existing");
 					dialog.set_value("attribute_value", "");
 					Object.keys(AVR_METAL_LABELS).forEach((fieldname) =>
 						dialog.set_value(fieldname, has_metal() ? row[fieldname] || "" : "")
@@ -1525,7 +1527,7 @@ function avr_show_dialog(frm, table, row, fields) {
 			if (f.allows_new && is_new()) {
 				// A new list value: the popup asks for its abbreviations and first size.
 				dialog.hide();
-				avr_open_confirm(frm, table, row, f.fieldname, values.new_size);
+				avr_open_confirm(frm, table, row, f.fieldname, values.new_size, values.remarks);
 				return;
 			}
 			if (f.is_size && !values.parent_attribute_value) {

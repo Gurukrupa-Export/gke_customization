@@ -29,6 +29,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.utils import escape_html
 
 STATUS_PENDING = "Pending"
 
@@ -180,6 +181,8 @@ def get_request_fields(order_table):
             "is_size": 0,
             "allows_new": 1 if item_attribute in NEW_VALUE_FLAGS else 0,
             "needs_batch": 1 if item_attribute in NEW_VALUE_BATCH else 0,
+            # Only a new value can be requested: existing ones are set up by IT.
+            "only_new": 1 if item_attribute in FLAG_DROPDOWNS else 0,
         }
         parent = FLAG_DROPDOWNS.get(item_attribute)
         if parent:
@@ -355,6 +358,8 @@ def preview_new_value(item_attribute, typed_value, parent=None):
 
 
 def new_value_summary(item_attribute, name, parent=None):
+    # The name is typed by the requester and shown as HTML to the approver.
+    name = escape_html(name)
     if parent:
         return _("Create {0} as a new {1} under {2} and add it to the list").format(
             frappe.bold(name), frappe.bold(item_attribute), frappe.bold(parent)
@@ -411,6 +416,30 @@ def check_flag_dropdown_value(item_attribute, attribute_value, parent):
             "{0} is already available in {1}. Refresh the Order form and pick it."
         ).format(frappe.bold(attribute_value), frappe.bold(item_attribute))
     )
+
+
+def check_flag_dropdown_value_for_approval(item_attribute, attribute_value, parent):
+    """Approving links an existing value only if its dropdown would show it: the checkbox is
+    ticked and, for a Finding Sub-Category, it sits under the row's category."""
+    values = frappe.db.get_value(
+        "Attribute Value",
+        attribute_value,
+        [NEW_VALUE_FLAGS[item_attribute], "parent_attribute_value"],
+        as_dict=True,
+    )
+    wrong_parent = parent and values.parent_attribute_value != parent
+    if values[NEW_VALUE_FLAGS[item_attribute]] and not wrong_parent:
+        return
+    message = _("{0} already exists but is not set up as a {1}").format(
+        frappe.bold(attribute_value), frappe.bold(item_attribute)
+    )
+    if wrong_parent:
+        message = _("{0} already exists but is not a {1} under {2}").format(
+            frappe.bold(attribute_value),
+            frappe.bold(item_attribute),
+            frappe.bold(parent),
+        )
+    frappe.throw(message + ". " + _("Reject this request or enter a different name."))
 
 
 SIZE_FORMAT_MESSAGE = (
@@ -1438,7 +1467,7 @@ def get_new_value_approval_preview(doc):
         if size and not doc.size:
             warning = _(
                 "{0} has no sizes yet. Request its sizes from the {1} field."
-            ).format(frappe.bold(doc.new_size), frappe.bold(size_label))
+            ).format(frappe.bold(escape_html(doc.new_size)), frappe.bold(size_label))
 
     first_size = {}
     if size and doc.size:
@@ -1612,6 +1641,10 @@ def approve_list_value(
         doc.new_size = name
         existing = find_attribute_value(name)
         if existing:
+            if doc.item_attribute in FLAG_DROPDOWNS:
+                check_flag_dropdown_value_for_approval(
+                    doc.item_attribute, existing, doc.parent_attribute_value
+                )
             doc.attribute_value = existing
         else:
             if doc.item_attribute in NEW_VALUE_BATCH:

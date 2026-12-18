@@ -601,3 +601,53 @@ class TestNewParentAndFirstSize(unittest.TestCase):
                 size="1.00 MM",
             )
         self.assertIn("cannot be requested", str(e.exception))
+
+    def test_fields_that_take_only_new_values(self):
+        gem = {f["fieldname"]: f for f in avr.get_request_fields("gemstone_detail")}
+        self.assertEqual(gem["gemstone_type"]["only_new"], 1)
+        self.assertEqual(gem["stone_shape"]["only_new"], 0)
+        finding = {f["fieldname"]: f for f in avr.get_request_fields("finding_detail")}
+        self.assertEqual(finding["finding_type"]["only_new"], 1)
+
+    def approve_as(self, item_attribute, new_value, parent=None):
+        doc = frappe._dict(
+            item_attribute=item_attribute,
+            new_size=self.NEW_NAME,
+            parent_attribute_value=parent,
+            item_attribute_abbreviation="ZZQX",
+            batch_abbreviation="ZZQB",
+        )
+        avr.approve_list_value(doc, "ZZQX", new_value=new_value)
+
+    def test_approval_refuses_a_value_the_dropdown_would_not_show(self):
+        # The approver corrects the name to an existing value that is not set up for the field.
+        not_type = frappe.db.get_value(
+            "Attribute Value", {"is_gemstone_type": 0, "is_stone_shape": 1}
+        )
+        with self.assertRaises(frappe.ValidationError) as e:
+            self.approve_as("Gemstone Type", not_type.lower())
+        self.assertIn("not set up as a", str(e.exception))
+        self.assertFalse(
+            frappe.db.exists(
+                "Item Attribute Value",
+                {"parent": "Gemstone Type", "attribute_value": not_type},
+            )
+        )
+        if self.other_category:
+            with self.assertRaises(frappe.ValidationError) as e:
+                self.approve_as(
+                    "Finding Sub-Category", self.sub.name, self.other_category
+                )
+            self.assertIn("under", str(e.exception))
+
+    def test_approval_accepts_a_value_the_dropdown_shows(self):
+        self.assertIsNone(
+            avr.check_flag_dropdown_value_for_approval(
+                "Finding Sub-Category", self.sub.name, self.sub.parent_attribute_value
+            )
+        )
+
+    def test_typed_name_is_escaped_in_the_summary(self):
+        summary = avr.new_value_summary("Stone Shape", "<img src=x>")
+        self.assertNotIn("<img", summary)
+        self.assertIn("&lt;img", summary)
