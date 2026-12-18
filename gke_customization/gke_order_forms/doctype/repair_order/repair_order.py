@@ -464,6 +464,8 @@ def set_value_in_cad_child_table(order_form_doc,self,sketch_item_code):
 	order_details.item_type = set_item_type(self)
 	order_details.is_repairing = 1
 	order_details.tag__design_id = self.item
+	order_details.product_type = self.product_type
+	order_details.repair_type = self.repair_type
 	if self.mod_reason == "Category Change":
 		order_details.tag_no = ""
 		order_details.bom = ""
@@ -732,12 +734,12 @@ def make_quotation(source_name, target_doc=None):
 		"po_no": snd_order.get("po_no"),
 		"custom_repair_type": snd_order.get("repair_type"),
 		"custom_product_type": snd_order.get("product_type"),
-		"custom_serial_id_bom": snd_order.get("bom"),
+		"custom_serial_id_bom": snd_order.get("product_bom"),
 		"custom_bom_weight": snd_order.get("bom_weight"),
 		"custom_customer_weight": snd_order.get("customer_weight"),
 		"custom_required_design":snd_order.get("required_design"),
 		"custom_new_item_code":snd_order.get("new_item_code"),
-		"custom_new_bom":snd_order.get("new_bom"),
+		"copy_bom":snd_order.get("new_bom"),
 		"custom_mod_reason":snd_order.get("mod_reason"),
 
 	})
@@ -792,6 +794,8 @@ def create_bom(self,item_variant):
 		bom_doc = frappe.get_doc("BOM",self.bom)
 	new_bom_doc = frappe.new_doc("BOM")
 	new_bom_doc = bom_doc
+	new_bom_doc.custom_kggk_source_name = ''
+	new_bom_doc.custom_kggk_source_doctype = ''
 	new_bom_doc.docstatus = 0
 	new_bom_doc.name = ''
 	new_bom_doc.is_active = 1

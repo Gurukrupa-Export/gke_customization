@@ -31,7 +31,17 @@ frappe.ui.form.on('Order Form', {
 	setup(frm, cdt, cdn) {
 		var parent_fields = [
 			['diamond_quality', 'Diamond Quality']];
-		set_filters_on_parent_table_fields(frm, parent_fields);
+		
+		frm.set_query('diamond_quality', function (doc) {
+			let filters = { 'item_attribute': 'Diamond Quality', 'customer_code': doc.customer_code };
+			if (doc.sales_type == 'Outright') {
+				filters.name = ['!=', 'Customer Diamond Quality'];
+			}
+			return {
+				query: 'jewellery_erpnext.query.item_attribute_query',
+				filters: filters
+			};
+		});
 
 		var fields = [
 			['design_type', 'Design Type'],
@@ -123,7 +133,8 @@ frappe.ui.form.on('Order Form', {
 		frm.set_query('diamond_quality','order_details', function (doc) {
 			return {
 				query: 'jewellery_erpnext.query.item_attribute_query',
-				filters: { 'item_attribute': "Diamond Quality", "customer_code": doc.customer_code }
+				filters: Object.assign({ 'item_attribute': "Diamond Quality", "customer_code": doc.customer_code },
+						doc.sales_type == 'Outright' ? { 'exclude_value': 'Customer Diamond Quality' } : {})
 			};
 		});
 		frm.set_query('metal_touch','order_details', function (doc) {
@@ -170,7 +181,8 @@ frappe.ui.form.on('Order Form', {
 		frm.set_query('diamond_quality','order_details', function (doc) {
 			return {
 				query: 'jewellery_erpnext.query.item_attribute_query',
-				filters: { 'item_attribute': "Diamond Quality", "customer_code": doc.customer_code }
+				filters: Object.assign({ 'item_attribute': "Diamond Quality", "customer_code": doc.customer_code },
+						doc.sales_type == 'Outright' ? { 'exclude_value': 'Customer Diamond Quality' } : {})
 			};
 		});
 		frm.set_query('metal_touch','order_details', function (doc) {
@@ -210,6 +222,11 @@ frappe.ui.form.on('Order Form', {
 		// 		return { visible: 1 };
 		// 	};
 		// }
+	},
+	sales_type(frm) {
+		if (frm.doc.sales_type == 'Outright' && frm.doc.diamond_quality == 'Customer Diamond Quality') {
+			frm.set_value('diamond_quality', '');
+		}
 	},
 	refresh(frm){
 		frm.add_custom_button(__("Get Customer Order Form"), function(){
@@ -1419,13 +1436,18 @@ function set_filters_on_child_table_fields(frm, fields) {
 function set_filters_on_parent_table_fields(frm, fields) {
 	fields.map(function (field) {
 		frm.set_query(field[0], function (doc) {
+			let filters = { 'item_attribute': field[1], "customer_code": doc.customer_code };
+			if (field[0] == 'diamond_quality' && doc.sales_type == 'Outright') {
+				filters.exclude_value = 'Customer Diamond Quality';
+			}
 			return {
 				query: 'jewellery_erpnext.query.item_attribute_query',
-				filters: { 'item_attribute': field[1], "customer_code": doc.customer_code }
+				filters: filters
 			};
 		});
 	});
 };
+
 
 //public function to set order type 
 function set_order_type_from_design_by(frm) {

@@ -9,10 +9,12 @@ Runs that would otherwise open a KGGK Sync Log pass ``log=k.LOG_NEVER``, so the 
 tests stay pure and do not litter the database with documents.
 """
 
+import inspect
 import io
+import json
 import unittest
 from contextlib import ExitStack
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import frappe
 
@@ -558,6 +560,111 @@ class TestUpdateEligibility(unittest.TestCase):
 
 
 
+def _saved(**values):
+	"""A real Document, so `get_diff` compares it field by field. Which doctype does not matter."""
+	base = {"doctype": "ToDo", "description": "Photoshop", "status": "Open"}
+	base.update(values)
+	doc = frappe.get_doc(base)
+	doc.name = "I-1"
+	return doc
+
+
+class TestSaveWithoutChanges(unittest.TestCase):
+	"""KGGK pushes its saves of an Item back here; sending that save on undoes KGGK's edit."""
+
+	def _save(self, doc, state_status="Synced"):
+		state = frappe._dict(name="S-1", status=state_status) if state_status else None
+		with patch.object(k, "is_sync_enabled", return_value=True), patch.object(
+			k, "setting", return_value=1
+		), patch.object(
+			k, "get_sync_config", return_value=(frappe._dict(to_site="https://kggk.example.com"), None)
+		), patch.object(k, "is_on_target", return_value=True), patch.object(
+			k, "plan_linked", return_value={doc.name}
+		), patch.object(k, "mark_state"), patch.object(k, "enqueue_sync") as enqueue, patch.object(
+			frappe.db, "get_value", return_value=state
+		), patch.object(frappe.db, "set_value") as set_value:
+			k._on_master_update(doc)
+		return enqueue, set_value
+
+	def test_a_save_that_changed_nothing_is_not_sent_and_stays_current(self):
+		doc = _saved()
+		doc._doc_before_save = _saved()
+		doc.modified = "2026-12-16 12:13:44.743291"
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_not_called()
+		# Moved to this save, so the hourly reconciler does not send it either.
+		set_value.assert_called_once_with(
+			k.STATE_DOCTYPE, "S-1", "local_modified", doc.modified, update_modified=False
+		)
+
+	def test_a_save_that_changed_a_field_is_sent(self):
+		doc = _saved(status="Closed")
+		doc._doc_before_save = _saved(status="Open")
+
+		enqueue, set_value = self._save(doc)
+
+		enqueue.assert_called_once()
+		set_value.assert_not_called()
+
+	def test_a_record_that_still_owes_kggk_a_version_is_sent_even_unchanged(self):
+		"""Saving is how a user asks for a Pending, Partial or Failed record to go again."""
+		for status in ("Pending", "Partial", "Failed"):
+			doc = _saved()
+			doc._doc_before_save = _saved()
+			enqueue, set_value = self._save(doc, state_status=status)
+			enqueue.assert_called_once()
+			set_value.assert_not_called()
+
+	def test_a_doc_with_no_saved_copy_counts_as_changed(self):
+		self.assertFalse(k._saved_without_changes(frappe._dict(doctype="Item", name="I-1")))
+
+
+class TestFieldsSentOnlyWhenChangedHere(unittest.TestCase):
+	"""Is Photoshop Images: ticked on GK it ticks on KGGK; unticked on KGGK it stays unticked."""
+
+	SINCE = "2026-12-16 12:11:47"
+
+	def _drop(self, data, local_modified, versions):
+		with patch.object(frappe.db, "get_value", return_value=local_modified), patch.object(
+			frappe, "get_all", return_value=versions
+		) as get_all:
+			k.drop_fields_not_changed_here(
+				frappe._dict(doctype="Item", name="I-1"), data, "kggk.example.com"
+			)
+		return get_all
+
+	def test_left_out_when_not_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1, "item_name": "I-1"}
+		get_all = self._drop(data, self.SINCE, versions=[])
+
+		self.assertEqual(data, {"item_name": "I-1"})
+		filters = get_all.call_args.kwargs["filters"]
+		# The save that was sent writes its own Version a moment later; it must not count.
+		self.assertEqual(
+			filters["creation"],
+			(">", k.add_to_date(self.SINCE, seconds=k.SENT_VERSION_WINDOW_SECONDS)),
+		)
+		self.assertEqual(filters["data"], ("like", '%"custom_is_photoshop_images"%'))
+
+	def test_sent_when_changed_here_since_kggk_last_received_it(self):
+		data = {"custom_is_photoshop_images": 1}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+
+	def test_an_untick_here_is_sent_too(self):
+		data = {"custom_is_photoshop_images": 0}
+		self._drop(data, self.SINCE, versions=["V-1"])
+		self.assertEqual(data, {"custom_is_photoshop_images": 0})
+
+	def test_sent_when_kggk_has_not_received_any_version_yet(self):
+		data = {"custom_is_photoshop_images": 1}
+		get_all = self._drop(data, None, versions=[])
+		self.assertEqual(data, {"custom_is_photoshop_images": 1})
+		get_all.assert_not_called()
+
+
 class _Response(frappe._dict):
 	"""Just enough of the API response for the probe: ok / not_found / data / message()."""
 
@@ -894,6 +1001,40 @@ class TestDynamicLinks(unittest.TestCase):
 			k._strip_missing_links(self.cfg, self.doc, self.data, self.run, {})
 		exists.assert_not_called()
 		self.assertEqual(self.data["custom_creation_docname"], "MP-1")
+
+
+class TestTaxTemplateRemap(unittest.TestCase):
+	"""An Item's tax templates carry the company suffix: GST 12% - GEPL here, GST 12% - KGJPL there.
+
+	They used to cross unchanged, so the target either refused the Item or kept a template for
+	a company it is not.
+	"""
+
+	def _translate(self, value, abbr="KGJPL", company="Gurukrupa", source_abbr="GEPL", options="Item Tax Template"):
+		with patch.object(k, "target_company_abbr", return_value=abbr), patch.object(
+			frappe,
+			"get_cached_value",
+			side_effect=lambda doctype, name, field: company if doctype == "Item Tax Template" else source_abbr,
+		):
+			return k.translate_tax_template("Link", options, value)
+
+	def test_the_source_suffix_becomes_the_targets(self):
+		self.assertEqual(self._translate("GST 12% - GEPL"), "GST 12% - KGJPL")
+
+	def test_a_name_already_on_the_target_suffix_is_unchanged(self):
+		self.assertEqual(self._translate("GST 12% - KGJPL", source_abbr="KGJPL"), "GST 12% - KGJPL")
+
+	def test_nothing_is_renamed_until_a_target_abbr_is_set(self):
+		self.assertEqual(self._translate("GST 12% - GEPL", abbr=None), "GST 12% - GEPL")
+
+	def test_a_name_without_its_companys_suffix_is_unchanged(self):
+		self.assertEqual(self._translate("Custom Template"), "Custom Template")
+
+	def test_only_item_tax_template_links_are_touched(self):
+		self.assertEqual(self._translate("Gurukrupa - GEPL", options="Company"), "Gurukrupa - GEPL")
+
+	def test_the_suffix_is_only_replaced_at_the_end(self):
+		self.assertEqual(self._translate("GEPL - GEPL"), "GEPL - KGJPL")
 
 
 class TestTargetSchemaFailuresAreReported(unittest.TestCase):
@@ -1634,12 +1775,30 @@ class TestReconciler(unittest.TestCase):
 
 	def test_drift_counts_only_plan_linked_records_and_limits_after_filtering(self):
 		"""Unlinked rows sort first here; limiting before the filter would starve I-3 forever."""
-		with patch.object(frappe.db, "sql", return_value=["I-1", "I-2", "I-3", "I-4"]) as sql, patch.object(
+		rows = [("I-1", "2026-01-01"), ("I-2", "2026-01-02"), ("I-3", "2026-01-03"), ("I-4", "2026-01-04")]
+		with patch.object(frappe.db, "sql", return_value=rows), patch.object(
 			k, "plan_linked", return_value={"I-3", "I-4"}
 		) as linked:
 			self.assertEqual(k._drifted("Item", "kggk.example.com", 1), ["I-3"])
-		self.assertNotIn("limit", sql.call_args.args[0].lower().split("order by")[1])
 		linked.assert_called_once_with("Item", ["I-1", "I-2", "I-3", "I-4"])
+
+	def test_drift_pages_past_unlinked_rows_and_stops_at_the_limit(self):
+		"""A full page of unlinked rows must not end the pass, and a pass that has its budget
+		must not read further pages."""
+		pages = [
+			[("U-1", "2026-01-01"), ("U-2", "2026-01-01")],
+			[("I-1", "2026-01-02"), ("U-3", "2026-01-02")],
+			[("I-2", "2026-01-03"), ("I-3", "2026-01-04")],
+			[("I-4", "2026-01-05")],
+		]
+		with patch.object(k, "DRIFT_PAGE_SIZE", 2), patch.object(
+			frappe.db, "sql", side_effect=pages
+		) as sql, patch.object(k, "plan_linked", side_effect=lambda dt, names: {n for n in names if n.startswith("I")}):
+			self.assertEqual(k._drifted("Item", "kggk.example.com", 2), ["I-1", "I-2"])
+		self.assertEqual(sql.call_count, 3)
+		# Each later page starts strictly after the last row of the one before.
+		second = sql.call_args_list[1].args[1]
+		self.assertEqual((second["after_modified"], second["after_name"]), ("2026-01-01", "U-2"))
 
 	def test_nothing_drifted_queues_nothing(self):
 		with patch.object(k, "setting", side_effect=lambda f, d=None: 1 if f == "auto_reconcile" else 200), patch.object(
@@ -4045,6 +4204,326 @@ class TestTemplateAttributesFollowTheSource(unittest.TestCase):
 		self.assertEqual(order, [("send", "MU-002")])
 
 
+class TestReviseFieldGoesAcross(unittest.TestCase):
+	"""Revise Field writes a variant's attribute rows with `frappe.db.set_value`, so no Item save
+	happens and no Item push could carry them. The revision itself is sent to KGGK."""
+
+	def setUp(self):
+		self.cfg = frappe._dict(to_site="https://kggk.example.com", headers={})
+		self.lookup = MagicMock(return_value=None)
+
+	@staticmethod
+	def _revision(**values):
+		doc = frappe._dict(doctype="Revise Field", name="UP-7", item="MU06453-002")
+		doc.update(values)
+		return doc
+
+	# -- the save ----------------------------------------------------------------------
+
+	def _save(self, revision, enabled=True, log_name="LOG-1"):
+		with ExitStack() as stack:
+			enter = stack.enter_context
+			enter(patch.object(k, "in_reentrant_context", return_value=False))
+			enter(patch.object(k, "is_sync_enabled", return_value=enabled))
+			enter(patch.object(k, "setting", return_value=1))
+			enter(patch.object(k, "get_sync_config", return_value=(self.cfg, None)))
+			state = enter(patch.object(k, "mark_state"))
+			open_log = enter(patch.object(k, "_open_revise_field_log", return_value=log_name))
+			dispatch = enter(patch.object(k, "_dispatch"))
+			k.queue_revise_field(revision)
+		return state, open_log, dispatch
+
+	def test_a_save_writes_a_pending_state_and_a_log_then_queues_the_push(self):
+		state, open_log, dispatch = self._save(self._revision(sizer_type="Anna"))
+
+		state.assert_called_once_with("Revise Field", "UP-7", "Pending", "kggk.example.com")
+		open_log.assert_called_once_with("UP-7", self.cfg, "kggk_revise_field::UP-7")
+		dispatch.assert_called_once()
+		self.assertEqual(dispatch.call_args.kwargs["method"], k.REVISE_FIELD_METHOD)
+		self.assertEqual(dispatch.call_args.kwargs["name"], "UP-7")
+		self.assertEqual(dispatch.call_args.kwargs["log_name"], "LOG-1")
+
+	def test_nothing_is_written_with_the_sync_off_or_nothing_to_send(self):
+		for revision, enabled in ((self._revision(sizer_type="Anna"), False), (self._revision(), True)):
+			state, open_log, dispatch = self._save(revision, enabled=enabled)
+			state.assert_not_called()
+			open_log.assert_not_called()
+			dispatch.assert_not_called()
+
+	def test_a_queueing_error_reaches_the_error_log_and_does_not_fail_the_save(self):
+		with patch.object(k, "in_reentrant_context", return_value=False), patch.object(
+			k, "is_sync_enabled", return_value=True
+		), patch.object(k, "setting", return_value=1), patch.object(
+			k, "get_sync_config", side_effect=RuntimeError("boom")
+		), patch.object(k.frappe, "log_error") as log_error:
+			k.queue_revise_field(self._revision(sizer_type="Anna"))
+
+		log_error.assert_called_once()
+
+	def test_the_queued_log_is_written_for_the_revise_field(self):
+		with patch.object(k.frappe.db, "get_value", return_value=None), patch.object(
+			k.frappe, "get_doc"
+		) as get_doc:
+			get_doc.return_value.name = "LOG-9"
+			name = k._open_revise_field_log("UP-7", self.cfg, "kggk_revise_field::UP-7")
+
+		values = get_doc.call_args.args[0]
+		self.assertEqual(name, "LOG-9")
+		self.assertEqual(
+			(values["trigger"], values["reference"], values["status"], values["job_id"]),
+			("Revise Field", "UP-7", k.STATUS_QUEUED, "kggk_revise_field::UP-7"),
+		)
+		get_doc.return_value.insert.assert_called_once()
+
+	def test_a_second_save_reuses_the_log_still_waiting_in_the_queue(self):
+		with patch.object(k.frappe.db, "get_value", return_value="LOG-3"), patch.object(
+			k.frappe, "get_doc"
+		) as get_doc:
+			name = k._open_revise_field_log("UP-7", self.cfg, "kggk_revise_field::UP-7")
+
+		self.assertEqual(name, "LOG-3")
+		get_doc.assert_not_called()
+
+	# -- the job -----------------------------------------------------------------------
+
+	def _push(self, revision, target_item="MU06453-002-K", response=None, found=None):
+		"""Run the push; `target_item` is Sync State's name, `found` what KGGK says when asked."""
+		response = response or k.Response(status_code=200)
+		self.lookup.return_value = found
+		with ExitStack() as stack:
+			enter = stack.enter_context
+			enter(patch.object(k, "in_reentrant_context", return_value=False))
+			enter(patch.object(k, "get_sync_config", return_value=(self.cfg, None)))
+			enter(patch.object(frappe, "get_doc", return_value=revision))
+			enter(patch.object(k, "target_name_if_known", return_value=target_item))
+			enter(patch.object(k, "lookup_by_identity", self.lookup))
+			enter(patch.object(k, "verify_target_company", return_value=(True, "")))
+			enter(patch.object(k.SyncRun, "_open_log", return_value=None))
+			post = enter(patch.object(k, "api_post", return_value=response))
+			mismatch = enter(patch.object(k.SyncRun, "mismatch", autospec=True))
+			finish = enter(patch.object(k.SyncRun, "finish", autospec=True))
+			row = enter(patch.object(k.SyncRun, "row", autospec=True))
+			self.state = enter(patch.object(k, "mark_state"))
+			k.push_revise_field("UP-7")
+		self.finish, self.row = finish, row
+		return post, mismatch
+
+	def _rows(self):
+		return [c.args[1:4] for c in self.row.call_args_list]
+
+	def test_the_revision_is_created_on_kggk_against_kggks_item_name(self):
+		post, mismatch = self._push(self._revision(sizer_type="Anna", chain_length=0, lock_type=""))
+
+		post.assert_called_once()
+		self.assertEqual(post.call_args.args[1], "/api/resource/Revise Field")
+		# 0 is a value, as in ReviseField.validate; an empty field is not.
+		self.assertEqual(
+			post.call_args.kwargs["json"], {"item": "MU06453-002-K", "sizer_type": "Anna", "chain_length": 0}
+		)
+		mismatch.assert_not_called()
+
+	def test_a_success_completes_the_log_and_marks_the_revise_field_synced(self):
+		self._push(self._revision(sizer_type="Anna"))
+
+		self.assertEqual(self._rows(), [("Item", "MU06453-002", "Synced")])
+		self.assertEqual(self.finish.call_args.args[1], k.STATUS_COMPLETED)
+		self.state.assert_called_once_with(
+			"Revise Field", "UP-7", "Synced", "kggk.example.com", target_name="MU06453-002-K", local_modified=None
+		)
+
+	def test_synced_is_stamped_with_the_version_the_job_sent_not_the_latest(self):
+		self._push(self._revision(sizer_type="Anna", modified="2026-10-27 10:00:00"))
+
+		self.assertEqual(self.state.call_args.kwargs["local_modified"], "2026-10-27 10:00:00")
+
+	def test_sync_states_name_is_used_without_asking_kggk(self):
+		self._push(self._revision(sizer_type="Anna"), target_item="KG-MU06453-002")
+
+		self.lookup.assert_not_called()
+
+	def test_kggks_name_is_found_by_source_identity_when_sync_state_lacks_it(self):
+		post, _mismatch = self._push(
+			self._revision(sizer_type="Anna"), target_item=None, found="KG-MU06453-002"
+		)
+
+		self.lookup.assert_called_once()
+		self.assertEqual(self.lookup.call_args.args[1:3], ("Item", "MU06453-002"))
+		self.assertEqual(post.call_args.kwargs["json"]["item"], "KG-MU06453-002")
+
+	def test_a_failed_identity_lookup_fails_the_log_and_the_state_and_sends_nothing(self):
+		post, mismatch = self._push(
+			self._revision(sizer_type="Anna"), target_item=None, found=k._LOOKUP_FAILED
+		)
+
+		post.assert_not_called()
+		mismatch.assert_called_once()
+		self.assertEqual(mismatch.call_args.kwargs["kind"], "REVISE-FIELD")
+		self.assertEqual(self._rows(), [("Item", "MU06453-002", "Failed")])
+		self.assertEqual(self.finish.call_args.args[1], k.STATUS_FAILED)
+		self.assertEqual(self.state.call_args.args[:3], ("Revise Field", "UP-7", "Failed"))
+
+	def test_an_item_kggk_does_not_hold_is_skipped_and_closed_out(self):
+		post, mismatch = self._push(self._revision(sizer_type="Anna"), target_item=None, found=None)
+
+		self.lookup.assert_called_once()
+		post.assert_not_called()
+		mismatch.assert_not_called()
+		self.assertEqual(self._rows(), [("Item", "MU06453-002", "Skipped")])
+		self.assertEqual(self.finish.call_args.args[1], k.STATUS_COMPLETED)
+		# Not left Pending: nothing is owed to KGGK, and the note says why nothing was sent.
+		self.assertEqual(self.state.call_args.args[:3], ("Revise Field", "UP-7", "Synced"))
+		self.assertIn("not on KGGK", self.state.call_args.kwargs["error"])
+
+	def test_a_refusal_fails_the_log_and_the_revise_fields_own_state(self):
+		_post, mismatch = self._push(
+			self._revision(sizer_type="Anna"),
+			response=k.Response(status_code=417, text="Attribute Value Anna not found"),
+		)
+
+		mismatch.assert_called_once()
+		self.assertEqual(mismatch.call_args.kwargs["kind"], "REVISE-FIELD")
+		self.assertIn("UP-7", mismatch.call_args.args[3])
+		self.assertEqual(self._rows(), [("Item", "MU06453-002", "Failed")])
+		self.assertEqual(self.finish.call_args.args[1], k.STATUS_FAILED)
+		self.state.assert_called_once()
+		self.assertEqual(self.state.call_args.args, ("Revise Field", "UP-7", "Failed", "kggk.example.com"))
+		self.assertEqual(self.state.call_args.kwargs["target_name"], "MU06453-002-K")
+		self.assertIn("UP-7", self.state.call_args.kwargs["error"])
+
+	def test_the_items_own_state_is_never_touched(self):
+		self._push(self._revision(sizer_type="Anna"))
+		ok = list(self.state.call_args_list)
+		self._push(
+			self._revision(sizer_type="Anna"), response=k.Response(status_code=417, text="refused")
+		)
+
+		for call in ok + list(self.state.call_args_list):
+			self.assertEqual(call.args[0], "Revise Field")
+
+	def test_an_unexpected_error_reaches_the_error_log_and_closes_the_queued_log(self):
+		with patch.object(k, "in_reentrant_context", return_value=False), patch.object(
+			k, "get_sync_config", side_effect=RuntimeError("boom")
+		), patch.object(k.frappe, "log_error") as log_error, patch.object(
+			k, "_close_revise_field_log"
+		) as close, patch.object(k, "_settle_revise_field_state") as settle:
+			k.push_revise_field("UP-7", log_name="LOG-1")
+
+		log_error.assert_called_once()
+		self.assertIn("UP-7", log_error.call_args.args[1])
+		close.assert_called_once()
+		self.assertEqual(close.call_args.args[:2], ("LOG-1", k.STATUS_FAILED))
+		# The Pending row written at the save does not stay Pending.
+		self.assertEqual(settle.call_args.args[:2], ("UP-7", "Failed"))
+
+	# -- a save made while the push is running --------------------------------------------
+
+	def _passes(self, modified_after, queued_log="LOG-2"):
+		"""Run the wrapper with `_push_revise_field_once` mocked: the first pass reads `modified` 'T1'
+		and a later one 'T2' (what a save made meanwhile leaves), and the database says
+		`modified_after` once a push is over."""
+		with patch.object(k, "_push_revise_field_once", side_effect=["T1", "T2", "T2"]) as once, patch.object(
+			k.frappe.db, "commit"
+		), patch.object(
+			k.frappe.db, "get_value", side_effect=lambda dt, *a, **kw: queued_log if dt == k.LOG_DOCTYPE else modified_after
+		):
+			k.push_revise_field("UP-7", log_name="LOG-1")
+		return once
+
+	def test_a_save_made_while_the_push_runs_is_sent_by_a_second_pass_on_its_own_log(self):
+		once = self._passes(modified_after="T2")
+
+		self.assertEqual(once.call_count, 2)
+		self.assertEqual(once.call_args_list[0].args, ("UP-7", "LOG-1"))
+		self.assertEqual(once.call_args_list[1].args, ("UP-7", "LOG-2"))
+
+	def test_no_second_pass_when_the_revise_field_did_not_move(self):
+		self.assertEqual(self._passes(modified_after="T1").call_count, 1)
+
+	def test_nothing_sent_means_no_second_pass(self):
+		with patch.object(k, "_push_revise_field_once", return_value=None) as once, patch.object(
+			k.frappe.db, "get_value"
+		) as get_value:
+			k.push_revise_field("UP-7")
+
+		once.assert_called_once()
+		get_value.assert_not_called()
+
+	def test_the_passes_are_bounded(self):
+		with patch.object(k, "_push_revise_field_once", return_value="T1") as once, patch.object(
+			k.frappe.db, "commit"
+		), patch.object(k.frappe.db, "get_value", return_value="always-newer"):
+			k.push_revise_field("UP-7")
+
+		self.assertEqual(once.call_count, k.REVISE_FIELD_MAX_PASSES)
+
+	# -- a push that stops before a run could end it ---------------------------------------
+
+	def test_a_lost_hand_off_does_not_leave_the_state_pending(self):
+		row = frappe._dict(
+			name="LOG-1", status=k.STATUS_QUEUED, trigger="Revise Field", reference="UP-7",
+			job_id="kggk_revise_field::UP-7", generation=1, heartbeat_on=None, modified=None,
+		)
+		with ExitStack() as stack:
+			enter = stack.enter_context
+			enter(patch.object(k.frappe, "get_all", return_value=[row]))
+			enter(patch.object(k, "_job_state", return_value="finished"))
+			enter(patch.object(k, "read_manifest", return_value=None))
+			enter(patch.object(k.frappe.db, "set_value"))
+			enter(patch.object(k.frappe.db, "commit"))
+			enter(patch.object(k, "_redispatch_pending"))
+			settle = enter(patch.object(k, "_settle_revise_field_state"))
+			k.reap_stale_runs()
+
+		settle.assert_called_once()
+		self.assertEqual(settle.call_args.args[:2], ("UP-7", "Failed"))
+
+	def test_settling_only_touches_rows_still_pending(self):
+		with patch.object(k.frappe.db, "set_value") as set_value:
+			k._settle_revise_field_state("UP-7", "Failed", "Stopped: lost")
+
+		doctype, filters, values = set_value.call_args.args
+		self.assertEqual(doctype, k.STATE_DOCTYPE)
+		self.assertEqual(filters, {"record_doctype": "Revise Field", "record_name": "UP-7", "status": "Pending"})
+		self.assertEqual(values, {"status": "Failed", "last_error": "Stopped: lost"})
+
+	def test_the_log_queued_at_save_is_the_one_the_run_completes(self):
+		with ExitStack() as stack:
+			enter = stack.enter_context
+			enter(patch.object(k, "in_reentrant_context", return_value=False))
+			enter(patch.object(k, "get_sync_config", return_value=(self.cfg, None)))
+			enter(patch.object(frappe, "get_doc", return_value=self._revision(sizer_type="Anna")))
+			enter(patch.object(k, "target_name_if_known", return_value="MU06453-002-K"))
+			enter(patch.object(k, "verify_target_company", return_value=(True, "")))
+			enter(patch.object(k, "api_post", return_value=k.Response(status_code=200)))
+			enter(patch.object(k, "mark_state"))
+			enter(patch.object(k.SyncRun, "finish", autospec=True))
+			open_log = enter(patch.object(k.SyncRun, "_open_log", return_value="OTHER"))
+			init = enter(patch.object(k.SyncRun, "flush", autospec=True))
+			k.push_revise_field("UP-7", log_name="LOG-1")
+
+		# Given the log's name, the run does not open a second one.
+		open_log.assert_not_called()
+		self.assertEqual(init.call_args_list[0].args[0].log_name, "LOG-1")
+
+	def test_revise_field_is_a_trigger_the_log_accepts(self):
+		self.assertIn("Revise Field", k.TRIGGERS)
+		with open(frappe.get_app_path("gke_customization", "gke_order_forms", "doctype", "kggk_sync_log", "kggk_sync_log.json")) as f:
+			fields = json.load(f)["fields"]
+		options = next(x for x in fields if x["fieldname"] == "trigger")["options"].split("\n")
+		self.assertIn("Revise Field", options)
+
+	def test_sync_state_can_hold_a_revise_field(self):
+		path = frappe.get_app_path(
+			"gke_customization", "gke_order_forms", "doctype", "kggk_sync_state", "kggk_sync_state.json"
+		)
+		with open(path) as f:
+			fields = json.load(f)["fields"]
+		options = next(x for x in fields if x["fieldname"] == "record_doctype")["options"].split("\n")
+		self.assertIn("Revise Field", options)
+		# The reconciler and the pending re-sender only look at these, so a Revise Field row is for looking at.
+		self.assertNotIn("Revise Field", k.MAPPED_DOCTYPES)
+
+
 class TestLegacyHooksStayUnwired(unittest.TestCase):
 	def test_the_blocking_before_validate_push_is_not_registered(self):
 		"""It aborted a local save when KGGK was down. A merge must not bring it back."""
@@ -4055,3 +4534,113 @@ class TestLegacyHooksStayUnwired(unittest.TestCase):
 		self.assertNotIn("create_bom_kggk", wired)
 		self.assertIn("kggk_sync.item_on_update", wired)
 		self.assertIn("kggk_sync.bom_on_update", wired)
+
+
+class TestAnEditDuringAPushIsNotLost(unittest.TestCase):
+	"""A save made while a push runs has its own enqueue refused; marking Synced must not erase it."""
+
+	def _written_status(self, sent, current, doctype="Item"):
+		doc = frappe._dict(flags=frappe._dict(), save=lambda **kw: None)
+		with patch.object(frappe.db, "get_value", side_effect=lambda dt, *a, **kw: current if a[-1] == "modified" else None), patch.object(
+			frappe, "get_doc", return_value=doc
+		), patch.object(frappe.db, "savepoint"):
+			k.mark_state(doctype, "I-1", "Synced", "kggk.example.com", local_modified=sent)
+		return doc.status
+
+	def test_a_record_saved_after_the_sent_version_stays_pending(self):
+		self.assertEqual(self._written_status("2026-11-05 10:00:00", "2026-11-05 10:00:07"), "Pending")
+
+	def test_an_unchanged_record_is_synced(self):
+		self.assertEqual(self._written_status("2026-11-05 10:00:00", "2026-11-05 10:00:00"), "Synced")
+
+	def test_only_items_and_boms_are_held_back(self):
+		self.assertEqual(self._written_status("2026-11-05 10:00:00", "2026-11-05 10:00:07", "Revise Field"), "Synced")
+
+	def test_the_notice_is_by_modified_not_by_clock(self):
+		self.assertFalse(k._edited_since("Item", "I-1", None))
+
+
+class TestTheEditorTravelsWithThePush(unittest.TestCase):
+	"""KGGK credits the API user unless the request says who made the change here."""
+
+	EDITOR = {"user": "ramesh@example.com", "owner": "suresh@example.com"}
+	SENT = {k.EDITOR_USER_KEY: "ramesh@example.com", k.EDITOR_OWNER_KEY: "suresh@example.com"}
+
+	def setUp(self):
+		self.cfg = frappe._dict(to_site="https://t", headers={})
+
+	def test_the_editor_comes_from_the_record_not_the_worker_session(self):
+		"""The push runs in a worker as Administrator; the record knows who saved it."""
+		doc = frappe._dict(modified_by="ramesh@example.com", owner="suresh@example.com")
+		self.assertNotEqual(frappe.session.user, "ramesh@example.com")
+		self.assertEqual(k._editor_of(doc), self.EDITOR)
+
+	def test_nobody_to_name_sends_nothing_extra(self):
+		self.assertEqual(k._editor_values(None), {})
+		self.assertEqual(k._editor_values({"user": None, "owner": "x@example.com"}), {})
+		self.assertEqual(k._editor_values({"user": "r@example.com", "owner": None}), {k.EDITOR_USER_KEY: "r@example.com"})
+
+	def test_an_update_carries_the_editor(self):
+		with patch.object(k, "api_put", return_value=k.Response(status_code=200)) as put, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		):
+			k._send(self.cfg, "Item", "I-1", {"item_name": "Ring"}, lookup="I-1", editor=self.EDITOR)
+		sent = put.call_args.kwargs["json"]
+		self.assertEqual(sent["item_name"], "Ring")
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def test_a_create_carries_the_editor(self):
+		with patch.object(k, "api_post", return_value=k.Response(status_code=200, data={"data": {"name": "I-1"}})) as post, patch.object(
+			k, "ensure_identity_fields", return_value=True
+		), patch.object(k, "lookup_by_identity", return_value=None):
+			k._send(self.cfg, "Item", "I-1", {"item_code": "I-1"}, editor=self.EDITOR)
+		sent = post.call_args.kwargs["json"]
+		self.assertEqual({key: sent[key] for key in self.SENT}, self.SENT)
+
+	def _submitted(self, data, current, allowed):
+		refusal = k.Response(
+			status_code=417, data={"exc_type": "UpdateAfterSubmitError", "exception": "Cannot Update After Submit"}
+		)
+		with patch.object(k, "api_put", side_effect=[refusal, k.Response(status_code=200)]) as put, patch.object(
+			k, "get_target_submit_fields", return_value=allowed
+		), patch.object(k, "ensure_identity_fields", return_value=True), patch.object(
+			k, "api_get", return_value=k.Response(status_code=200, data={"data": dict(current, **k._identity_values("BOM", "B-1"))})
+		):
+			result = k._send(self.cfg, "BOM", "B-1", data, lookup="B-1", editor=self.EDITOR)
+		return result, put
+
+	def test_a_submitted_record_gets_the_editor_with_what_it_still_allows(self):
+		(response, action, target, blocked), put = self._submitted(
+			{"is_active": 1, "quantity": 5}, {"is_active": 0, "quantity": 1}, {"is_active"}
+		)
+		self.assertEqual(put.call_args.kwargs["json"], {"is_active": 1, **self.SENT})
+		self.assertEqual(blocked, ["quantity"])
+
+	def test_the_editor_is_never_a_change_or_a_refused_field(self):
+		"""Not a field: it must not turn an unchanged submitted record into a blocked one."""
+		(response, action, target, blocked), put = self._submitted({"quantity": 5}, {"quantity": 5}, set())
+		self.assertEqual(put.call_count, 1)
+		self.assertIn("unchanged", action)
+		self.assertEqual(blocked, [])
+
+	def test_push_item_and_push_bom_name_the_editor(self):
+		source = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(source.count("editor=_editor_of(doc)"), 2)
+
+	def test_the_follow_up_saves_name_the_editor_too(self):
+		"""Each is a save of its own on KGGK. Without the editor the API user would be the last to
+		touch the record - in Modified By and in the history - whenever it has an image."""
+		attachments = inspect.getsource(k.push_item) + inspect.getsource(k._push_bom)
+		self.assertEqual(attachments.count("**_editor_values(_editor_of(doc))"), 2)
+		self.assertIn("**_editor_values(_editor_of_record(doctype, name))", inspect.getsource(k._apply_deferred_links))
+
+	def test_a_record_known_by_name_is_read_for_its_editor(self):
+		row = frappe._dict(user="ramesh@example.com", owner="suresh@example.com")
+		with patch.object(frappe.db, "get_value", return_value=row) as get_value:
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "I-1")), self.SENT)
+		self.assertEqual(get_value.call_args.args[:2], ("Item", "I-1"))
+
+	def test_a_record_gone_from_here_names_nobody(self):
+		with patch.object(frappe.db, "get_value", return_value=None):
+			self.assertEqual(k._editor_values(k._editor_of_record("Item", "GONE")), {})
+
