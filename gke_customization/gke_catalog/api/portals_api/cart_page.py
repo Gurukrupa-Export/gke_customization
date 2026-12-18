@@ -373,7 +373,7 @@ def _serialize_items(items, status_filter=None):
         bom_data = frappe.db.get_value(
             "BOM",
             row.bom,
-            ["gross_weight", "metal_and_finding_weight", "total_diamond_weight_in_gms", "metal_touch"],
+            ["gross_weight", "metal_and_finding_weight", "diamond_weight", "metal_touch"],
             as_dict=True,
         ) or {}
  
@@ -396,7 +396,7 @@ def _serialize_items(items, status_filter=None):
             "category"                    : item_data.get("item_group") or "",
             "gross_weight"                : bom_data.get("gross_weight") or "",
             "net_weight"                  : bom_data.get("metal_and_finding_weight") or "",
-            "total_diamond_weight_in_gms" : bom_data.get("total_diamond_weight_in_gms") or "",
+            "total_diamond_weight_in_gms" : bom_data.get("diamond_weight") or "",
             "metal_touch"                 : bom_data.get("metal_touch") or "",
             "user"                        : getattr(row, "user", "") or "",
             "status"                      : row_status,
