@@ -1354,6 +1354,12 @@ function avr_first_size_fields(first, table, field, get_dialog) {
 			hidden: 1,
 			description: __("Needed for a size that does not exist yet. Suggested from the size; check it."),
 		},
+		// Close the first-size section: fields after a hidden section break are hidden with it,
+		// which would hide the metal, weight and remarks of every other request.
+		{
+			fieldname: "first_size_section_end",
+			fieldtype: "Section Break",
+		},
 	];
 }
 

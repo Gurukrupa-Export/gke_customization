@@ -1447,7 +1447,8 @@ def get_approval_preview(request):
         "warning": warning,
         "is_new_size": 1 if doc.new_size and not created_since else 0,
         "needs_list_abbreviation": 0 if (size or in_list) else 1,
-        "needs_weight": 1 if size and size["has_weight"] else 0,
+        # The approver enters a weight for finding sizes only.
+        "needs_weight": 1 if weight_required(size) else 0,
         "weight_required": 1 if weight_required(size) else 0,
         "batch_abbreviation": doc.batch_abbreviation,
         "item_attribute_abbreviation": doc.item_attribute_abbreviation,
@@ -1502,7 +1503,7 @@ def get_new_value_approval_preview(doc):
             "size_label": size_label,
             "size_is_new": 0 if existing_size else 1,
             "size_batch_abbreviation": doc.size_batch_abbreviation,
-            "needs_weight": 1 if size["has_weight"] else 0,
+            "needs_weight": 1 if weight_required(size) else 0,
             "weight_required": 1 if weight_required(size) else 0,
         }
         if weight_required(size) and not doc.weight:
@@ -1571,7 +1572,7 @@ def get_sieve_approval_preview(doc):
         "is_new_size": is_new,
         "is_new_sieve": is_new,
         "needs_list_abbreviation": 0,
-        "needs_weight": is_new,
+        "needs_weight": 0,
         "batch_abbreviation": doc.batch_abbreviation,
         "item_attribute_abbreviation": doc.item_attribute_abbreviation,
         "weight": doc.weight,
@@ -1772,7 +1773,12 @@ def approve_size(doc, size, batch_abbreviation, weight):
             )
         )
 
-    weight = clean_weight(weight if weight not in (None, "") else doc.weight)
+    # Only finding sizes take a weight; diamond sizes are approved without one.
+    weight = (
+        clean_weight(weight if weight not in (None, "") else doc.weight)
+        if weight_required(size)
+        else None
+    )
     if weight_required(size) and not weight:
         frappe.throw(_("Enter the weight of this size for the selected metal."))
     metal = get_request_metal(doc, size)
@@ -1849,7 +1855,8 @@ def approve_sieve(doc, batch_abbreviation, weight, diameter, sieve_size_range):
 
     attribute_value = frappe.db.get_value("Attribute Value", name, "name")
     if not attribute_value:
-        weight = clean_weight(weight if weight not in (None, "") else doc.weight)
+        # The weight per piece is not asked for at approval.
+        weight = None
         details = check_new_sieve(
             name,
             diameter if diameter not in (None, "") else doc.diameter,

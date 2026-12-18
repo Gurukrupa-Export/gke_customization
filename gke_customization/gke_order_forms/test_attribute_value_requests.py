@@ -502,7 +502,8 @@ class TestNewListValue(unittest.TestCase):
         self.assertIsNone(preview["warning"])
         self.assertEqual(preview["has_size"], 1)
         self.assertEqual(preview["size_is_new"], 1)
-        self.assertEqual(preview["needs_weight"], 1)
+        # A diamond size is approved without a weight.
+        self.assertEqual(preview["needs_weight"], 0)
         self.assertIn("Then create", preview["summary"])
 
 
@@ -695,3 +696,69 @@ class TestNewParentAndFirstSize(unittest.TestCase):
         summary = avr.new_value_summary("Stone Shape", "<img src=x>")
         self.assertNotIn("<img", summary)
         self.assertIn("&lt;img", summary)
+
+
+class TestApprovalWeightField(unittest.TestCase):
+    """The approver's dialog asks for a weight for finding sizes only."""
+
+    def preview(self, **values):
+        doc = frappe._dict(
+            {"status": "Pending", "is_size": 1, "attribute_value": None, "weight": None}
+        )
+        doc.update(values)
+        with (
+            patch.object(avr.frappe, "get_doc", return_value=doc),
+            patch.object(avr, "check_can_decide"),
+        ):
+            return avr.get_approval_preview("AVR-TEST")
+
+    def test_diamond_size_has_no_weight_field(self):
+        result = self.preview(
+            order_table="Diamond Detail",
+            order_field="size_in_mm",
+            item_attribute="Diamond Sieve Size",
+            parent_attribute_value="Oval",
+            new_size="9.91*8.81 MM",
+        )
+        self.assertEqual(result["needs_weight"], 0)
+        self.assertEqual(result["weight_required"], 0)
+
+    def test_new_sieve_size_has_no_weight_field(self):
+        result = self.preview(
+            is_size=0,
+            order_table="Diamond Detail",
+            order_field=avr.SIEVE_FIELD[1],
+            item_attribute=avr.SIEVE_ATTRIBUTE,
+            new_size="+99-99.5",
+        )
+        self.assertEqual(result["needs_weight"], 0)
+
+    def test_finding_size_keeps_a_required_weight(self):
+        result = self.preview(
+            order_table="Finding Detail",
+            order_field="finding_size",
+            item_attribute="Finding Size",
+            parent_attribute_value="Round Box Hinge",
+            new_size="9.91 MM",
+            metal_type="Gold",
+            metal_touch="22KT",
+            metal_colour="Yellow",
+        )
+        self.assertEqual(result["needs_weight"], 1)
+        self.assertEqual(result["weight_required"], 1)
+        self.assertIn("Weight not given", result["warning"])
+
+    def test_diamond_approval_ignores_a_weight(self):
+        size = avr.SIZE_FIELDS[("diamond_detail", "size_in_mm")]
+        doc = frappe._dict(parent_attribute_value="Oval", attribute_value="X", weight=5)
+        with (
+            patch.object(avr, "check_size_not_linked"),
+            patch.object(avr, "add_to_item_attribute"),
+            patch.object(avr, "mark_as_size"),
+            patch.object(avr, "link_size_to_parent") as link,
+            patch.object(avr, "set_fancy_diamond_weight") as fancy,
+            patch.object(avr.frappe.db, "exists", return_value=True),
+        ):
+            avr.approve_size(doc, size, None, 2.5)
+        self.assertIsNone(link.call_args.args[3])
+        fancy.assert_not_called()
