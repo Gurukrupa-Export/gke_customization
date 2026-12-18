@@ -46,12 +46,21 @@ function avr_show_approve(frm, preview) {
 					(preview.warning ? `<div class="alert alert-warning mb-3">${preview.warning}</div>` : ""),
 			},
 			{
+				fieldname: "new_value",
+				fieldtype: "Data",
+				label: __("New Value"),
+				default: preview.new_value || "",
+				reqd: preview.is_new_value ? 1 : 0,
+				hidden: !preview.is_new_value,
+				description: __("Correct the spelling here if needed. The value is created with this name."),
+			},
+			{
 				fieldname: "batch_abbreviation",
 				fieldtype: "Data",
 				label: __("Batch Abbreviation"),
 				default: preview.batch_abbreviation,
-				reqd: preview.is_new_size,
-				hidden: !preview.is_new_size,
+				reqd: preview.is_new_size || preview.needs_batch ? 1 : 0,
+				hidden: !(preview.is_new_size || preview.needs_batch),
 				description: __("Batch names are built from it."),
 			},
 			{
@@ -61,6 +70,27 @@ function avr_show_approve(frm, preview) {
 				default: preview.item_attribute_abbreviation,
 				reqd: preview.needs_list_abbreviation,
 				hidden: !preview.needs_list_abbreviation,
+				description: preview.is_new_value
+					? __("Must not be used by another value in this list.")
+					: "",
+			},
+			{
+				fieldname: "size",
+				fieldtype: "Data",
+				label: preview.size_label || __("Size"),
+				default: preview.size || "",
+				reqd: preview.has_size ? 1 : 0,
+				hidden: !preview.has_size,
+				description: __("First size asked for with the new value. Correct it here if needed."),
+			},
+			{
+				fieldname: "size_batch_abbreviation",
+				fieldtype: "Data",
+				label: __("Size Batch Abbreviation"),
+				default: preview.size_batch_abbreviation || "",
+				reqd: preview.has_size && preview.size_is_new ? 1 : 0,
+				hidden: !(preview.has_size && preview.size_is_new),
+				description: __("The size does not exist yet; batch names are built from this."),
 			},
 			{
 				fieldname: "weight",
@@ -68,7 +98,8 @@ function avr_show_approve(frm, preview) {
 				label: preview.is_new_sieve ? __("Weight Per Piece (cts)") : __("Weight"),
 				precision: 3,
 				default: preview.weight || null,
-				reqd: preview.needs_weight,
+				// Required for finding sizes only; diamond and sieve weights are optional.
+				reqd: preview.weight_required ? 1 : 0,
 				hidden: !preview.needs_weight,
 			},
 			{
