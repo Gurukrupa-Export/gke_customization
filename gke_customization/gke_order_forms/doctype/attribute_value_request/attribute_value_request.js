@@ -98,7 +98,8 @@ function avr_show_approve(frm, preview) {
 				label: preview.is_new_sieve ? __("Weight Per Piece (cts)") : __("Weight"),
 				precision: 3,
 				default: preview.weight || null,
-				reqd: preview.needs_weight,
+				// Required for finding sizes only; diamond and sieve weights are optional.
+				reqd: preview.weight_required ? 1 : 0,
 				hidden: !preview.needs_weight,
 			},
 			{

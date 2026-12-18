@@ -1175,8 +1175,7 @@ function avr_show_confirm(frm, table, row, field, preview, remarks) {
 			...avr_metal_fields(
 				has_metal || first_metal,
 				has_metal ? preview : row,
-				row[AVR_ROW_WEIGHT_FIELD],
-				has_metal
+				row[AVR_ROW_WEIGHT_FIELD]
 			),
 			{
 				fieldname: "item_attribute_abbreviation",
@@ -1284,6 +1283,13 @@ function avr_sieve_fields(show) {
 // size and metal, so a weight the user already typed there is the one to request.
 const AVR_ROW_WEIGHT_FIELD = "quantity";
 
+const AVR_WEIGHT_FROM_ROW = __(
+	"From the row's Weight (in gms). It is saved with the size, so the Order fills it."
+);
+const AVR_WEIGHT_OPTIONAL = __(
+	"Optional. If left empty, the approver enters it. It is saved with the size, so the Order fills it."
+);
+
 const AVR_METAL_LABELS = {
 	metal_type: __("Metal Type"),
 	metal_touch: __("Metal Touch"),
@@ -1351,7 +1357,9 @@ function avr_first_size_fields(first, table, field, get_dialog) {
 	];
 }
 
-function avr_metal_fields(show, source, weight, reqd = show) {
+// The weight is optional when raising: taken from the row when it has one, otherwise the
+// requester may enter it or leave it for the approver.
+function avr_metal_fields(show, source, weight) {
 	return Object.keys(AVR_METAL_LABELS)
 		.map((fieldname) => ({
 			fieldname,
@@ -1368,11 +1376,9 @@ function avr_metal_fields(show, source, weight, reqd = show) {
 				label: __("Weight"),
 				precision: 3,
 				default: show && weight ? weight : null,
-				reqd: reqd ? 1 : 0,
+				read_only: show && weight ? 1 : 0,
 				hidden: show ? 0 : 1,
-				description: __(
-					"Weight of this size for the metal above. It is added to the Finding Sub-Category with the size, so the Order fills it."
-				),
+				description: show && weight ? AVR_WEIGHT_FROM_ROW : AVR_WEIGHT_OPTIONAL,
 			},
 		]);
 }
@@ -1467,7 +1473,14 @@ function avr_show_dialog(frm, table, row, fields) {
 					Object.keys(AVR_METAL_LABELS).forEach((fieldname) =>
 						dialog.set_value(fieldname, has_metal() ? row[fieldname] || "" : "")
 					);
-					dialog.set_value("weight", has_metal() ? row[AVR_ROW_WEIGHT_FIELD] || null : null);
+					const row_weight = has_metal() ? row[AVR_ROW_WEIGHT_FIELD] || null : null;
+					dialog.set_value("weight", row_weight);
+					dialog.set_df_property("weight", "read_only", row_weight ? 1 : 0);
+					dialog.set_df_property(
+						"weight",
+						"description",
+						row_weight ? AVR_WEIGHT_FROM_ROW : AVR_WEIGHT_OPTIONAL
+					);
 					toggle();
 				},
 			},
@@ -1605,5 +1618,4 @@ function avr_toggle(dialog, state) {
 	const metal = chosen && state.has_metal();
 	Object.keys(AVR_METAL_LABELS).forEach((fieldname) => dialog.set_df_property(fieldname, "hidden", !metal));
 	dialog.set_df_property("weight", "hidden", !metal);
-	dialog.set_df_property("weight", "reqd", metal);
 }

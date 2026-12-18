@@ -292,14 +292,58 @@ class TestFindingMetal(unittest.TestCase):
         self.assertEqual(result["metal_touch"], other[0])
         self.assertIn(other[0], result["summary"])
 
-    def test_finding_request_needs_weight(self):
+    NEW_SIZE = "97.53 MM"
+
+    def test_finding_request_weight_is_optional(self):
+        # Left empty, the approver enters it; a typed weight is kept.
+        if frappe.db.exists("Attribute Value", self.NEW_SIZE):
+            self.skipTest("The test size exists on this site.")
         size = avr.SIZE_FIELDS[self.FINDING]
-        with self.assertRaises(frappe.ValidationError) as e:
+        values = avr.validate_size_request(
+            size, None, self.NEW_SIZE, self.row.parent, "ZZQB", self.metal, None
+        )
+        self.assertIsNone(values["weight"])
+        self.assertEqual(values["metal_touch"], self.row.metal_touch)
+        values = avr.validate_size_request(
+            size, None, self.NEW_SIZE, self.row.parent, "ZZQB", self.metal, 1.25
+        )
+        self.assertEqual(values["weight"], 1.25)
+        with self.assertRaises(frappe.ValidationError):
             avr.validate_size_request(
-                size, self.row.size, None, self.row.parent, None, self.metal, 0
+                size, None, self.NEW_SIZE, self.row.parent, "ZZQB", self.metal, -1
             )
+        frappe.clear_messages()
+
+    def test_finding_approval_needs_weight(self):
+        size = avr.SIZE_FIELDS[self.FINDING]
+        doc = frappe._dict(
+            parent_attribute_value=self.row.parent,
+            new_size=self.NEW_SIZE,
+            weight=None,
+            **self.metal,
+        )
+        with self.assertRaises(frappe.ValidationError) as e:
+            avr.approve_size(doc, size, "ZZQB", None)
         self.assertIn("weight", str(e.exception))
         frappe.clear_messages()
+
+    def test_only_finding_weight_is_required(self):
+        self.assertTrue(avr.weight_required(avr.SIZE_FIELDS[self.FINDING]))
+        self.assertFalse(
+            avr.weight_required(avr.SIZE_FIELDS[("diamond_detail", "size_in_mm")])
+        )
+        self.assertFalse(
+            avr.weight_required(avr.SIZE_FIELDS[("gemstone_detail", "gemstone_size")])
+        )
+        self.assertFalse(avr.weight_required(None))
+
+    def test_diamond_size_without_weight_writes_no_weight(self):
+        size = avr.SIZE_FIELDS[("diamond_detail", "size_in_mm")]
+        parent = unittest.mock.MagicMock()
+        with patch.object(avr.frappe, "get_doc", return_value=parent):
+            avr.link_size_to_parent(size, "Oval", "6.00*4.00 MM", None)
+        row = parent.append.call_args.args[1]
+        self.assertNotIn("weight", row)
 
     def test_approval_writes_metal_and_weight_on_the_size_row(self):
         size = avr.SIZE_FIELDS[self.FINDING]
@@ -564,9 +608,9 @@ class TestNewParentAndFirstSize(unittest.TestCase):
             avr.validate_first_size(finding, existing, None, {}, None)
         self.assertIn("Metal", str(e.exception))
         metal = {"metal_type": "Gold", "metal_touch": "22KT", "metal_colour": "Yellow"}
-        with self.assertRaises(frappe.ValidationError) as e:
-            avr.validate_first_size(finding, existing, None, metal, 0)
-        self.assertIn("weight", str(e.exception))
+        # The weight is optional when raising; the approver enters it if left empty.
+        values = avr.validate_first_size(finding, existing, None, metal, 0)
+        self.assertIsNone(values["weight"])
         values = avr.validate_first_size(finding, existing, None, metal, 0.5)
         self.assertIsNone(values["size_batch_abbreviation"])
         self.assertEqual(values["metal_touch"], "22KT")
