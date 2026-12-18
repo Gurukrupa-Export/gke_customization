@@ -3730,9 +3730,7 @@ def get_wishlist_item_for_customer_by_user(items, customers, user_type):
         "results": results
     }
     secure = SecureJSON()
-    enc_data = secure.encrypt(
-        data
-    )
+    enc_data = secure.encrypt(data)
     return enc_data
 
 
