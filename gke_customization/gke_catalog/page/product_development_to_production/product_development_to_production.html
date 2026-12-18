@@ -54,7 +54,7 @@
 			></textarea>
 		</div>
 		<div class="pdtp__filter pdtp__filter--text">
-			<label>StyleBio</label>
+			<label>Design ID</label>
 			<textarea
 				class="pdtp__text-input"
 				rows="1"
@@ -78,6 +78,15 @@
 			</select>
 		</div>
 		<button type="button" class="pdtp__clear-filters" data-field="clear-filters-btn">Clear</button>
+		<button
+			type="button"
+			class="pdtp__no-sketch-toggle"
+			data-field="no-sketch-toggle"
+			role="switch"
+			aria-pressed="false"
+			aria-checked="false"
+			title="Switch between the full dashboard and only CAD Orders that have no Sketch Order"
+		><span class="pdtp__switch-track"><span class="pdtp__switch-knob"></span></span><span class="pdtp__switch-label">CAD Without Sketch Orders</span></button>
 	</div>
 
 	<div class="pdtp__stage" data-field="stage">
@@ -124,7 +133,7 @@
 				</section>
 
 				<section class="pdtp__ratio-wrap">
-					<div class="pdtp__section-title pdtp__section-title--ratio">StyleBio &amp; Tag Coverage</div>
+					<div class="pdtp__section-title pdtp__section-title--ratio">Design ID &amp; Tag Coverage</div>
 					<div class="pdtp-ratio" data-field="ratio-row"></div>
 				</section>
 			</div>

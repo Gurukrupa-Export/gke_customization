@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "creation": "2026-11-30 15:00:01.929354",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "punch_id",
+  "employee_name1",
+  "column_break_tvlm",
+  "building",
+  "department",
+  "year",
+  "section_break_yuly",
+  "games"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Select",
+   "label": "Company",
+   "options": "\nGurukrupa Export Private Limited\nKG GK Jewellers Private Limited\nGurukrupa Bullions LLP\nSadguru Diamond\nSadguru Hallmarking Centre"
+  },
+  {
+   "fieldname": "punch_id",
+   "fieldtype": "Data",
+   "label": "Punch ID"
+  },
+  {
+   "fieldname": "employee_name1",
+   "fieldtype": "Data",
+   "label": "Employee Name "
+  },
+  {
+   "fieldname": "column_break_tvlm",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "building",
+   "fieldtype": "Data",
+   "label": "Manufacturer"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Data",
+   "label": "Department"
+  },
+  {
+   "fieldname": "year",
+   "fieldtype": "Data",
+   "label": "Year"
+  },
+  {
+   "fieldname": "section_break_yuly",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "games",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Select Any ONE Game You Wish to Participate In",
+   "options": "\nCricket \u2013 Male\nKabaddi \u2013 Male\nVolleyball \u2013 Male\nChess \u2013 Male\nCarrom \u2013 Male\n400 Meter Race \u2013 Male\nLudo \u2013 Male & Female\nKho-Kho \u2013 Female\nCarrom \u2013 Female\n100 Meter Race \u2013 Female",
+   "reqd": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-11-30 17:41:40.524662",
+ "modified_by": "Administrator",
+ "module": "GKE SURVEY",
+ "name": "GPL Registration Form",
+ "owner": "mansi_g@gkexport.com",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

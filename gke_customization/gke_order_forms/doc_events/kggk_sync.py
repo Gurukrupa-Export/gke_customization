@@ -2276,6 +2276,56 @@ def _update_exclusions(doctype):
 	return IMMUTABLE_ON_UPDATE.get(doctype, set()) | TARGET_OWNED_ON_UPDATE.get(doctype, set())
 
 
+# Fields both sites edit, where an update carries a value only if it was changed here since the
+# version KGGK last received. Sent in full when the record is created on KGGK.
+#
+# "Is Photoshop Images" is ticked on GK and must tick on KGGK, but KGGK may untick it and keep it
+# unticked. Sent on every update, any later save here - even one that touched nothing else -
+# put GK's tick straight back.
+CHANGED_HERE_ONLY_ON_UPDATE = {"Item": ("custom_is_photoshop_images",)}
+
+# A Version is written a moment after the save whose `modified` a push records as `local_modified`.
+# One within this window of that timestamp belongs to the save that was already sent.
+SENT_VERSION_WINDOW_SECONDS = 2
+
+
+def _changed_here_since_last_push(doctype, name, fieldname, target):
+	"""Was ``fieldname`` changed on this site after the version KGGK last received?
+
+	True when nothing has been received yet - the record is being created or adopted, and the
+	value is needed to seed it.
+	"""
+	since = frappe.db.get_value(
+		STATE_DOCTYPE,
+		{"record_doctype": doctype, "record_name": name, "target_site": target},
+		"local_modified",
+	)
+	if not since:
+		return True
+	return bool(
+		frappe.get_all(
+			"Version",
+			filters={
+				"ref_doctype": doctype,
+				"docname": name,
+				"creation": (">", add_to_date(since, seconds=SENT_VERSION_WINDOW_SECONDS)),
+				"data": ("like", f'%"{fieldname}"%'),
+			},
+			limit=1,
+			pluck="name",
+		)
+	)
+
+
+def drop_fields_not_changed_here(doc, data, target):
+	"""Leave out of an update the `CHANGED_HERE_ONLY_ON_UPDATE` fields this site has not changed."""
+	for fieldname in CHANGED_HERE_ONLY_ON_UPDATE.get(doc.doctype, ()):
+		if fieldname in data and not _changed_here_since_last_push(
+			doc.doctype, doc.name, fieldname, target
+		):
+			data.pop(fieldname)
+
+
 def explicit_clears(doc, allowed_fields=None):
 	"""Fields that are empty here and must be emptied on the target too. Updates only.
 
@@ -3590,12 +3640,16 @@ def push_item(item_code, config, run, seen=None):
 		run.item_failed(item_code, message)
 		return False
 
+	lookup = target_name_if_known("Item", item_code, target_host)
+	if lookup:
+		drop_fields_not_changed_here(doc, data, target_host)
+
 	response, action, target_id, blocked = _send(
 		config,
 		"Item",
 		item_code,
 		data,
-		lookup=target_name_if_known("Item", item_code, target_host),
+		lookup=lookup,
 		run=run,
 		clears=explicit_clears(doc, allowed),
 		version=sent_version,
@@ -4576,6 +4630,9 @@ def _on_master_update(doc):
 			log_skip(NOT_PLAN_LINKED, doc.doctype, doc.name)
 			return
 
+		if _saved_without_changes(doc) and _mark_still_current(doc, target_host):
+			return
+
 		# Durable intent, written before the queue is touched. `frappe.enqueue` can refuse -
 		# redis unreachable, or `deduplicate` declining because a job with this id is already
 		# running, in which case the *current* edit is simply dropped - and an exception here
@@ -4600,6 +4657,41 @@ def _on_master_update(doc):
 		frappe.logger("kggk_sync").exception(
 			f"could not queue the KGGK push for {doc.doctype} {doc.name}"
 		)
+
+
+def _saved_without_changes(doc):
+	"""Did this save leave every field as it was?
+
+	KGGK pushes its own saves of an Item back here, usually carrying the values it got from here.
+	Sent on again, that save puts this site's whole record back over KGGK's, a moment after the
+	user there changed it.
+	"""
+	get_before = getattr(doc, "get_doc_before_save", None)
+	before = get_before() if callable(get_before) else None
+	if not before:
+		return False
+	from frappe.core.doctype.version.version import get_diff
+
+	diff = get_diff(before, doc)
+	return not (diff and (diff.changed or diff.added or diff.removed or diff.row_changed))
+
+
+def _mark_still_current(doc, target):
+	"""Move a Synced record's `local_modified` to this save, so the reconciler does not send it.
+
+	Only a Synced record: anything else still owes KGGK a version, and a save is how a user asks
+	for it to be sent again. Returns whether the record was marked.
+	"""
+	state = frappe.db.get_value(
+		STATE_DOCTYPE,
+		{"record_doctype": doc.doctype, "record_name": doc.name, "target_site": target},
+		["name", "status"],
+		as_dict=True,
+	)
+	if not state or state.status != "Synced":
+		return False
+	frappe.db.set_value(STATE_DOCTYPE, state.name, "local_modified", doc.modified, update_modified=False)
+	return True
 
 
 def item_on_update(doc, method=None):

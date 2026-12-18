@@ -1,0 +1,113 @@
+/*
+ * HR Deskboard - look and feel.
+ * Built on Frappe desk theme tokens (--card-bg, --border-color, ...) so it follows light/dark mode.
+ * Markup lives in hr_deskboard.html, behaviour in hr_deskboard.js.
+ */
+
+/* ---------- page shell ---------- */
+.hrd-root { padding: 16px 28px 28px; }
+.hrd-filters.row { margin-left: -8px; margin-right: -8px; }
+
+/* ---------- tabs ---------- */
+.hrd-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.hrd-tab { padding: 10px 12px; font-weight: 600; color: var(--text-muted); cursor: pointer; text-align: center;
+	display: flex; align-items: center; justify-content: center; min-height: 44px;
+	border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg, #fff); }
+.hrd-tab:hover { color: var(--text-color); background: var(--control-bg, #f4f5f6); }
+.hrd-tab.active { color: #fff; background: var(--primary); border-color: var(--primary); }
+@media (max-width: 768px) { .hrd-tabs { grid-template-columns: repeat(2, 1fr); } }
+.hrd-placeholder { padding: 60px 0; text-align: center; color: var(--text-muted); }
+
+/* ---------- KPI cards ---------- */
+.hrd-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; }
+.hrd-mp-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.hrd-mp-cards--3 { grid-template-columns: repeat(3, 1fr); margin-top: 12px; }
+.hrd-mp-cards--5 { grid-template-columns: repeat(5, 1fr); margin-top: 12px; }
+.hrd-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
+	padding: 28px 12px; text-align: center; box-shadow: var(--shadow-sm); cursor: pointer;
+	transition: box-shadow .15s, transform .15s; }
+.hrd-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
+.hrd-value { font-size: 48px; font-weight: 700; line-height: 1.1; color: var(--heading-color); }
+.hrd-label { margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--text-color); }
+
+/* ---------- boxes, sections ---------- */
+.hrd-box { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
+	padding: 16px 20px; box-shadow: var(--shadow-sm); margin-top: 16px; }
+.hrd-box--half { max-width: 50%; }
+.hrd-box-title { font-weight: 600; font-size: 15px; margin-bottom: 8px; color: var(--heading-color); }
+.hrd-section { font-size: 22px; font-weight: 700; margin: 28px 0 0; color: var(--heading-color); }
+.hrd-section--first { margin-top: 8px; }
+.hrd-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.hrd-two .hrd-box { margin-top: 16px; }
+.hrd-empty { padding: 60px 0; text-align: center; color: var(--text-muted); font-weight: 600; }
+.hrd-scroll { max-height: 360px; overflow: auto; }
+.hrd-scroll--tall { max-height: 520px; overflow: auto; }
+.hrd-table { margin: 0; }
+.hrd-r { text-align: right; }
+.hrd-click { cursor: pointer; }
+
+/* ---------- donut + legend ---------- */
+.hrd-donut-wrap { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; }
+.hrd-donut-chart { flex: 0 1 340px; min-width: 260px; }
+.hrd-legend td { padding: 2px 10px 2px 0; font-size: 14px; }
+.hrd-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; }
+
+/* ---------- manpower pyramid ---------- */
+.hrd-pyr-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
+.hrd-pyr-label { width: 70px; flex: none; text-align: right; color: var(--text-muted);
+	overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrd-pyr-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; font-size: 13px; }
+.hrd-pyr-bar { height: 22px; border-radius: 3px; min-width: 2px; }
+.hrd-pyr-val { color: var(--text-muted); }
+
+/* ---------- attrition tab ---------- */
+/* fixed two-column layout so both donut boxes look identical whatever the label length */
+.hrd-donut-wrap--fixed { flex-wrap: nowrap; justify-content: flex-start; gap: 12px; }
+.hrd-donut-wrap--fixed .hrd-legend { flex: 0 0 56%; width: 56%; }
+.hrd-donut-wrap--fixed .hrd-legend td:first-child { white-space: normal; word-break: break-word; }
+.hrd-donut-wrap--fixed .hrd-legend td.hrd-leg-val { white-space: nowrap; text-align: right; padding-left: 12px; }
+.hrd-donut-wrap--fixed .hrd-donut-chart { flex: 1 1 0; min-width: 0; max-width: 260px; }
+.hrd-card--na { cursor: default; padding: 14px 12px; }
+.hrd-card--na:hover { transform: none; box-shadow: var(--shadow-sm); }
+.hrd-na-title { font-weight: 600; text-align: left; }
+.hrd-na-icon { font-size: 34px; color: var(--text-muted); }
+.hrd-na-text { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.hrd-pager { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; color: var(--text-muted); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 992px) {
+	.hrd-grid, .hrd-mp-cards, .hrd-mp-cards--5, .hrd-mp-cards--3 { grid-template-columns: repeat(2, 1fr); }
+	.hrd-two { grid-template-columns: 1fr; }
+	.hrd-box--half { max-width: 100%; }
+}
+@media (max-width: 480px) {
+	.hrd-grid, .hrd-mp-cards, .hrd-mp-cards--5, .hrd-mp-cards--3 { grid-template-columns: 1fr; }
+	.hrd-value { font-size: 36px; }
+}
+.hrd-donut-chart .chart-legend { display: none; }
+.hrd-donut-chart .frappe-chart { margin: 0 auto; }
+.hrd-donut-wrap { min-height: 0; padding: 4px 0; }
+
+/* ---------- vertical bars with tilted labels (Branch / Department wise) ---------- */
+.hrd-vbars { display: flex; align-items: flex-end; gap: 6px; overflow-x: auto; overflow-y: hidden; padding-top: 8px; }
+.hrd-vb { flex: 1 0 34px; max-width: 80px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+.hrd-vb-val { font-size: 12px; color: var(--text-muted); margin-bottom: 2px; }
+.hrd-vb-bar { width: 70%; max-width: 40px; background: #ef8c8c; border-radius: 3px 3px 0 0; }
+.hrd-vb:hover .hrd-vb-bar { background: #e55a5a; }
+.hrd-vb-lab { position: relative; width: 100%; }
+.hrd-vb-lab span { position: absolute; top: 6px; right: 50%; transform-origin: 100% 0; transform: rotate(-45deg);
+	white-space: nowrap; font-size: 12px; color: var(--text-color); }
+
+/* ---------- tab loader: a tab shows only a spinner until all its data has loaded ---------- */
+.hrd-loader { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+	min-height: 360px; color: var(--text-muted); font-weight: 600; }
+.hrd-loading > *:not(.hrd-loader) { display: none !important; }
+.hrd-loading > .hrd-loader { display: flex; }
+.hrd-spinner { width: 46px; height: 46px; border-radius: 50%; border: 4px solid var(--border-color);
+	border-top-color: var(--primary); animation: hrd-spin .8s linear infinite; }
+@keyframes hrd-spin { to { transform: rotate(360deg); } }
+
+/* ---------- payroll tab ---------- */
+.hrd-card--chart { cursor: default; padding: 14px 12px; text-align: left; min-height: 160px; }
+.hrd-card--chart:hover { transform: none; box-shadow: var(--shadow-sm); }
+.hrd-card--chart .hrd-vbars { min-height: 0; }

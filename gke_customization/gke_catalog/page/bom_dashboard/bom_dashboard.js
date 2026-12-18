@@ -95,6 +95,7 @@ class BomDashboard {
 		this.make_link('customer', 'Customer', __('All Customers'));
 		this.make_link('branch', 'Branch', __('All Branches'));
 		this.make_link('assigned_to', 'User', __('Assigned To'));
+		this.make_link('created_by', 'User', __('All Users'));
 
 		this.f.daterange = frappe.ui.form.make_control({
 			df: { fieldname: 'order_date_range', fieldtype: 'DateRange', placeholder: __('All Dates'), onchange: () => this.refresh() },
@@ -118,6 +119,8 @@ class BomDashboard {
 			this.refresh();
 		});
 		this.$('[data-field="assignee-search"]').on('input', () => this.filter_workload());
+		this.$('[data-field="metal-select"]').on('change', () => this.refresh());
+		this.$('[data-field="item-order-type"]').on('change', () => this.data && this.render_kpis(this.data));
 
 		// default view: today's orders
 		this.$('[data-field="period-select"]').val('today');
@@ -138,11 +141,13 @@ class BomDashboard {
 	}
 
 	clear_filters() {
-		['category', 'customer', 'branch', 'assigned_to'].forEach((k) => this.f[k].set_value(''));
+		['category', 'customer', 'branch', 'assigned_to', 'created_by'].forEach((k) => this.f[k].set_value(''));
 		this.f.daterange.set_value('');
 		this.$('[data-field="period-select"]').val('');
 		this.$('[data-field="matrix-filter"]').val('');
 		this.$('[data-field="matrix-status-filter"]').val('');
+		this.$('[data-field="metal-select"]').val('');
+		this.$('[data-field="item-order-type"]').val('');
 		this.state.matrix_stock_filter = '';
 		this.state.matrix_status_filter = '';
 		this.reset_tabs();
@@ -168,6 +173,8 @@ class BomDashboard {
 			customer: v('customer'),
 			branch: v('branch'),
 			assigned_to: v('assigned_to'),
+			created_by: v('created_by'),
+			metal_type: this.$('[data-field="metal-select"]').val() || undefined,
 			from_date: range && range[0] ? range[0] : undefined,
 			to_date: range && range[1] ? range[1] : undefined,
 			setting_type: this.state.setting_type || undefined,
@@ -236,11 +243,11 @@ class BomDashboard {
 			approved: 'green', rejected: 'red', other: 'gray',
 		};
 
-		const tile = (label, count, segment, accent, cls = '') => `
+		const tile = (label, count, segment, accent, cls = '', sub = '') => `
 			<div class="bom-kpi ${cls}" ${accent ? `style="--bom-accent:var(--bom-${accent})"` : ''}>
 				<div class="bom-kpi__label">${esc(label)}</div>
 				<div class="bom-kpi__count" data-segment="${this.seg(segment)}">${this.fmt(count)}</div>
-				${cls.includes('total') ? '' : `<div class="bom-kpi__pct">${pct(count)}% of total</div>`}
+				${cls.includes('total') ? '' : `<div class="bom-kpi__pct">${esc(sub) || pct(count) + '% of total'}</div>`}
 			</div>`;
 
 		const status = [tile(__('Total BOM Orders'), total, { type: 'total' }, '', 'bom-kpi--total')]
@@ -258,9 +265,22 @@ class BomDashboard {
 			.map(([label, key]) => tile(label, d.stock[key], { type: 'stock_split', key }, ''))
 			.join('');
 
+		const forms = d.order_forms || {};
+		const items = d.items || {};
+		const extra = [
+			tile(__('Order Forms'), forms.count, { type: 'order_form' }, '', '', `${this.fmt(forms.orders)} ${__('orders')}`),
+			this.$('[data-field="item-order-type"]').val() === 'with_order'
+				? tile(__('Items With Order'), items.with_order, { type: 'item_with_order' }, '', '', __('created from orders'))
+				: tile(__('Items Without Order'), items.without_order, { type: 'item_no_order' }, '', '', __('created manually')),
+			tile(__('Items Created'), items.created, { type: 'items_created' }, '', '', this.f.created_by.get_value() || __('all users')),
+			tile(__('Sketch Order Templates'), items.sketch_templates, { type: 'item_sketch_template' }, '', '', __('from sketch orders')),
+			tile(__('Order Notifications'), d.assigned_orders, { type: 'assigned_orders' }, '', '', `${this.fmt(d.order_notifications)} ${__('unread')}`),
+		].join('');
+
 		this.$kpi.html(
 			`<div class="bom-kpi-row bom-kpi-row--status">${status}</div>` +
-				`<div class="bom-kpi-row bom-kpi-row--flags">${stock}</div>`
+				`<div class="bom-kpi-row bom-kpi-row--flags">${stock}</div>` +
+				`<div class="bom-kpi-row bom-kpi-row--flags bom-kpi-row--extra">${extra}</div>`
 		);
 	}
 
@@ -375,15 +395,80 @@ class BomDashboard {
 		);
 	}
 
+	// ---------- order notifications ----------
+
+	open_notifications() {
+		this.call('get_order_notifications').then((r) => {
+			const esc = frappe.utils.escape_html;
+			const text = (html) => esc($('<div>').html(html || '').text());
+			const d = new frappe.ui.Dialog({
+				title: __('Order Notifications'),
+				size: 'large',
+				primary_action_label: __('Mark all read'),
+				primary_action: () => {
+					this.call('mark_all_order_notifications_read').then(() => {
+						d.hide();
+						this.load();
+					});
+				},
+			});
+			const cats = (r && r.categories) || [];
+			d.$body.html(
+				cats.length
+					? cats
+							.map(
+								(c) => `
+				<div class="bom-notif__group">
+					<div class="bom-notif__group-title">${esc(c.type)} (${c.items.length})</div>
+					${c.items
+						.map(
+							(n) => `
+						<div class="bom-notif__item" data-name="${esc(n.name)}" data-order="${esc(n.document_name || '')}">
+							<div class="bom-notif__subject">${text(n.subject)}</div>
+							<div class="bom-notif__meta">${esc(n.document_name || '')} &middot; ${frappe.datetime.prettyDate(n.creation)}</div>
+						</div>`
+						)
+						.join('')}
+				</div>`
+							)
+							.join('') +
+							(r.count > r.shown
+								? `<div class="bom-thumb-more">${__('Showing latest {0} of {1}', [r.shown, r.count])}</div>`
+								: '')
+					: `<div class="bomdash__empty">${__('No unread Order notifications')}</div>`
+			);
+			d.$body.on('click', '.bom-notif__item', (e) => {
+				const $i = $(e.currentTarget);
+				const order = $i.attr('data-order');
+				this.call('mark_order_notification_read', { name: $i.attr('data-name') }).then(() => {
+					d.hide();
+					this.load();
+					if (order) frappe.set_route('Form', 'Order', order);
+				});
+			});
+			d.show();
+		});
+	}
+
 	// ---------- click-through ----------
 
 	open_segment(el) {
 		const segment = JSON.parse($(el).attr('data-segment'));
+		if (segment.type === 'notifications') return this.open_notifications();
 		this.call('get_segment_orders', { ...this.args(), segment }, { freeze: true }).then((r) => {
+			if (r && r.filters) {
+				// Item tiles: open the Item list with filters instead of a name list
+				frappe.route_options = r.filters;
+				frappe.set_route('List', r.doctype);
+				return;
+			}
 			const names = (r && r.names) || [];
 			if (!names.length) {
 				frappe.show_alert({ message: __('No records in this segment'), indicator: 'orange' });
 				return;
+			}
+			if (r.truncated) {
+				frappe.show_alert({ message: __('Showing the first {0} items only', [names.length]), indicator: 'orange' });
 			}
 			frappe.route_options = { name: ['in', names] };
 			frappe.set_route('List', r.doctype);
