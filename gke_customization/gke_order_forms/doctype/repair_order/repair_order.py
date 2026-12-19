@@ -16,7 +16,7 @@ class RepairOrder(Document):
 	def before_insert(self):
 		if self.bom:
 			fetch_bom_details(self)
-		if self.required_design in  ["No","CAD"] and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered"]:
+		if self.required_design in  ["No","CAD"] and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered","Customer Goods (Other Company Manufactured)"]:
 			fetch_bom_details(self)
 
 	def on_submit(self):
@@ -35,7 +35,7 @@ class RepairOrder(Document):
 		# 		frappe.msgprint("New Order Form Created: {0}".format(get_link_to_form("Order Form",order_form_id)))
 		
 		if self.required_design == 'No':
-			if self.product_type in ['Customer Goods (Company Manufactured) - Sold & Delivered','Company Goods - Branch Sales , Unsold & Undelivered']:
+			if self.product_type in ['Customer Goods (Company Manufactured) - Sold & Delivered','Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Other Company Manufactured)']:
 				# frappe.db.set_value('Item',self.item,'custom_repair_order',self.name)
 				# frappe.db.set_value('Item',self.item,'custom_repair_order_form',self.serial_and_design_code_order_form)
 				frappe.db.set_value(self.doctype, self.name, "new_item_code", self.item)
@@ -50,7 +50,7 @@ class RepairOrder(Document):
 				# frappe.msgprint(("New Item Created: {0}".format(get_link_to_form("Item",item_variant))))
 				# frappe.db.set_value(self.doctype, self.name, "new_item_code", item_variant)
 				# frappe.db.set_value(self.doctype, self.name, "item", item_variant)	
-		if self.workflow_state == "BOM Created" and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered"]:
+		if self.workflow_state == "BOM Created" and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered","Customer Goods (Other Company Manufactured)"]:
 					bom_creation(self)
 
 	def on_update_after_submit(self):
@@ -85,7 +85,7 @@ def fetch_bom_details(self):
 	source_bom = None
 	if self.bom:
 		source_bom = frappe.get_doc("BOM", self.bom)
-	if self.required_design in ["No",'CAD'] and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered"]:
+	if self.required_design in ["No",'CAD'] and self.product_type in ["Company Goods - Branch Sales , Unsold & Undelivered","Customer Goods (Company Manufactured) - Sold & Delivered","Customer Goods (Other Company Manufactured)"]:
 		source_bom = frappe.get_doc("BOM", self.serial_no_bom)
 
 	self.set("metal_detail", [])
@@ -527,7 +527,7 @@ def set_value_in_sketch_child_table(order_form_doc,self):
 		# 	pass
 	
 def workflow_state_maker(self):
-	if self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered']:
+	if self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered',"Customer Goods (Other Company Manufactured)"]:
 		bom_or_cad = 'Duplicate BOM'
 	else:
 		bom_or_cad = 'CAD'
@@ -537,9 +537,9 @@ def set_item_type(self):
 	item_type = ''
 	if self.product_type == 'Customer Goods (Other Company Manufactured)':
 		item_type = 'Template and Variant'
-	elif self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered'] and self.repair_type =='Modified Raw Material':
+	elif self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered',"Customer Goods (Other Company Manufactured)"] and self.repair_type =='Modified Raw Material':
 		item_type = 'Only Variant'
-	elif self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered'] and self.repair_type =='Modified Product':
+	elif self.product_type in ['Company Goods - Branch Sales , Unsold & Undelivered','Customer Goods (Company Manufactured) - Sold & Delivered',"Customer Goods (Other Company Manufactured)"] and self.repair_type =='Modified Product':
 		item_type = 'Template and Variant'
 	return item_type
 
