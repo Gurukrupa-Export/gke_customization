@@ -145,49 +145,74 @@
 	color: var(--mfg-ink-dim);
 }
 
-/* ---------- theme picker (1 / 2 / 3, like page-number boxes) - right end of the top bar ---------- */
+/* ---------- theme picker (palette label + one colour swatch per theme) - right end of the top bar ---------- */
+/* shared by every theme: each swatch always shows its own theme's background + accent colour */
 
 .mfgdash__themes {
 	display: inline-flex;
 	align-items: center;
 	height: 30px;
-	gap: 4px;
+	gap: 8px;
 	margin-left: auto;
 	padding-left: 10px;
 	border-left: 1px solid var(--mfg-border-soft);
 }
 
-.mfgdash__theme-btn {
-	width: 24px;
-	height: 24px;
+.mfgdash__themes-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin-right: 2px;
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--mfg-ink-faint);
+	white-space: nowrap;
+}
+
+.mfgdash__themes-label svg {
+	width: 15px;
+	height: 15px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.6;
+	stroke-linejoin: round;
+}
+
+.mfgdash__theme-btn[data-theme-no="1"] { --mfg-swatch-bg: #fbeef2; --mfg-swatch-accent: #b83a6b; }
+.mfgdash__theme-btn[data-theme-no="2"] { --mfg-swatch-bg: #f7f7f4; --mfg-swatch-accent: #1f3f99; }
+.mfgdash__theme-btn[data-theme-no="3"] { --mfg-swatch-bg: #faf7f2; --mfg-swatch-accent: #6b2e8a; }
+.mfgdash__theme-btn[data-theme-no="4"] { --mfg-swatch-bg: #eef2f7; --mfg-swatch-accent: #2563eb; }
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn {
+	width: 20px;
+	height: 20px;
 	padding: 0;
 	border: 1px solid var(--mfg-border);
-	border-radius: 4px;
-	background: var(--mfg-panel-alt);
-	color: var(--mfg-ink-dim);
-	font-family: var(--mfg-mono);
-	font-size: 11.5px;
-	font-weight: 700;
-	line-height: 1;
+	border-radius: 50%;
+	background: linear-gradient(135deg, var(--mfg-swatch-bg) 0 50%, var(--mfg-swatch-accent) 50% 100%);
+	font-size: 0;
 	cursor: pointer;
-	box-shadow: 0 1px 0 var(--mfg-bevel-hi) inset;
-	transition: color 0.15s, border-color 0.15s, background 0.15s;
+	box-shadow: none;
+	transition: transform 0.15s;
 }
 
-.mfgdash__theme-btn:hover {
-	color: var(--mfg-ink);
-	border-color: var(--mfg-brass);
+.mfgdash .mfgdash__themes .mfgdash__theme-btn::after {
+	content: none;
 }
 
-.mfgdash__theme-btn.is-active {
-	background: var(--mfg-brass);
-	border-color: var(--mfg-brass);
-	color: var(--mfg-panel);
+.mfgdash .mfgdash__themes .mfgdash__theme-btn:hover {
+	transform: scale(1.12);
 }
 
-.mfgdash__theme-btn:focus-visible {
+/* picked swatch: a ring in the current theme's accent */
+.mfgdash .mfgdash__themes .mfgdash__theme-btn.is-active {
 	outline: 2px solid var(--mfg-brass);
-	outline-offset: 1px;
+	outline-offset: 2px;
+}
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn:focus-visible {
+	outline: 2px dotted var(--mfg-ink-dim);
+	outline-offset: 2px;
 }
 
 /* while the picked theme's stylesheet is being fetched */
