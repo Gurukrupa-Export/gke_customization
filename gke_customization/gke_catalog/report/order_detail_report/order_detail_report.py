@@ -1,7 +1,9 @@
 import frappe
 from frappe import _
 from frappe.utils import get_url
+from html import escape
 from datetime import datetime, timedelta
+
 
 def execute(filters=None):
     columns = get_columns(filters)
@@ -9,22 +11,50 @@ def execute(filters=None):
 
     return columns, data
 
+
 def get_columns(filters=None):
     columns = [
-        {"label": "Manufacturing Work Order ID", "fieldname": "mwo_id", "fieldtype": "Link", "options": "Manufacturing Work Order", "sticky":True},
+        {
+            "label": "Manufacturing Work Order ID",
+            "fieldname": "mwo_id",
+            "fieldtype": "Link",
+            "options": "Manufacturing Work Order",
+            "sticky": True,
+        },
         {"label": "Posting Date", "fieldname": "mwo_posting_date", "fieldtype": "Data"},
         {"label": "Is Finding MWO", "fieldname": "mwo_is_finding", "fieldtype": "Data"},
-        {"label": "Customer Code", "fieldname": "mwo_customer", "fieldtype": "Link", "options": "Customer"},
+        {
+            "label": "Customer Code",
+            "fieldname": "mwo_customer",
+            "fieldtype": "Link",
+            "options": "Customer",
+        },
         {"label": "Old Cust_Code", "fieldname": "old_cust_code", "fieldtype": "Data"},
-        
         {"label": "Customer PO No.", "fieldname": "customer_po", "fieldtype": "Data"},
         {"label": "PMO", "fieldname": "pmo_name", "fieldtype": "Data"},
-
-        {"label": "Manufacturing Plan ID", "fieldname": "mwo_mp_id", "fieldtype": "Link", "options": "Manufacturing Plan"},
+        {
+            "label": "Manufacturing Plan ID",
+            "fieldname": "mwo_mp_id",
+            "fieldtype": "Link",
+            "options": "Manufacturing Plan",
+        },
         {"label": "Design ID", "fieldname": "mwo_design_id", "fieldtype": "Data"},
-        {"label": "MFG BOM", "fieldname": "mwo_mfg_bom", "fieldtype": "Link", "options": "BOM"},
-        {"label": "Item Category", "fieldname": "mwo_item_category", "fieldtype": "Data"},
-        {"label": "Item Sub Category", "fieldname": "mwo_item_subcategory", "fieldtype": "Data"},
+        {
+            "label": "MFG BOM",
+            "fieldname": "mwo_mfg_bom",
+            "fieldtype": "Link",
+            "options": "BOM",
+        },
+        {
+            "label": "Item Category",
+            "fieldname": "mwo_item_category",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Item Sub Category",
+            "fieldname": "mwo_item_subcategory",
+            "fieldtype": "Data",
+        },
         {"label": "MWO Qty", "fieldname": "mwo_qty", "fieldtype": "Int"},
         {"label": "Setting Type", "fieldname": "mwo_setting_type", "fieldtype": "Data"},
         {"label": "Manufacturer", "fieldname": "mwo_manufacturer", "fieldtype": "Data"},
@@ -33,69 +63,238 @@ def get_columns(filters=None):
         {"label": "Metal Touch", "fieldname": "mwo_metal_touch", "fieldtype": "Data"},
         {"label": "Metal Color", "fieldname": "mwo_metal_color", "fieldtype": "Data"},
         {"label": "Metal Purity", "fieldname": "mwo_metal_purity", "fieldtype": "Data"},
-        {"label": "Gross Wt", "fieldname": "mwo_gross_wt", "fieldtype": "Float", "precision": 4},
-        {"label": "Net Wt", "fieldname": "mwo_net_wt", "fieldtype": "Float", "precision": 4},
+        {
+            "label": "Gross Wt",
+            "fieldname": "mwo_gross_wt",
+            "fieldtype": "Float",
+            "precision": 4,
+        },
+        {
+            "label": "Net Wt",
+            "fieldname": "mwo_net_wt",
+            "fieldtype": "Float",
+            "precision": 4,
+        },
         # {"label": "Metal Wt", "fieldname": "mwo_metal_wt", "fieldtype": "Data"},
-        {"label": "Finding Wt", "fieldname": "mwo_finding_wt", "fieldtype": "Float", "precision": 2},
-        {"label": "Diamond Wt (cts)", "fieldname": "mwo_diam_wt", "fieldtype": "Float", "precision": 4},
-        {"label": "Gemstone Wt (cts)", "fieldname": "mwo_gem_wt", "fieldtype": "Float", "precision": 4},
-        {"label": "Other Wt", "fieldname": "mwo_other_wt", "fieldtype": "Float", "precision": 2},
-        {"label": "Diamond Wt (Gram)", "fieldname": "mwo_diam_wt_gm", "fieldtype": "Float", "precision": 4},
+        {
+            "label": "Finding Wt",
+            "fieldname": "mwo_finding_wt",
+            "fieldtype": "Float",
+            "precision": 2,
+        },
+        {
+            "label": "Diamond Wt (cts)",
+            "fieldname": "mwo_diam_wt",
+            "fieldtype": "Float",
+            "precision": 4,
+        },
+        {
+            "label": "Gemstone Wt (cts)",
+            "fieldname": "mwo_gem_wt",
+            "fieldtype": "Float",
+            "precision": 4,
+        },
+        {
+            "label": "Other Wt",
+            "fieldname": "mwo_other_wt",
+            "fieldtype": "Float",
+            "precision": 2,
+        },
+        {
+            "label": "Diamond Wt (Gram)",
+            "fieldname": "mwo_diam_wt_gm",
+            "fieldtype": "Float",
+            "precision": 4,
+        },
         {"label": "Diamond Pcs", "fieldname": "mwo_diam_pcs", "fieldtype": "Int"},
         {"label": "Gemstone Pcs", "fieldname": "mwo_gem_pcs", "fieldtype": "Int"},
         # {"label": "Parent Manufacturing Order ID", "fieldname": "parent_mfg_order", "fieldtype": "Link", "options": "Parent Manufacturing Order"},
         {"label": "Order Type", "fieldname": "mwo_order_type", "fieldtype": "Data"},
-        {"label": "Delivery Date", "fieldname": "mwo_delivery_date", "fieldtype": "Date"},
-        {"label": "Updated Delivery Date", "fieldname": "mwo_updated_delivery_date", "fieldtype": "Date"},
-        {"label": "Manufacturing Operation ID", "fieldname": "mop_id", "fieldtype": "Link", "options": "Manufacturing Operation"},
+        {
+            "label": "Delivery Date",
+            "fieldname": "mwo_delivery_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Updated Delivery Date",
+            "fieldname": "mwo_updated_delivery_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Manufacturing Operation ID",
+            "fieldname": "mop_id",
+            "fieldtype": "Link",
+            "options": "Manufacturing Operation",
+        },
         {"label": "MOP Status", "fieldname": "mop_status", "fieldtype": "Data"},
         {"label": "Operation", "fieldname": "mop_operation", "fieldtype": "Data"},
         # {"label": "Status", "fieldname": "mop_status", "fieldtype": "Data"},
         {"label": "Department", "fieldname": "mop_department", "fieldtype": "Data"},
-        {"label": "Employee ID", "fieldname": "mop_employee", "fieldtype": "Link", "options": "Employee"},
+        {
+            "label": "Employee ID",
+            "fieldname": "mop_employee",
+            "fieldtype": "Link",
+            "options": "Employee",
+        },
         {"label": "Employee Name", "fieldname": "mop_emp_name", "fieldtype": "Data"},
-        {"label": "Subcontractor", "fieldname": "mo_subcontractor", "fieldtype": "Data"},
+        {
+            "label": "Subcontractor",
+            "fieldname": "mo_subcontractor",
+            "fieldtype": "Data",
+        },
         # {"label": "Main Slip No", "fieldname": "mop_main_slip", "fieldtype": "Data"},
-        {"label": "Diamond Quality", "fieldname": "pmo_diam_quality", "fieldtype": "Data"},
-        {"label": "Customer Gold", "fieldname": "pmo_is_cust_gold", "fieldtype": "Data"},
-        {"label": "Customer Diamond", "fieldname": "pmo_is_cust_diam", "fieldtype": "Data"},
-        {"label": "Customer Gemstone", "fieldname": "pmo_is_cust_gem", "fieldtype": "Data"},
-        {"label": "Customer Chain", "fieldname": "pmo_is_cust_material", "fieldtype": "Data"},
+        {
+            "label": "Diamond Quality",
+            "fieldname": "pmo_diam_quality",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Customer Gold",
+            "fieldname": "pmo_is_cust_gold",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Customer Diamond",
+            "fieldname": "pmo_is_cust_diam",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Customer Gemstone",
+            "fieldname": "pmo_is_cust_gem",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Customer Chain",
+            "fieldname": "pmo_is_cust_material",
+            "fieldtype": "Data",
+        },
         # {"label": "Company Name", "fieldname": "pmo_company", "fieldtype": "Data"},
         {"label": "Due Days", "fieldname": "pmo_due_days", "fieldtype": "Data"},
-        {"label": "Est. Delivery Date", "fieldname": "pmo_est_delivery_date", "fieldtype": "Date"},
-        {"label": "Est. Delivery Days", "fieldname": "pmo_est_delivery_days", "fieldtype": "Data"},
-        {"label": "Manufacturing End Date", "fieldname": "manufacturing_end_date", "fieldtype": "Data"},
-        {"label": "Order Form ID", "fieldname": "pmo_order_form_id", "fieldtype": "Link", "options": "Order Form"},
-        {"label": "Order Form Date", "fieldname": "pmo_order_form_date", "fieldtype": "Date"},
-        {"label": "Quotation ID", "fieldname": "pmo_quotation_id", "fieldtype": "Link", "options": "Quotation"},
-        {"label": "Sales Order ID", "fieldname": "pmo_sales_order_id", "fieldtype": "Link", "options": "Sales Order"},
+        {
+            "label": "Est. Delivery Date",
+            "fieldname": "pmo_est_delivery_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Est. Delivery Days",
+            "fieldname": "pmo_est_delivery_days",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Manufacturing End Date",
+            "fieldname": "manufacturing_end_date",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Order Form ID",
+            "fieldname": "pmo_order_form_id",
+            "fieldtype": "Link",
+            "options": "Order Form",
+        },
+        {
+            "label": "Order Form Date",
+            "fieldname": "pmo_order_form_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Quotation ID",
+            "fieldname": "pmo_quotation_id",
+            "fieldtype": "Link",
+            "options": "Quotation",
+        },
+        {
+            "label": "Sales Order ID",
+            "fieldname": "pmo_sales_order_id",
+            "fieldtype": "Link",
+            "options": "Sales Order",
+        },
         {"label": "Customer PO", "fieldname": "pmo_customer_po", "fieldtype": "Data"},
-        {"label": "Jewelex Order No", "fieldname": "pmo_jewelex_order_no", "fieldtype": "Data"},
-        {"label": "Jewelex Batch No", "fieldname": "pmo_jewelex_batch_no", "fieldtype": "Data"},
-        
-        {"label": "Parent Quotation ID", "fieldname": "pmo_parent_quotation_id", "fieldtype": "Link", "options": "Quotation"},
-        {"label": "Parent Sales Order ID", "fieldname": "pmo_parent_sales_order_id", "fieldtype": "Link", "options": "Sales Order"},
-        {"label": "Parent Plan ID", "fieldname": "pmo_parent_plan_id", "fieldtype": "Link", "options": "Manufacturing Plan"},
-        {"label": "Ref Customer ID", "fieldname": "pmo_ref_customer_id", "fieldtype": "Link", "options": "Customer"},
-        {"label": "Ref Customer Name", "fieldname": "pmo_ref_customer_name", "fieldtype": "Data"},
-        
-        {"label": "Quotation Creation Date", "fieldname": "q_creation_date", "fieldtype": "Date"},
+        {
+            "label": "Jewelex Order No",
+            "fieldname": "pmo_jewelex_order_no",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Jewelex Batch No",
+            "fieldname": "pmo_jewelex_batch_no",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Parent Quotation ID",
+            "fieldname": "pmo_parent_quotation_id",
+            "fieldtype": "Link",
+            "options": "Quotation",
+        },
+        {
+            "label": "Parent Sales Order ID",
+            "fieldname": "pmo_parent_sales_order_id",
+            "fieldtype": "Link",
+            "options": "Sales Order",
+        },
+        {
+            "label": "Parent Plan ID",
+            "fieldname": "pmo_parent_plan_id",
+            "fieldtype": "Link",
+            "options": "Manufacturing Plan",
+        },
+        {
+            "label": "Ref Customer ID",
+            "fieldname": "pmo_ref_customer_id",
+            "fieldtype": "Link",
+            "options": "Customer",
+        },
+        {
+            "label": "Ref Customer Name",
+            "fieldname": "pmo_ref_customer_name",
+            "fieldtype": "Data",
+        },
+        {
+            "label": "Quotation Creation Date",
+            "fieldname": "q_creation_date",
+            "fieldtype": "Date",
+        },
         {"label": "Quotation Quantity", "fieldname": "q_total_qty", "fieldtype": "Int"},
         {"label": "Quotation Branch", "fieldname": "q_branch", "fieldtype": "Data"},
-        {"label": "Sales Order Creation Date", "fieldname": "so_creation_date", "fieldtype": "Date"},
-        {"label": "Sales Order Delivery Date", "fieldname": "so_delivery_date", "fieldtype": "Date"},
-        {"label": "Sales Order Quantity", "fieldname": "so_total_qty", "fieldtype": "Int"},
-        {"label": "Serial No Creator", "fieldname": "sn_creator_id", "fieldtype": "Link", "options": "Serial Number Creator"},
+        {
+            "label": "Sales Order Creation Date",
+            "fieldname": "so_creation_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Sales Order Delivery Date",
+            "fieldname": "so_delivery_date",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "Sales Order Quantity",
+            "fieldname": "so_total_qty",
+            "fieldtype": "Int",
+        },
+        {
+            "label": "Serial No Creator",
+            "fieldname": "sn_creator_id",
+            "fieldtype": "Link",
+            "options": "Serial Number Creator",
+        },
         {"label": "Serial No", "fieldname": "sn_serial_no", "fieldtype": "Data"},
-        {"label": "Serial No Date", "fieldname": "serial_creation", "fieldtype": "Date"},
-        {"label": "FG BOM", "fieldname": "sn_fg_bom", "fieldtype": "Link", "options": "BOM"},
+        {
+            "label": "Serial No Date",
+            "fieldname": "serial_creation",
+            "fieldtype": "Date",
+        },
+        {
+            "label": "FG BOM",
+            "fieldname": "sn_fg_bom",
+            "fieldtype": "Link",
+            "options": "BOM",
+        },
     ]
     return columns
 
+
 def get_data(filters):
     conditions = get_conditions(filters)
-    
+
     query = f"""
     SELECT 
     mwo.name AS mwo_id,
@@ -203,7 +402,9 @@ def get_data(filters):
     data = frappe.db.sql(query, as_dict=1)
 
     for row in data:
-        row["mwo_design_id"] = build_design_id_with_image(row.get("mwo_design_id"), row.get("mwo_design_image"))
+        row["mwo_design_id"] = build_design_id_with_image(
+            row.get("mwo_design_id"), row.get("mwo_design_image")
+        )
 
     return data
 
@@ -212,69 +413,31 @@ def build_design_id_with_image(design_id, image):
     if not design_id:
         return design_id
 
+    image_url = ""
     if image:
-        image_url = (image if image.startswith("http") else get_url(image)).replace("'", "%27")
-        fill_js = (
-            "var im=document.createElement('img'); "
-            f"im.src='{image_url}'; "
-            "im.style.cssText='max-width:300px;max-height:300px;object-fit:contain;display:block;'; "
-            "im.onload=function(){t._pos(t._cx,t._cy);}; "
-            "t.appendChild(im);"
-        )
-    else:
-        fill_js = (
-            "var d=document.createElement('div'); "
-            "d.textContent='No Image'; "
-            "d.style.cssText='padding:8px;color:#888;font-size:12px;'; "
-            "t.appendChild(d);"
-        )
+        image_url = image if image.startswith("http") else get_url(image)
 
-    show_js = (
-        "var t=document.getElementById('design-tooltip-box'); "
-        "if(!t){t=document.createElement('div'); t.id='design-tooltip-box'; document.body.appendChild(t); "
-        "t.style.cssText='position:fixed;z-index:99999;border:1px solid #d1d8dd;background:#fff;"
-        "padding:4px;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.25);';} "
-        # Flip the tooltip to the other side of the cursor when it would overflow the viewport
-        "t._pos=function(cx,cy){t._cx=cx; t._cy=cy; var w=t.offsetWidth,h=t.offsetHeight,x=cx+15,y=cy+15; "
-        "if(x+w>window.innerWidth){x=cx-w-15;} if(y+h>window.innerHeight){y=cy-h-15;} "
-        "t.style.left=Math.max(0,x)+'px'; t.style.top=Math.max(0,y)+'px';}; "
-        "t.innerHTML=''; "
-        f"{fill_js} "
-        "t.style.display='block'; t._pos(event.clientX,event.clientY);"
-    )
-    move_js = (
-        "var t=document.getElementById('design-tooltip-box'); "
-        "if(t&&t._pos){t._pos(event.clientX,event.clientY);}"
-    )
-    hide_js = (
-        "var t=document.getElementById('design-tooltip-box'); "
-        "if(t){t.style.display='none';}"
-    )
-
+    # The report JS reads these data attributes to show the image of the
+    # selected row's design in the filter area.
     return (
-        f'<span style="cursor:pointer; text-decoration:underline dotted;" '
-        f'onmouseenter="{show_js}" '
-        f'onmousemove="{move_js}" '
-        f'onmouseleave="{hide_js}">'
-        f'{design_id}'
-        f'</span>'
+        f'<span class="od-design-id" data-design-id="{escape(str(design_id))}" '
+        f'data-image="{escape(image_url)}">{escape(str(design_id))}</span>'
     )
 
 
 def get_conditions(filters):
     conditions = []
 
-
     if filters.get("company"):
-        companies = ', '.join([f'"{company}"' for company in filters["company"]])
+        companies = ", ".join([f'"{company}"' for company in filters["company"]])
         conditions.append(f"mwo.company IN ({companies})")
 
     if filters.get("branch"):
-        branches = ', '.join([f'"{branch}"' for branch in filters["branch"]])
+        branches = ", ".join([f'"{branch}"' for branch in filters["branch"]])
         conditions.append(f"mwo.branch IN ({branches})")
 
     if filters.get("mp"):
-        mps = ', '.join([f'"{mp}"' for mp in filters.get("mp")])
+        mps = ", ".join([f'"{mp}"' for mp in filters.get("mp")])
         conditions.append(f"""mwo.name IN ({mps})""")
 
     # if filters.get("mop"):
@@ -282,20 +445,20 @@ def get_conditions(filters):
     #     conditions.append(f"""mwo.manufacturing_operation IN ({mops})""")
 
     if filters.get("qt"):
-        qts = ', '.join([f'"{qt}"' for qt in filters.get("qt")])
+        qts = ", ".join([f'"{qt}"' for qt in filters.get("qt")])
         conditions.append(f"""pmo.quotation IN ({qts})""")
 
     if filters.get("so"):
-        sos = ', '.join([f'"{so}"' for so in filters.get("so")])
+        sos = ", ".join([f'"{so}"' for so in filters.get("so")])
         conditions.append(f"""pmo.sales_order IN ({sos})""")
 
     if filters.get("customer_po"):
-        customers_po = ', '.join([f"'{po}'" for po in filters.get("customer_po")])    
-        conditions.append(f"pmo.po_no IN ({customers_po})") 
+        customers_po = ", ".join([f"'{po}'" for po in filters.get("customer_po")])
+        conditions.append(f"pmo.po_no IN ({customers_po})")
 
     if filters.get("customer"):
-        customers_code = ', '.join([f"'{co}'" for co in filters.get("customer")])    
-        conditions.append(f"pmo.customer IN ({customers_code})")   
+        customers_code = ", ".join([f"'{co}'" for co in filters.get("customer")])
+        conditions.append(f"pmo.customer IN ({customers_code})")
 
     if filters.get("category"):
         conditions.append(f"pmo.item_category = '{filters['category']}'")
@@ -320,6 +483,6 @@ def get_conditions(filters):
 
     # if filters.get("pmo"):
     #     pmos = ', '.join([f'"{pmo}"' for pmo in filters.get("pmo")])
-    #     conditions.append(f"""mwo.manufacturing_order IN ({pmos})""")   
-    #              
-    return " AND "+"AND ".join(conditions) if conditions else ""
+    #     conditions.append(f"""mwo.manufacturing_order IN ({pmos})""")
+    #
+    return " AND " + "AND ".join(conditions) if conditions else ""

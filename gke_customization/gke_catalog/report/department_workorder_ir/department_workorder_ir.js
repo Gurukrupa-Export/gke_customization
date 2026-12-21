@@ -4,7 +4,7 @@
 frappe.query_reports["Department Workorder IR"] = {
     //these 3 lines are required to make the report a "tree" report, with collapsible rows
     tree: true,
-    name_field: "jangad_no",
+    name_field: "department_ir",
     initial_depth: 1,
 
     onload: function(report) {
@@ -38,11 +38,38 @@ frappe.query_reports["Department Workorder IR"] = {
             ">${value || "&nbsp;"}</div>`;
         }
         return value;
+    }, 
+
+    get_datatable_options(options) {
+        const unique_count_fields = ["manufacturing_work_order", "parent_manufacturing_order"];
+
+        options.showTotalRow = true;   // Frappe disables this for tree reports
+
+        options.hooks = options.hooks || {};
+        options.hooks.columnTotal = function (values, column, type) {
+            const fieldname = column.column.fieldname;
+
+            // use all detail rows, whether the tree is collapsed or not
+            const detail_rows = (frappe.query_report.data || []).filter(
+                (r) => !r.jangad_total
+            );
+            const all_values = detail_rows.map((r) => r[fieldname]);
+
+            if (unique_count_fields.includes(fieldname)) {
+                const unique_values = new Set(
+                    all_values.filter((v) => v !== null && v !== undefined && v !== "")
+                );
+                return unique_values.size ? String(unique_values.size) : "";
+            }
+            return frappe.utils.report_column_total(all_values, column, type);
+        };
+
+        return options;
     },
 
     filters: [
         {
-            fieldname: "jangad_no",
+            fieldname: "department_ir",
             label: __("Department IR"),
             fieldtype: "Link",
             options: "Department IR",
