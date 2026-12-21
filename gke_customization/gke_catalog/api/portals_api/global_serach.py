@@ -38,7 +38,7 @@ def global_search(query=None, customer=None, user=None):
                 bom.metal_touch,
                 bom.metal_colour,
                 FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
-                FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.diamond_weight, 3) AS total_diamond_weight_in_gms,
                 bom.diamond_quality
             FROM `tabItem` AS item
             INNER JOIN `tabCataloge Item Details` AS tci
@@ -116,7 +116,7 @@ def global_search(query=None, customer=None, user=None):
                 bom.metal_touch,
                 bom.metal_colour,
                 FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
-                FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.diamond_weight, 3) AS total_diamond_weight_in_gms,
                 bom.diamond_quality
             FROM `tabItem` AS item
             -- CHANGED: BOM ab serial ke custom_bom_no se aa raha hai
