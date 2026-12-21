@@ -1,0 +1,1489 @@
+/*
+ * Manufacturing Dashboard — theme 3 "Amethyst Atelier".
+ * A fine-jewellery catalogue: ivory paper, aubergine ink, champagne-gold rules and a serif display
+ * face, with the jewellery itself as the motif.
+ *   - a centred title page: serif title, the filter row centred under it, the theme numbers as
+ *     roman numerals;
+ *   - the KPI figures as jeweller's swing tags hung on one gold cord, each tinted up to its share;
+ *   - the department flow as a gear train: each department's pieces gauge is a gear (status
+ *     colours in its rim and teeth, a gold edge), all turning together, driven by one moving
+ *     chain that runs along the top and bottom and wraps round the first and last gear;
+ *   - the gear train given a full-width row; the alerts on the row below as framed certificate cards
+ *     (Due Soon, Overdue, Production side by side) with a small diamond lamp;
+ *   - the operation summary - all departments on one sideways-scrolling line - set like a price
+ *     list: operation ... dotted leader ... pieces, with
+ *     metal and diamond weight beneath, totals under a gold double rule;
+ *   - the drill-down as catalogue pages, totals again under a double rule.
+ * Light: ivory and aubergine. Dark: aubergine-black and warm ivory, the gold kept.
+ *
+ * The order of everything on the page is the page's own (manufacturing_dashbo.html); this file
+ * only changes how it is laid out and presented.
+ *
+ * Not part of the page's bundled CSS (Frappe only bundles manufacturing_dashbo.css): it is sent by
+ * get_dashboard_theme (mfg_dashboard_script.py) only when theme 3 is picked and loaded. Every rule
+ * is scoped to .mfgdash[data-mfg-theme="3"], so it does nothing for the other themes, and colours
+ * only ever come from the tokens below so light and dark both stay readable.
+ */
+
+/* ================= tokens ================= */
+
+.mfgdash[data-mfg-theme="3"] {
+	--mfg-sans: "InterVariable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	--mfg-mono: var(--mfg-sans);
+	--t3-display: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+	--t3-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+	--mfg-bg: #faf7f2;
+	--mfg-panel: #fffdf9;
+	--mfg-panel-alt: #f4eef7;
+	--mfg-border: #d9c9a3;
+	--mfg-border-soft: #ebe2cc;
+	--mfg-ink: #2b1a33;
+	--mfg-ink-dim: #54405c;
+	--mfg-ink-faint: #6e5e74;
+	--mfg-brass: #6b2e8a;
+	--mfg-brass-bright: #6b2e8a;
+	--mfg-copper: #a94a22;
+	--mfg-steel: #2f5a9e;
+	--mfg-emerald: #2a7350;
+	--mfg-amber: #93600e;
+	--mfg-red: #a8242f;
+	--mfg-track: #efe6d6;
+	--mfg-lamp-idle-a: #fffdf9;
+	--mfg-lamp-idle-b: #d9c9a3;
+	--mfg-await: #b0407a;
+	--mfg-await-ink: #9a2f68;
+	--mfg-total-a: transparent;
+	--mfg-total-b: transparent;
+	--mfg-total-ink: #2b1a33;
+	--mfg-total-ink-dim: #6e5e74;
+	--mfg-total-line: #d9c9a3;
+	--mfg-total-hi: transparent;
+	--mfg-shadow-soft: rgba(43, 26, 51, 0.08);
+	--mfg-shadow-strong: rgba(43, 26, 51, 0.22);
+	--mfg-bevel-hi: transparent;
+	--mfg-bevel-lo: transparent;
+
+	/* decorative gold - rules, bezels, chain; never used for text */
+	--t3-gold: #b08d4a;
+	--t3-glint: rgba(255, 255, 255, 0.75);
+
+	font-feature-settings: "tnum" 1, "lnum" 1;
+	-webkit-font-smoothing: antialiased;
+}
+
+[data-theme="dark"] .mfgdash[data-mfg-theme="3"] {
+	--mfg-bg: #120d16;
+	--mfg-panel: #1b1420;
+	--mfg-panel-alt: #241a2c;
+	--mfg-border: #5c4a2c;
+	--mfg-border-soft: #2e2433;
+	--mfg-ink: #f3ece2;
+	--mfg-ink-dim: #cbbfcf;
+	--mfg-ink-faint: #a090a6;
+	--mfg-brass: #d3a6ec;
+	--mfg-brass-bright: #d3a6ec;
+	--mfg-copper: #ef9a6c;
+	--mfg-steel: #8bb4ef;
+	--mfg-emerald: #6fcf9c;
+	--mfg-amber: #e8b65a;
+	--mfg-red: #f08a8f;
+	--mfg-track: #2a2030;
+	--mfg-lamp-idle-a: #2e2433;
+	--mfg-lamp-idle-b: #4a3c50;
+	--mfg-await: #e48bbd;
+	--mfg-await-ink: #f0a3cc;
+	--mfg-total-ink: #f3ece2;
+	--mfg-total-ink-dim: #a090a6;
+	--mfg-total-line: #5c4a2c;
+	--mfg-shadow-soft: rgba(0, 0, 0, 0.4);
+	--mfg-shadow-strong: rgba(0, 0, 0, 0.7);
+
+	--t3-gold: #c9a45c;
+	--t3-glint: rgba(255, 240, 220, 0.35);
+}
+
+/* ================= motion ================= */
+
+@keyframes t3-rise {
+	from { opacity: 0; transform: translateY(5px); }
+	to { opacity: 1; transform: none; }
+}
+
+/* light sweeping across a gem's face */
+@keyframes t3-glint {
+	from { background-position: 160% 0, 0 0; }
+	to { background-position: -60% 0, 0 0; }
+}
+
+/* a lit diamond lamp breathing */
+@keyframes t3-breathe {
+	0% { box-shadow: 0 0 0 0 var(--mfg-lamp-color); }
+	70%, 100% { box-shadow: 0 0 0 7px transparent; }
+}
+
+/* ================= page ================= */
+
+.mfgdash[data-mfg-theme="3"]:not(.mfgdash--dialog) {
+	padding: 26px 30px 52px;
+	background-image: none;
+}
+
+/* one section per row: the department flow gets the whole width to itself, the alerts follow
+   on the next row */
+.mfgdash[data-mfg-theme="3"] .mfgdash__grid {
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-areas:
+		"kpis"
+		"line"
+		"andon"
+		"ops"
+		"drill";
+	gap: 40px;
+}
+
+/* ================= title page: centred top bar ================= */
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__topbar {
+	flex-direction: column;
+	align-items: center;
+	gap: 18px;
+	padding-bottom: 24px;
+	margin-bottom: 30px;
+	border-bottom: 1px solid var(--t3-gold);
+	text-align: center;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__meta {
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__meta-label {
+	font-family: var(--t3-display);
+	font-size: 24px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0.01em;
+	text-transform: none;
+	color: var(--mfg-ink);
+}
+
+/* the live dot becomes a small diamond */
+.mfgdash[data-mfg-theme="3"] .mfgdash__meta-label::before {
+	width: 7px;
+	height: 7px;
+	margin: 0 12px 0 0;
+	border-radius: 1px;
+	background: var(--mfg-emerald);
+	box-shadow: none;
+	transform: rotate(45deg);
+	vertical-align: 5px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__meta-time {
+	font-family: var(--t3-display);
+	font-size: 13px;
+	font-style: italic;
+	color: var(--mfg-ink-faint);
+}
+
+/* ================= filters ================= */
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filters,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filters.mfg-list-filter {
+	justify-content: center;
+	gap: 16px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter {
+	text-align: left;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter label,
+.mfgdash[data-mfg-theme="3"] .mfgdash__check {
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.22em;
+	color: var(--mfg-ink-dim);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter input.form-control,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter input.input-with-feedback,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .multiselect-list > .form-control {
+	border: 1px solid var(--mfg-border);
+	border-radius: 0;
+	background: var(--mfg-panel);
+	box-shadow: none;
+	font-size: 13px;
+	transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter input.form-control:focus,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .multiselect-list > .form-control:focus {
+	border-color: var(--mfg-brass);
+	box-shadow: 0 0 0 3px var(--mfg-panel-alt);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .multiselect-list .dropdown-menu,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .awesomplete ul {
+	border: 1px solid var(--mfg-border);
+	border-radius: 0;
+	box-shadow: 0 18px 40px -18px var(--mfg-shadow-strong);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .awesomplete ul li .link-option,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .awesomplete ul li strong,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .multiselect-list .selectable-item strong {
+	color: var(--mfg-ink);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .awesomplete ul li p,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .awesomplete ul li .small,
+.mfgdash[data-mfg-theme="3"] .mfgdash__filter .multiselect-list .selectable-item .small {
+	color: var(--mfg-ink-faint) !important;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__check input {
+	accent-color: var(--mfg-brass);
+}
+
+/* Clear Filter as an italic text action */
+.mfgdash[data-mfg-theme="3"] .mfgdash__clear-filters {
+	padding: 0 2px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--mfg-ink-dim);
+	font-family: var(--t3-display);
+	font-size: 13.5px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__clear-filters:hover {
+	color: var(--mfg-red);
+	background: transparent;
+}
+
+/* Load: an outlined boutique button that fills on hover */
+.mfgdash[data-mfg-theme="3"] .mfgdash__load {
+	padding: 0 26px;
+	border: 1px solid var(--mfg-ink);
+	border-radius: 0;
+	background: transparent;
+	color: var(--mfg-ink);
+	font-size: 9.5px;
+	font-weight: 600;
+	letter-spacing: 0.26em;
+	box-shadow: none;
+	transition: background 0.25s ease, color 0.25s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__load:hover {
+	filter: none;
+	background: var(--mfg-ink);
+	color: var(--mfg-bg);
+}
+
+/* theme numbers as roman numerals (the button's own digit is kept for its title / screen readers) */
+.mfgdash[data-mfg-theme="3"] .mfgdash__themes {
+	gap: 4px;
+	margin-left: 6px;
+	padding-left: 14px;
+	border-left: 1px solid var(--t3-gold);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn {
+	width: 30px;
+	height: 28px;
+	border: 1px solid transparent;
+	border-radius: 0;
+	background: transparent;
+	color: var(--mfg-ink-faint);
+	font-size: 0;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn::after {
+	font-family: var(--t3-display);
+	font-size: 14px;
+	font-weight: 400;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="1"]::after { content: "I"; }
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="2"]::after { content: "II"; }
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="3"]::after { content: "III"; }
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="4"]::after { content: "IV"; }
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn:hover {
+	color: var(--mfg-ink);
+	border-color: var(--mfg-border);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn.is-active {
+	border-color: var(--mfg-ink);
+	background: transparent;
+	color: var(--mfg-ink);
+}
+
+/* ================= section titles: centred, between gold rules ================= */
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__section-title {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	margin: 0 0 18px;
+	font-family: var(--t3-display);
+	font-size: 18px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0.01em;
+	text-transform: none;
+	color: var(--mfg-ink);
+	white-space: nowrap;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__section-title::before,
+.mfgdash[data-mfg-theme="3"] .mfgdash__section-title::after {
+	content: "";
+	flex: 1;
+	min-width: 18px;
+	height: 1px;
+	background: var(--t3-gold);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__section-sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-left: -6px;
+	font-size: 15px;
+	color: var(--mfg-brass);
+}
+
+/* the three drill-down columns are narrow: smaller headings, rules that can shrink away */
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill .mfgdash__section-title {
+	gap: 10px;
+	font-size: 15.5px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill .mfgdash__section-title::before,
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill .mfgdash__section-title::after {
+	min-width: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill .mfgdash__section-sub {
+	margin-left: -4px;
+	font-size: 13px;
+}
+
+/* the order no. in Order Details is shown in full */
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill [data-field="detail-title"] {
+	flex-shrink: 0;
+	overflow: visible;
+	text-overflow: clip;
+}
+
+/* ================= KPI band: jeweller's swing tags on a gold cord ================= */
+
+/* Each figure is a swing tag: chamfered top corners, a punched hole with a gold eyelet, a fine
+   gold edge, and a tint rising from the left up to its share of the total. All five hang on one
+   gold cord that runs through the holes (the cord sits behind the tags and shows through each
+   hole and in the gaps). When the row wraps on narrower screens the cord is dropped and the tags
+   keep their eyelets.
+   Layers: the card itself is the gold edge (clip-path + hole mask); the ring's pseudo-elements
+   draw the paper face and the eyelet (see below). */
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__kpis {
+	--t3-chamfer: 16px;
+	--t3-hole-y: 15px;
+	position: relative;
+	gap: 14px;
+	padding: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__kpis::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: calc(var(--t3-hole-y) - 1px);
+	height: 2px;
+	border-radius: 1px;
+	background: var(--t3-gold);
+}
+
+@media (max-width: 1150px) {
+	.mfgdash[data-mfg-theme="3"] .mfgdash__kpis::before {
+		display: none;
+	}
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi {
+	--t3-cell: var(--mfg-bg);
+	isolation: isolate;
+	padding: 34px 14px 16px;
+	border: 0;
+	border-radius: 0;
+	background: var(--t3-gold);
+	clip-path: polygon(
+		var(--t3-chamfer) 0,
+		calc(100% - var(--t3-chamfer)) 0,
+		100% var(--t3-chamfer),
+		100% 100%,
+		0 100%,
+		0 var(--t3-chamfer)
+	);
+	-webkit-mask-image: radial-gradient(circle at 50% var(--t3-hole-y), transparent 4px, #000 4.5px);
+	mask-image: radial-gradient(circle at 50% var(--t3-hole-y), transparent 4px, #000 4.5px);
+	box-shadow: none;
+	text-align: center;
+	transform: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi:hover {
+	--t3-cell: var(--mfg-panel);
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi::before,
+.mfgdash[data-mfg-theme="3"] .mfg-kpi::after,
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__icon {
+	display: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__label {
+	margin-bottom: 10px;
+	padding: 0;
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.22em;
+	color: var(--mfg-ink-dim);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__body {
+	flex-direction: column;
+	gap: 4px;
+	margin-bottom: 12px;
+}
+
+/* the ring stays in the flow under the figure and carries the share; its ::after (positioned
+   against the card) is the paper face, 1px in from the gold edge and tinted up to the share,
+   and its ::before is the gold eyelet round the punched hole */
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__ring {
+	position: static;
+	order: 2;
+	width: auto;
+	height: auto;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	transition: --pct 1.6s var(--t3-ease);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__ring::after {
+	inset: 1px;
+	z-index: -1;
+	border-radius: 0;
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--mfg-accent, var(--mfg-brass)) 14%, var(--t3-cell)) calc(var(--pct, 0) * 1%),
+		var(--t3-cell) 0
+	);
+	clip-path: polygon(
+		calc(var(--t3-chamfer) - 0.6px) 0,
+		calc(100% - var(--t3-chamfer) + 0.6px) 0,
+		100% calc(var(--t3-chamfer) - 0.6px),
+		100% 100%,
+		0 100%,
+		0 calc(var(--t3-chamfer) - 0.6px)
+	);
+	box-shadow: none;
+	pointer-events: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__ring::before {
+	content: "";
+	position: absolute;
+	top: calc(var(--t3-hole-y) - 7px);
+	left: calc(50% - 7px);
+	width: 14px;
+	height: 14px;
+	box-sizing: border-box;
+	border: 1.5px solid var(--t3-gold);
+	border-radius: 50%;
+	pointer-events: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__ring-pct {
+	position: static;
+	display: block;
+	font-size: 10px;
+	font-weight: 500;
+	letter-spacing: 0.12em;
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__count {
+	font-family: var(--t3-display);
+	font-size: 29px;
+	font-weight: 400;
+	letter-spacing: 0;
+	animation: t3-rise 0.8s var(--t3-ease) both;
+	animation-delay: var(--mfg-delay, 0ms);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__readout {
+	justify-content: center;
+	gap: 16px;
+	margin-top: 0;
+	padding-top: 10px;
+	border-top: 1px dashed var(--t3-gold);
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__readout span b {
+	font-weight: 600;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-kpi__readout--sub {
+	margin-top: 4px;
+	padding-top: 0;
+	border-top: 0;
+}
+
+/* ================= department flow: gears driven by one chain ================= */
+
+/* Geometry (all in px, inside a 152px-wide node):
+     gear: 78 x 78, 8 from the node's top -> centre 47 from the top, in the middle of the node;
+     chain: runs on a 33px pitch radius, so its top strand is centred at 47 - 33 = 14 and its
+     bottom strand at 47 + 33 = 80; each link is a 12 x 8 tile.
+   One full turn of a gear takes 12s; at a 33px radius that moves the chain 2 x pi x 33 / 12
+   = 17.3px/s, so one 12px link passes in 0.694s - the chain and the gears run in step. */
+
+@property --t3-turn {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 0deg;
+}
+
+@keyframes t3-gear-spin {
+	to { transform: rotate(360deg); }
+}
+
+@keyframes t3-gear-unspin {
+	to { transform: rotate(-360deg); }
+}
+
+/* top strand runs right, bottom strand runs back left: one closed loop, turning clockwise */
+@keyframes t3-chain-run {
+	from { background-position: 0 8px, 0 76px; }
+	to { background-position: 12px 8px, -12px 76px; }
+}
+
+@keyframes t3-chain-wrap {
+	to { --t3-turn: 360deg; }
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-line {
+	padding: 0 4px 16px;
+}
+
+/* centred in its full-width row; auto margins (not justify-content) so a row wider than the
+   panel still scrolls from its first gear instead of losing it off the left edge */
+.mfgdash[data-mfg-theme="3"] .mfg-node:first-child {
+	margin-left: auto;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:last-child {
+	margin-right: auto;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node {
+	flex: 0 0 152px;
+	padding: 0 6px 10px;
+	border-radius: 0;
+	transform: none;
+}
+
+/* the chain between this gear and the next one: two strands of links, from this gear's centre
+   to the next one's. Drawn forwards (not back to the previous gear) because each department is
+   painted over the one before it - this way both gears sit on top of the strands, so the links
+   show only between their teeth */
+.mfgdash[data-mfg-theme="3"] .mfg-node:not(:first-child)::before {
+	display: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:not(:last-child)::before {
+	content: "";
+	display: block;
+	position: absolute;
+	top: 0;
+	left: 50%;
+	width: 100%;
+	height: 90px;
+	border: 0;
+	border-radius: 0;
+	background:
+		url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><rect x='0.5' y='1.5' width='11' height='5' rx='2.5' fill='%23c9a45c' stroke='%236e5a38' stroke-width='.8'/><circle cx='3' cy='4' r='1' fill='%234a3c26'/><circle cx='9' cy='4' r='1' fill='%234a3c26'/></svg>") 0 8px / 12px 8px repeat-x,
+		url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><rect x='0.5' y='1.5' width='11' height='5' rx='2.5' fill='%23c9a45c' stroke='%236e5a38' stroke-width='.8'/><circle cx='3' cy='4' r='1' fill='%234a3c26'/><circle cx='9' cy='4' r='1' fill='%234a3c26'/></svg>") 0 76px / 12px 8px repeat-x;
+	animation: t3-chain-run 0.694s linear infinite;
+	z-index: 0;
+}
+
+/* where the chain wraps round the outside of the first and the last gear: a ring of links on
+   the same 33px radius (only the outer half shows), turning with the gear */
+.mfgdash[data-mfg-theme="3"] .mfg-node::after {
+	display: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:first-child::after,
+.mfgdash[data-mfg-theme="3"] .mfg-node:last-child::after {
+	content: "";
+	display: block;
+	position: absolute;
+	top: 10px;
+	left: calc(50% - 37px);
+	width: 74px;
+	height: 74px;
+	border-radius: 50%;
+	background: repeating-conic-gradient(from var(--t3-turn), #c9a45c 0 16deg, #6e5a38 16deg 20deg);
+	-webkit-mask: radial-gradient(closest-side, transparent calc(100% - 8px), #000 calc(100% - 7.5px));
+	mask: radial-gradient(closest-side, transparent calc(100% - 8px), #000 calc(100% - 7.5px));
+	animation: t3-chain-wrap 12s linear infinite;
+	z-index: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:first-child::after {
+	clip-path: inset(0 50% 0 0);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:last-child::after {
+	clip-path: inset(0 0 0 50%);
+}
+
+/* a single department: no chain at all */
+.mfgdash[data-mfg-theme="3"] .mfg-node:only-child::after {
+	display: none;
+}
+
+/* the pieces gauge cut as a gear: the status colours fill the gear's rim and teeth */
+.mfgdash[data-mfg-theme="3"] .mfg-node__ring {
+	width: 78px;
+	height: 78px;
+	margin: 8px 0 8px;
+	border-radius: 0;
+	outline: 0;
+	box-shadow: none;
+	-webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M43.4 12.6 L45.8 2.2 L54.2 2.2 L56.6 12.6 L63.0 14.3 L70.3 6.5 L77.5 10.7 L74.4 20.9 L79.1 25.6 L89.3 22.5 L93.5 29.7 L85.7 37.0 L87.4 43.4 L97.8 45.8 L97.8 54.2 L87.4 56.6 L85.7 63.0 L93.5 70.3 L89.3 77.5 L79.1 74.4 L74.4 79.1 L77.5 89.3 L70.3 93.5 L63.0 85.7 L56.6 87.4 L54.2 97.8 L45.8 97.8 L43.4 87.4 L37.0 85.7 L29.7 93.5 L22.5 89.3 L25.6 79.1 L20.9 74.4 L10.7 77.5 L6.5 70.3 L14.3 63.0 L12.6 56.6 L2.2 54.2 L2.2 45.8 L12.6 43.4 L14.3 37.0 L6.5 29.7 L10.7 22.5 L20.9 25.6 L25.6 20.9 L22.5 10.7 L29.7 6.5 L37.0 14.3Z' fill='black'/></svg>") center / 100% 100% no-repeat;
+	mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M43.4 12.6 L45.8 2.2 L54.2 2.2 L56.6 12.6 L63.0 14.3 L70.3 6.5 L77.5 10.7 L74.4 20.9 L79.1 25.6 L89.3 22.5 L93.5 29.7 L85.7 37.0 L87.4 43.4 L97.8 45.8 L97.8 54.2 L87.4 56.6 L85.7 63.0 L93.5 70.3 L89.3 77.5 L79.1 74.4 L74.4 79.1 L77.5 89.3 L70.3 93.5 L63.0 85.7 L56.6 87.4 L54.2 97.8 L45.8 97.8 L43.4 87.4 L37.0 85.7 L29.7 93.5 L22.5 89.3 L25.6 79.1 L20.9 74.4 L10.7 77.5 L6.5 70.3 L14.3 63.0 L12.6 56.6 L2.2 54.2 L2.2 45.8 L12.6 43.4 L14.3 37.0 L6.5 29.7 L10.7 22.5 L20.9 25.6 L25.6 20.9 L22.5 10.7 L29.7 6.5 L37.0 14.3Z' fill='black'/></svg>") center / 100% 100% no-repeat;
+	transform: none;
+	animation: t3-gear-spin 12s linear infinite;
+	transition: filter 0.3s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:hover .mfg-node__ring {
+	box-shadow: none;
+	filter: brightness(1.1) saturate(1.1);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__ring::before {
+	display: none;
+}
+
+/* a fine gold edge round the teeth (turns with the gear) */
+.mfgdash[data-mfg-theme="3"] .mfg-node__ring-glow {
+	display: block;
+	inset: 0;
+	padding: 0;
+	border-radius: 0;
+	background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M43.4 12.6 L45.8 2.2 L54.2 2.2 L56.6 12.6 L63.0 14.3 L70.3 6.5 L77.5 10.7 L74.4 20.9 L79.1 25.6 L89.3 22.5 L93.5 29.7 L85.7 37.0 L87.4 43.4 L97.8 45.8 L97.8 54.2 L87.4 56.6 L85.7 63.0 L93.5 70.3 L89.3 77.5 L79.1 74.4 L74.4 79.1 L77.5 89.3 L70.3 93.5 L63.0 85.7 L56.6 87.4 L54.2 97.8 L45.8 97.8 L43.4 87.4 L37.0 85.7 L29.7 93.5 L22.5 89.3 L25.6 79.1 L20.9 74.4 L10.7 77.5 L6.5 70.3 L14.3 63.0 L12.6 56.6 L2.2 54.2 L2.2 45.8 L12.6 43.4 L14.3 37.0 L6.5 29.7 L10.7 22.5 L20.9 25.6 L25.6 20.9 L22.5 10.7 L29.7 6.5 L37.0 14.3Z' fill='none' stroke='%23b08d4a' stroke-width='2.4' stroke-linejoin='round'/></svg>") center / 100% 100% no-repeat;
+	-webkit-mask: none;
+	mask: none;
+	animation: none;
+	z-index: 2;
+}
+
+/* the gear's round face, with a glint ready to sweep across it on hover */
+.mfgdash[data-mfg-theme="3"] .mfg-node__ring::after {
+	inset: 15px;
+	border: 1px solid var(--t3-gold);
+	border-radius: 50%;
+	background:
+		linear-gradient(105deg, transparent 40%, var(--t3-glint) 50%, transparent 60%) 160% 0 / 250% 100% no-repeat,
+		var(--mfg-bg);
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:hover .mfg-node__ring::after {
+	animation: t3-glint 0.9s ease-out;
+}
+
+/* the figure turns back against the gear, so it always reads upright */
+.mfgdash[data-mfg-theme="3"] .mfg-node__count {
+	z-index: 3;
+	transform: none;
+	animation: t3-gear-unspin 12s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.mfgdash[data-mfg-theme="3"] .mfg-node__ring,
+	.mfgdash[data-mfg-theme="3"] .mfg-node__count,
+	.mfgdash[data-mfg-theme="3"] .mfg-node::before,
+	.mfgdash[data-mfg-theme="3"] .mfg-node::after {
+		animation: none !important;
+	}
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__count b {
+	font-family: var(--t3-display);
+	font-size: 15px;
+	font-weight: 400;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__count small {
+	margin-top: 1px;
+	font-size: 6.5px;
+	letter-spacing: 0.2em;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__name {
+	margin-top: 10px;
+	min-height: 32px;
+	font-family: var(--t3-display);
+	font-size: 14px;
+	font-weight: 400;
+	color: var(--mfg-ink);
+	transition: color 0.2s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node:hover .mfg-node__name {
+	color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__stats {
+	margin-top: 3px;
+	font-family: var(--t3-display);
+	font-size: 12.5px;
+	font-style: italic;
+	font-weight: 400;
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__stats b {
+	font-family: var(--mfg-sans);
+	font-size: 11.5px;
+	font-style: normal;
+	font-weight: 500;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-node__stats--caution,
+.mfgdash[data-mfg-theme="3"] .mfg-node__stats--caution b {
+	color: var(--mfg-amber);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-legend-key {
+	justify-content: center;
+	gap: 6px 20px;
+	margin: 0 0 22px;
+	font-family: var(--t3-display);
+	font-size: 12.5px;
+	font-style: italic;
+	font-weight: 400;
+	color: var(--mfg-ink-dim);
+}
+
+/* status marks are little diamonds everywhere */
+.mfgdash[data-mfg-theme="3"] .mfg-legend-key i,
+.mfgdash[data-mfg-theme="3"] .mfg-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 1px;
+	transform: rotate(45deg);
+}
+
+/* ================= alerts: framed certificate cards ================= */
+
+/* Due Soon, Overdue and Production side by side in one row: the alert board takes two of the
+   three columns (its two cards), the production board the third */
+.mfgdash[data-mfg-theme="3"] .mfgdash__andon {
+	display: grid;
+	grid-template-columns: 2fr 1fr;
+	gap: 18px;
+	align-items: stretch;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__andon > .mfgdash__section-title {
+	grid-column: 1 / -1;
+	margin-bottom: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-andon {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
+	gap: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-andon--stacked {
+	margin-top: 0;
+}
+
+/* loading / empty messages span the board instead of squeezing into one card's column */
+.mfgdash[data-mfg-theme="3"] .mfg-andon > .mfgdash__loading,
+.mfgdash[data-mfg-theme="3"] .mfg-andon > .mfgdash__empty {
+	grid-column: 1 / -1;
+}
+
+@media (max-width: 900px) {
+	.mfgdash[data-mfg-theme="3"] .mfgdash__andon {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.mfgdash[data-mfg-theme="3"] .mfg-andon {
+		grid-auto-flow: row;
+	}
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp {
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 14px;
+	padding: 18px 14px 16px;
+	border: 1px solid var(--mfg-border);
+	border-radius: 0;
+	outline: 1px solid var(--mfg-border-soft);
+	outline-offset: -6px;
+	background: var(--mfg-panel);
+	box-shadow: none;
+	text-align: center;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp,
+.mfgdash[data-mfg-theme="3"] .mfg-lamp:last-child {
+	margin-bottom: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__bulb {
+	width: 10px;
+	height: 10px;
+	border-radius: 1px;
+	background: var(--mfg-lamp-idle-b);
+	box-shadow: none;
+	transform: rotate(45deg);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp--active .mfg-lamp__bulb {
+	opacity: 1;
+	background: var(--mfg-lamp-color);
+	animation: t3-breathe 2.6s ease-out infinite;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__label {
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.2em;
+	color: var(--mfg-ink-dim);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__days-input {
+	width: 36px;
+	border: 0;
+	border-bottom: 1px solid var(--t3-gold);
+	border-radius: 0;
+	background: transparent;
+	font-size: 11.5px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__days-input:focus {
+	border-bottom-color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__count {
+	margin-top: 4px;
+	font-family: var(--t3-display);
+	font-size: 32px;
+	font-weight: 400;
+	animation: t3-rise 0.8s var(--t3-ease) both;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__count span {
+	font-size: 14px;
+	font-style: italic;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__count.is-clickable {
+	text-decoration: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__count.is-clickable:hover {
+	color: var(--mfg-brass);
+}
+
+/* Metal / Dia side by side: labels on the first line, figures under them */
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__wts {
+	display: grid;
+	grid-template-rows: auto auto;
+	grid-auto-flow: column;
+	justify-content: center;
+	column-gap: 30px;
+	align-self: stretch;
+	margin: 4px 0 0;
+	padding-top: 10px;
+	border-top: 1px solid var(--mfg-border-soft);
+	text-align: center;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__wt-label {
+	font-size: 8.5px;
+	font-weight: 600;
+	letter-spacing: 0.2em;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__wt-label:not(:first-child) {
+	margin-top: 0;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-lamp__wt-value {
+	font-family: var(--t3-display);
+	font-size: 15px;
+	font-weight: 400;
+	color: var(--mfg-ink);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-transfer__icon {
+	width: 22px;
+	height: 22px;
+	stroke-width: 1.4;
+}
+
+/* ================= operation summary: a price list ================= */
+
+/* all departments on one line, in order; scrolls sideways when they don't all fit */
+.mfgdash[data-mfg-theme="3"] .mfg-ops {
+	grid-template-columns: none;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(270px, 1fr);
+	gap: 0 44px;
+	overflow-x: auto;
+	padding-bottom: 12px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--mfg-border) transparent;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-ops::-webkit-scrollbar {
+	height: 6px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-ops::-webkit-scrollbar-thumb {
+	background: var(--mfg-border);
+	border-radius: 3px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-ops > .mfgdash__loading,
+.mfgdash[data-mfg-theme="3"] .mfg-ops > .mfgdash__empty {
+	grid-column: 1 / -1;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opdept {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opdept__title {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 10px;
+	font-family: var(--t3-display);
+	font-size: 17px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--mfg-ink);
+	text-align: center;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opdept__title::before,
+.mfgdash[data-mfg-theme="3"] .mfg-opdept__title::after {
+	content: "";
+	flex: 1;
+	min-width: 12px;
+	height: 1px;
+	background: var(--mfg-border);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opdept__lines {
+	padding: 0 6px 0 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opdept__lines.is-scrollable {
+	scrollbar-color: var(--mfg-border) transparent;
+}
+
+/* one line of the list:  Operation ........ 12 pcs
+                          metal 1.23 g           dia 0.45 ct
+   (the value spans are lifted into this grid with display: contents) */
+.mfgdash[data-mfg-theme="3"] .mfg-opline {
+	--tag-point: 0px;
+	--tag-face: transparent;
+	display: grid;
+	grid-template-columns: minmax(0, max-content) minmax(14px, 1fr) auto;
+	align-items: baseline;
+	row-gap: 3px;
+	margin: 0;
+	padding: 9px 4px;
+	border-bottom: 1px dotted var(--mfg-border);
+	background: transparent;
+	clip-path: none;
+	transition: background 0.2s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline:hover {
+	transform: none;
+	background: var(--mfg-panel);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline::before {
+	display: none;
+}
+
+/* dotted leader from the name to the piece count */
+.mfgdash[data-mfg-theme="3"] .mfg-opline::after {
+	content: "";
+	grid-column: 2;
+	grid-row: 1;
+	align-self: end;
+	margin: 0 8px 5px;
+	border-bottom: 1px dotted var(--mfg-ink-faint);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__name {
+	grid-column: 1;
+	grid-row: 1;
+	font-family: var(--t3-display);
+	font-size: 14.5px;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals {
+	display: contents;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span {
+	display: inline-flex;
+	flex-direction: row;
+	align-items: baseline;
+	gap: 4px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:nth-child(1) {
+	grid-column: 3;
+	grid-row: 1;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:nth-child(2) {
+	grid-column: 1;
+	grid-row: 2;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:nth-child(3) {
+	grid-column: 2 / 4;
+	grid-row: 2;
+	justify-self: end;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals small {
+	font-family: var(--t3-display);
+	font-size: 11.5px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: lowercase;
+}
+
+/* "12 pcs" - the count reads before its unit */
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:nth-child(1) small {
+	order: 2;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:nth-child(1) b {
+	font-family: var(--t3-display);
+	font-size: 15px;
+	font-weight: 400;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals span:not(:first-child) b {
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--mfg-ink-dim);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline__vals em {
+	font-family: var(--t3-display);
+	font-style: italic;
+}
+
+/* awaiting operation: italic, marked with an open diamond */
+.mfgdash[data-mfg-theme="3"] .mfg-opline--awaiting {
+	background: transparent;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline--awaiting .mfg-opline__name {
+	font-style: italic;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline--awaiting .mfg-opline__name::before {
+	content: "\25C7\00A0";
+	color: var(--mfg-await);
+}
+
+/* total: under a gold double rule */
+.mfgdash[data-mfg-theme="3"] .mfg-opline--total {
+	margin-top: 6px;
+	padding-top: 11px;
+	border-top: 3px double var(--t3-gold);
+	border-bottom: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline--total .mfg-opline__name {
+	font-family: var(--mfg-sans);
+	font-size: 9.5px;
+	font-weight: 600;
+	letter-spacing: 0.22em;
+	text-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline--total .mfg-opline__vals b {
+	font-weight: 600;
+	text-shadow: none;
+}
+
+/* selected: tinted, marked with a filled diamond */
+.mfgdash[data-mfg-theme="3"] .mfg-opline.is-selected,
+.mfgdash[data-mfg-theme="3"] .mfg-opline--total.is-selected {
+	--tag-face: var(--mfg-panel-alt);
+	background: var(--mfg-panel-alt);
+	transform: none;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline.is-selected .mfg-opline__name {
+	color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-opline.is-selected .mfg-opline__name::before {
+	content: "\25C6\00A0";
+	color: var(--mfg-brass);
+}
+
+/* ================= drill-down: catalogue pages ================= */
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__drill {
+	gap: 40px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-drill__body {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table {
+	font-size: 12px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table th {
+	padding: 8px;
+	font-size: 8.5px;
+	font-weight: 600;
+	letter-spacing: 0.2em;
+	color: var(--mfg-ink-dim);
+	border-bottom: 1px solid var(--t3-gold);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table td {
+	padding: 9px 8px;
+	border-bottom: 1px dotted var(--mfg-border);
+}
+
+/* sticky header / total rows sit on the page */
+.mfgdash[data-mfg-theme="3"] .mfg-table thead th,
+.mfgdash[data-mfg-theme="3"] .mfg-orders__total td {
+	background: var(--mfg-bg);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-orders__search-row th {
+	border-bottom: 1px solid var(--mfg-border-soft);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table tbody tr {
+	transition: background 0.2s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table tbody tr:hover {
+	background: var(--mfg-panel);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table tbody tr.is-selected,
+.mfgdash[data-mfg-theme="3"] .mfg-stage tfoot tr.is-selected {
+	background: var(--mfg-panel-alt);
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-table tbody tr.is-selected td:first-child,
+.mfgdash[data-mfg-theme="3"] .mfg-stage tfoot tr.is-selected td:first-child {
+	color: var(--mfg-brass);
+	font-weight: 600;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-stage tfoot td,
+.mfgdash[data-mfg-theme="3"] .mfg-orders__total td {
+	border-top: 3px double var(--t3-gold);
+	font-weight: 600;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-orders__search {
+	border: 1px solid var(--mfg-border-soft);
+	border-radius: 0;
+	background: var(--mfg-panel);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-orders__search:focus {
+	border-color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-pager {
+	padding: 12px 0 2px;
+	font-family: var(--t3-display);
+	font-size: 12.5px;
+	font-style: italic;
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-pager b {
+	font-family: var(--mfg-sans);
+	font-style: normal;
+	font-weight: 600;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-pager__nav button,
+.mfgdash[data-mfg-theme="3"] .mfg-pager__export {
+	border: 1px solid var(--mfg-ink);
+	border-radius: 0;
+	background: transparent;
+	color: var(--mfg-ink);
+	box-shadow: none;
+	font-family: var(--mfg-sans);
+	font-size: 9px;
+	font-style: normal;
+	font-weight: 600;
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+	transition: background 0.25s ease, color 0.25s ease;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-pager__export:hover,
+.mfgdash[data-mfg-theme="3"] .mfg-pager__nav button:hover:not([disabled]) {
+	background: var(--mfg-ink);
+	color: var(--mfg-bg);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-transfer__title {
+	margin-top: 28px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-transfer__select {
+	width: 200px;
+	margin: 0 auto 14px;
+	border: 1px solid var(--mfg-border);
+	border-radius: 0;
+	background: var(--mfg-panel);
+	font-size: 12.5px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-transfer__select:focus {
+	border-color: var(--mfg-brass);
+}
+
+/* order details: compact so every label and value fits the panel's width without being cut */
+.mfgdash[data-mfg-theme="3"] .mfg-detail__list {
+	gap: 4px 12px;
+	align-items: baseline;
+	font-size: 11.5px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__list dt {
+	font-size: 8.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__list dd {
+	font-family: var(--t3-display);
+	font-size: 12.5px;
+	line-height: 1.35;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__list dd a {
+	font-family: var(--t3-display);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__materials {
+	margin-top: 12px;
+	padding: 12px 12px 10px;
+	border: 1px solid var(--mfg-border);
+	border-radius: 0;
+	outline: 1px solid var(--mfg-border-soft);
+	outline-offset: -4px;
+	background: var(--mfg-panel);
+	box-shadow: none;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__heading {
+	margin-bottom: 6px;
+	font-family: var(--t3-display);
+	font-size: 13px;
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__materials dd {
+	font-family: var(--t3-display);
+}
+
+/* the catalogue image in a gold mat - smaller, so the weights box stays short */
+.mfgdash[data-mfg-theme="3"] .mfg-detail__materials-body {
+	gap: 10px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__image {
+	width: 96px;
+	height: 96px;
+	padding: 4px;
+	border: 1px solid var(--t3-gold);
+	border-radius: 0;
+	background: var(--mfg-panel);
+	box-shadow: 0 10px 22px -14px var(--mfg-shadow-strong);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__image:hover {
+	border-color: var(--mfg-brass);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-detail__image--empty,
+.mfgdash[data-mfg-theme="3"] .mfg-detail__image--empty:hover {
+	border-style: dashed;
+	border-color: var(--mfg-border);
+	box-shadow: none;
+	transform: none;
+	font-family: var(--t3-display);
+	font-size: 12px;
+	font-style: italic;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-chip {
+	border-radius: 0;
+	font-family: var(--t3-display);
+	font-size: 12px;
+	font-style: italic;
+	font-weight: 400;
+}
+
+/* ================= tooltip, empty & loading states ================= */
+
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip {
+	padding: 12px 14px;
+	border: 3px double var(--t3-gold);
+	border-radius: 0;
+	background: var(--mfg-panel);
+	box-shadow: 0 18px 40px -18px var(--mfg-shadow-strong);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__title {
+	font-family: var(--t3-display);
+	font-size: 15px;
+	font-style: italic;
+	font-weight: 400;
+	border-bottom-color: var(--mfg-border);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__row {
+	font-weight: 400;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__row b {
+	font-weight: 600;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__row.pending::before,
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__row.progress::before,
+.mfgdash[data-mfg-theme="3"] .mfg-tooltip__row.completed::before {
+	border-radius: 1px;
+	transform: rotate(45deg);
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__empty {
+	font-family: var(--t3-display);
+	font-size: 14px;
+	font-style: italic;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfgdash__loading {
+	gap: 14px;
+	font-family: var(--t3-display);
+	font-size: 14px;
+	font-style: italic;
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+/* a single tumbling diamond outline instead of the stacked rings */
+.mfgdash[data-mfg-theme="3"] .mfg-cyclone,
+.mfgdash[data-mfg-theme="3"] .mfgdash__loading--compact .mfg-cyclone {
+	width: 22px;
+	height: 22px;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-cyclone__ring:nth-child(1) {
+	border: 1px solid var(--t3-gold);
+	border-radius: 2px;
+	opacity: 1;
+	animation-duration: 1.6s;
+}
+
+.mfgdash[data-mfg-theme="3"] .mfg-cyclone__ring:nth-child(2),
+.mfgdash[data-mfg-theme="3"] .mfg-cyclone__ring:nth-child(3),
+.mfgdash[data-mfg-theme="3"] .mfg-cyclone__core {
+	display: none;
+}

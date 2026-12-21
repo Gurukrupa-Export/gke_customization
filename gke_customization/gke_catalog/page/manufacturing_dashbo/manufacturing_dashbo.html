@@ -1,4 +1,4 @@
-<div class="mfgdash">
+<div class="mfgdash" data-mfg-theme="1">
 	<div class="mfgdash__topbar">
 		<div class="mfgdash__meta">
 			<span class="mfgdash__meta-label">Live Production Snapshot</span>
@@ -29,6 +29,15 @@
 				<span class="mfgdash__clear-filters-icon">&#x21bb;</span>
 				Clear Filter
 			</button>
+			<button type="button" class="mfgdash__load" data-field="load-dashboard" title="Load the dashboard with these filters and theme">
+				Load
+			</button>
+			<div class="mfgdash__themes" data-field="theme-picker" role="group" aria-label="Theme" title="Theme (applied on Load)">
+				<button type="button" class="mfgdash__theme-btn is-active" data-theme-no="1" title="Theme 1">1</button>
+				<button type="button" class="mfgdash__theme-btn" data-theme-no="2" title="Theme 2">2</button>
+				<button type="button" class="mfgdash__theme-btn" data-theme-no="3" title="Theme 3">3</button>
+				<button type="button" class="mfgdash__theme-btn" data-theme-no="4" title="Theme 4">4</button>
+			</div>
 		</div>
 	</div>
 

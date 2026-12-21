@@ -106,13 +106,12 @@ frappe.query_reports["Manufacturing Operations Summary"] = {
             setup_pivot_panel(report);
         } catch (e) {
             console.error("Pivot panel failed:", e);
-        },
+        }
     },
-    // runs after every grid render: re-attach the panel if needed, then draw the grouped view
+        // runs after every grid render: re-attach the panel if needed, then draw the grouped view
     after_datatable_render: function () {
         const report = frappe.query_report;
         if (!report || report.report_name !== LOADER_REPORT_NAME) return;
-
         if (!$(".pv-panel").length) {
             try {
                 setup_pivot_panel(report);
@@ -127,6 +126,7 @@ frappe.query_reports["Manufacturing Operations Summary"] = {
             set_grid_hidden(report, false);
         }
     },
+
 
     formatter: function (value, row, column, data, default_formatter) {
         value = default_formatter(value, row, column, data);
@@ -202,7 +202,6 @@ frappe.query_reports["Manufacturing Operations Summary"] = {
         },
     });
 };
-
 
 /* ------------------------------------------------------------------
    Grouped column headers view (one header row per column field).
@@ -552,7 +551,8 @@ function setup_pivot_panel(report) {
         }
         apply();
     });
-     // remove the panel and grouped view when the user opens a different report
+
+    // remove the panel and grouped view when the user opens a different report
     if (!window._mos_pv_route_hook) {
         window._mos_pv_route_hook = true;
         frappe.router.on("change", () => {

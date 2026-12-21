@@ -31,7 +31,9 @@ class ManufacturingDashboard {
 		};
 
 		this.due_soon_days = 2;
-		this.production_days = 7;
+		// Production lamp's Serial No Date range; starts as the last 7 days, today included
+		this.production_to = frappe.datetime.get_today();
+		this.production_from = frappe.datetime.add_days(this.production_to, -6);
 		// department the Department Transfer section last loaded (the server picks one if blank)
 		this.transfer_department = null;
 
@@ -73,15 +75,27 @@ class ManufacturingDashboard {
 		this.selection = null;
 		this.drill = { status: null, order: null };
 
+		// Theme 1 is the page's own CSS; 2 and 3 (manufacturing_dashbo_theme_<n>.css next to this
+		// file) are fetched from the server only when picked and loaded. Each covers both light and
+		// dark, following Frappe's own theme switch.
+		this.theme_method = api + 'get_dashboard_theme';
+		this.theme = '1';
+		this.picked_theme = '1';
+
+		// Filters and theme only take effect on Load: `applied` holds the filter values of the
+		// last Load, and every call (drill-downs, lists, auto-refresh) uses those, not whatever is
+		// typed into the filter bar since.
+		this.applied = null;
+
 		this.render_shell();
-		this.setup_page_controls();
-		if (!this.company_field.get_value()) {
-			this.refresh();
-		}
+		this.setup_theme_picker();
+		const company_ready = this.setup_page_controls();
+		// first open: loads straight away, in theme 1, with the user's default Company
+		company_ready.then(() => this.load_dashboard());
 		this.start_auto_refresh();
 	}
 
-	// Reloads the whole dashboard every 10 minutes with the current filters (the open operation /
+	// Reloads the whole dashboard every 10 minutes with the loaded filters (the open operation /
 	// order drill-down is kept). Skipped while the user is on another desk page or the browser tab
 	// is hidden, so a dashboard left open in the background doesn't keep hitting the server.
 	start_auto_refresh() {
@@ -93,6 +107,82 @@ class ManufacturingDashboard {
 		}, AUTO_REFRESH_MS);
 	}
 
+	// ---- theme picker (1 / 2 / 3 at the right end of the filter bar) ----
+
+	// picking a number only marks it; Load applies it
+	setup_theme_picker() {
+		this.$theme_picker = this.page.main.find('[data-field="theme-picker"]');
+		this.$theme_picker.on('click', '[data-theme-no]', (e) => {
+			this.picked_theme = e.currentTarget.dataset.themeNo;
+			this.mark_theme_picker(this.picked_theme);
+		});
+		this.mark_theme_picker(this.picked_theme);
+	}
+
+	mark_theme_picker(no) {
+		this.$theme_picker.find('[data-theme-no]').each((_, el) => {
+			const on = el.dataset.themeNo === no;
+			el.classList.toggle('is-active', on);
+			el.setAttribute('aria-pressed', on ? 'true' : 'false');
+		});
+	}
+
+	// The Load button: applies the picked theme and the filter bar, then reloads the dashboard.
+	// The picked theme's stylesheet is fetched first (once per page load), so the dashboard never
+	// loads half-styled.
+	load_dashboard() {
+		const no = this.picked_theme;
+		this.$load_btn.prop('disabled', true);
+		this.$theme_picker.addClass('is-busy');
+		this.load_theme_css(no)
+			.then(
+				() => this.apply_theme(no),
+				() => {
+					frappe.show_alert({ message: __('Could not load theme {0}', [no]), indicator: 'red' });
+					this.picked_theme = this.theme;
+					this.mark_theme_picker(this.theme);
+				}
+			)
+			.then(() => {
+				this.$load_btn.prop('disabled', false);
+				this.$theme_picker.removeClass('is-busy');
+				this.applied = this.read_filters();
+				this.refresh();
+			});
+	}
+
+	apply_theme(no) {
+		this.theme = no;
+		this.page.main.find('.mfgdash').attr('data-mfg-theme', no);
+	}
+
+	// Adds theme `no`'s stylesheet to the page as a <style> tag, once per page load. Its rules are
+	// all scoped to [data-mfg-theme="<no>"], so a loaded theme does nothing until it is picked.
+	load_theme_css(no) {
+		if (no === '1') return Promise.resolve();
+		this.theme_css_loads = this.theme_css_loads || {};
+		if (!this.theme_css_loads[no]) {
+			this.theme_css_loads[no] = new Promise((resolve, reject) => {
+				frappe.call({
+					method: this.theme_method,
+					args: { theme: no },
+					freeze: false,
+					callback: (r) => {
+						if (!r.message) return reject();
+						$('<style>').attr('data-mfgdash-theme', no).text(r.message).appendTo(document.head);
+						resolve();
+					},
+					error: reject,
+				});
+			}).catch((e) => {
+				// not cached, so picking it again retries
+				delete this.theme_css_loads[no];
+				throw e;
+			});
+		}
+		return this.theme_css_loads[no];
+	}
+
 	// The filter controls are rendered inside our own template (not via page.add_field's
 	// toolbar row) so they are always visible regardless of desk theme/version - some Frappe
 	// versions tuck page-toolbar fields behind a collapsed filter affordance that's easy to miss.
@@ -102,11 +192,11 @@ class ManufacturingDashboard {
 		page.set_secondary_action(__('Refresh'), () => this.refresh(), 'refresh');
 
 		this.page.main.find('[data-field="clear-filters"]').on('click', () => this.clear_filters());
+		this.$load_btn = this.page.main.find('[data-field="load-dashboard"]');
+		this.$load_btn.on('click', () => this.load_dashboard());
 
-		// unticked by default: completed (tagged / sold) pieces are left out of every number.
-		// Set up before the Company default below, which can trigger the first refresh.
+		// unticked by default: completed (tagged / sold) pieces are left out of every number
 		this.$include_completed = this.page.main.find('[data-field="include-completed"]');
-		this.$include_completed.on('change', () => this.refresh());
 
 		// Department Transfer's own department dropdown (under the stage-wise summary); its options
 		// come with each summary load, and left blank the server starts it on Waxing
@@ -119,29 +209,20 @@ class ManufacturingDashboard {
 				fieldtype: 'Link',
 				options: 'Company',
 				placeholder: __('Select Company'),
-				onchange: () => this.refresh(),
 			},
 			parent: this.page.main.find('[data-field="company-field"]'),
 			render_input: true,
 		});
 		this.company_field.refresh();
 
-		const default_company = frappe.defaults.get_user_default('Company');
-		if (default_company) {
-			this.company_field.set_value(default_company);
-		}
-
 		// Customer and Order Date are optional refinements on top of Company - left blank
-		// they don't filter anything; picking either re-scopes every number on the dashboard.
-		// multi-select; refresh is debounced so ticking several customers reloads once, not per tick
-		const refresh_for_customers = frappe.utils.debounce(() => this.refresh(), 700);
+		// they don't filter anything; picking either (then Load) re-scopes every number.
 		this.customer_field = frappe.ui.form.make_control({
 			df: {
 				fieldname: 'customer',
 				fieldtype: 'MultiSelectList',
 				placeholder: __('All Customers'),
 				get_data: (txt) => frappe.db.get_link_options('Customer', txt),
-				onchange: refresh_for_customers,
 			},
 			parent: this.page.main.find('[data-field="customer-field"]'),
 			render_input: true,
@@ -153,7 +234,6 @@ class ManufacturingDashboard {
 				fieldname: 'order_date_range',
 				fieldtype: 'DateRange',
 				placeholder: __('All Dates'),
-				onchange: () => this.refresh(),
 			},
 			parent: this.page.main.find('[data-field="daterange-field"]'),
 			render_input: true,
@@ -166,12 +246,15 @@ class ManufacturingDashboard {
 				fieldname: 'delivery_date_range',
 				fieldtype: 'DateRange',
 				placeholder: __('All Dates'),
-				onchange: () => this.refresh(),
 			},
 			parent: this.page.main.find('[data-field="delivery-range-field"]'),
 			render_input: true,
 		});
 		this.delivery_range_field.refresh();
+
+		// resolves once the default Company is in the field, for the first load
+		const default_company = frappe.defaults.get_user_default('Company');
+		return Promise.resolve(default_company ? this.company_field.set_value(default_company) : null);
 	}
 
 	get_date_range(field = this.daterange_field) {
@@ -186,7 +269,6 @@ class ManufacturingDashboard {
 		this.daterange_field.set_value('');
 		this.delivery_range_field.set_value('');
 		this.$include_completed.prop('checked', false);
-		this.refresh();
 	}
 
 	render_shell() {
@@ -220,19 +302,25 @@ class ManufacturingDashboard {
 		});
 	}
 
-	build_call_args() {
+	// the filter bar as it is now - only taken in by Load
+	read_filters() {
 		const [from_date, to_date] = this.get_date_range();
 		const [delivery_from, delivery_to] = this.get_date_range(this.delivery_range_field);
+		const customers = this.customer_field.get_value() || [];
 		return {
 			company: this.company_field.get_value(),
-			due_soon_days: this.due_soon_days,
-			customer: (this.customer_field.get_value() || []).length ? this.customer_field.get_value() : undefined,
+			customer: customers.length ? customers : undefined,
 			from_date: from_date || undefined,
 			to_date: to_date || undefined,
 			delivery_from: delivery_from || undefined,
 			delivery_to: delivery_to || undefined,
 			include_completed: this.$include_completed.prop('checked') ? 1 : 0,
 		};
+	}
+
+	// the filters of the last Load
+	build_call_args() {
+		return { ...(this.applied || {}), due_soon_days: this.due_soon_days };
 	}
 
 	refresh() {
@@ -828,7 +916,7 @@ class ManufacturingDashboard {
 
 		frappe.call({
 			method: this.detail_method,
-			args: { company: this.company_field.get_value(), order_no },
+			args: { company: this.build_call_args().company, order_no },
 			freeze: false,
 			callback: (r) => {
 				if (token !== this.detail_token || !r.message) return;
@@ -1084,7 +1172,7 @@ class ManufacturingDashboard {
 
 	// ---- production (tagged pieces) ----
 
-	// Its own light call, so changing the day count doesn't reload the rest of the dashboard.
+	// Its own light call, so changing the date range doesn't reload the rest of the dashboard.
 	refresh_production() {
 		const args = this.build_call_args();
 		if (!args.company) return;
@@ -1094,7 +1182,8 @@ class ManufacturingDashboard {
 			method: this.production_method,
 			args: {
 				company: args.company,
-				days: this.production_days,
+				production_from: this.production_from,
+				production_to: this.production_to,
 				customer: args.customer,
 				from_date: args.from_date,
 				to_date: args.to_date,
@@ -1114,9 +1203,11 @@ class ManufacturingDashboard {
 
 	render_production(data) {
 		const active = data.count > 0;
-		const label = `Production (last
-			<input type="number" class="mfg-lamp__days-input" data-field="production-days"
-				min="1" max="365" step="1" value="${this.production_days}" /> days)`;
+		const label = `Production (from
+			<input type="date" class="mfg-lamp__days-input mfg-lamp__date-input" data-field="production-from"
+				value="${this.production_from}" max="${this.production_to}" /> to
+			<input type="date" class="mfg-lamp__days-input mfg-lamp__date-input" data-field="production-to"
+				value="${this.production_to}" min="${this.production_from}" />)`;
 		this.$production.html(`
 			<div class="mfg-lamp ${active ? 'mfg-lamp--active' : ''}" style="--mfg-lamp-color:var(--mfg-emerald)">
 				<div class="mfg-lamp__bulb"></div>
@@ -1137,11 +1228,17 @@ class ManufacturingDashboard {
 
 		this.$production.find('[data-field="production-count"].is-clickable').on('click', () => this.show_production_pieces());
 
-		this.$production.find('[data-field="production-days"]').on('change', (e) => {
-			let value = parseInt(e.target.value, 10);
-			if (isNaN(value) || value < 1) value = 1;
-			e.target.value = value;
-			this.production_days = value;
+		// a cleared or inverted range snaps back to the previous dates instead of reloading
+		this.$production.find('[data-field="production-from"], [data-field="production-to"]').on('change', () => {
+			const from = this.$production.find('[data-field="production-from"]').val();
+			const to = this.$production.find('[data-field="production-to"]').val();
+			if (!from || !to || from > to) {
+				this.$production.find('[data-field="production-from"]').val(this.production_from);
+				this.$production.find('[data-field="production-to"]').val(this.production_to);
+				return;
+			}
+			this.production_from = from;
+			this.production_to = to;
 			this.refresh_production();
 		});
 	}
@@ -1151,7 +1248,7 @@ class ManufacturingDashboard {
 	// filter that applies.
 
 	refresh_transfer() {
-		const company = this.company_field.get_value();
+		const company = this.build_call_args().company;
 		if (!company) return;
 		const token = (this.transfer_token = (this.transfer_token || 0) + 1);
 		this.$transfer.html(this.loading_html(__('Loading transfers…'), true));
@@ -1275,13 +1372,16 @@ class ManufacturingDashboard {
 
 	show_production_pieces() {
 		const wt = (field) => ({ num: true, sum: field, value: (o) => this.fmt_wt(o[field], '').trim() });
-		const days_title = __('Production - Last {0} Days', [this.production_days]);
+		const range_title = (from, to) =>
+			__('Production - {0} to {1}', [frappe.datetime.str_to_user(from), frappe.datetime.str_to_user(to)]);
+		const lamp_from = this.production_from;
+		const lamp_to = this.production_to;
 		this.show_order_list({
-			title: days_title,
+			title: range_title(lamp_from, lamp_to),
 			method: this.production_pieces_method,
-			args: { days: this.production_days },
-			// Serial No Date range inside the list: when both ends are picked it overrides the
-			// lamp's "last N days"; cleared, the list goes back to the days count.
+			args: { production_from: lamp_from, production_to: lamp_to },
+			// Serial No Date range inside the list starts as the lamp's range and replaces it;
+			// cleared, the list goes back to the lamp's range.
 			// Customer inside the list starts from the dashboard's Customer filter and replaces it;
 			// cleared, the list shows every customer.
 			filter_bar: ($bar, reload) => {
@@ -1294,40 +1394,35 @@ class ManufacturingDashboard {
 					</div>`
 				);
 				// both filters go out on every reload, since reload replaces the previous extras;
-				// starts as the dashboard's own filters so prefilling the customer doesn't reload
-				let last = JSON.stringify([null, null, this.customer_field.get_value() || []]);
+				// starts as the lamp's range and dashboard customer so prefilling them doesn't reload
+				let last = JSON.stringify([lamp_from, lamp_to, this.build_call_args().customer || []]);
 				const apply = () => {
 					const value = range.get_value();
-					const [from, to] = value && value[0] && value[1] ? value : [null, null];
+					const [from, to] = value && value[0] && value[1] ? value : [lamp_from, lamp_to];
 					const customers = customer.get_value() || [];
 					const key = JSON.stringify([from, to, customers]);
 					if (key === last) return;
 					last = key;
 					reload(
 						{
-							production_from: from || undefined,
-							production_to: to || undefined,
+							production_from: from,
+							production_to: to,
 							customer: customers.length ? customers : undefined,
 						},
-						from
-							? __('Production - {0} to {1}', [
-									frappe.datetime.str_to_user(from),
-									frappe.datetime.str_to_user(to),
-							  ])
-							: days_title
+						range_title(from, to)
 					);
 				};
 				const range = frappe.ui.form.make_control({
 					df: {
 						fieldname: 'serial_no_date',
 						fieldtype: 'DateRange',
-						placeholder: __('Last {0} days', [this.production_days]),
 						onchange: apply,
 					},
 					parent: $bar.find('[data-field="list-range"]'),
 					render_input: true,
 				});
 				range.refresh();
+				range.set_value([lamp_from, lamp_to]);
 				const customer = frappe.ui.form.make_control({
 					df: {
 						fieldname: 'list_customer',
@@ -1341,7 +1436,7 @@ class ManufacturingDashboard {
 					render_input: true,
 				});
 				customer.refresh();
-				customer.set_value(this.customer_field.get_value() || []);
+				customer.set_value(this.build_call_args().customer || []);
 			},
 			link: { label: __('Serial No'), route: 'serial-no', field: 'serial_no' },
 			columns: [
@@ -1547,9 +1642,9 @@ class ManufacturingDashboard {
 			},
 		});
 		// wrapped in .mfgdash so the dialog (appended to <body>) picks up the dashboard's theme tokens
-		const $wrap = $('<div class="mfgdash mfgdash--dialog"><div class="mfg-alert-orders"></div></div>').appendTo(
-			dialog.$body
-		);
+		const $wrap = $('<div class="mfgdash mfgdash--dialog"><div class="mfg-alert-orders"></div></div>')
+			.attr('data-mfg-theme', this.theme)
+			.appendTo(dialog.$body);
 		const $body = $wrap.find('.mfg-alert-orders');
 		dialog.show();
 

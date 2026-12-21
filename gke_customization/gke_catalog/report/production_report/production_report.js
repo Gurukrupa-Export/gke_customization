@@ -116,7 +116,7 @@ frappe.query_reports["Production Report"] = {
 
 // Prepared report loader: show an overlay while the background report is generating
 // and block the Refresh button so users don't fire repeated requests.
-const PRODUCTION_REPORT_NAME = "Production Report";
+const Report_Name = "Production Report"; // change the Report Name as per the Report you want to update
 
 function setup_prepared_report_loader(report) {
     // the query report view object is shared across reports, so wrap only once
@@ -128,7 +128,7 @@ function setup_prepared_report_loader(report) {
 
     report.generate_background_report = function() {
         const result = original_generate.apply(this, arguments);
-        if (this.report_name !== PRODUCTION_REPORT_NAME || !result || !result.then) {
+        if (this.report_name !== Report_Name || !result || !result.then) {
             return result;
         }
         return result.then((r) => {
@@ -140,7 +140,7 @@ function setup_prepared_report_loader(report) {
     };
 
     report.refresh = function() {
-        if (this.report_name === PRODUCTION_REPORT_NAME && this._production_loading) {
+        if (this.report_name === Report_Name && this._production_loading) {
             frappe.show_alert({
                 message: __("Report is still generating, please wait..."),
                 indicator: "orange"
@@ -165,7 +165,7 @@ function start_prepared_report_loader(report, prepared_report_name) {
     clearInterval(report._production_poll);
     report._production_poll = setInterval(() => {
         // user navigated to another report: stop watching
-        if (report.report_name !== PRODUCTION_REPORT_NAME) {
+        if (report.report_name !== Report_Name) {
             stop_prepared_report_loader(report);
             return;
         }
@@ -186,7 +186,7 @@ function stop_prepared_report_loader(report, status, error_message) {
     report._production_loading = null;
     hide_prepared_report_overlay(report);
 
-    if (report.report_name !== PRODUCTION_REPORT_NAME) return;
+    if (report.report_name !== Report_Name) return;
 
     if (status === "Completed") {
         frappe.show_alert({ message: __("Report generated"), indicator: "green" }, 5);
@@ -209,12 +209,14 @@ function show_prepared_report_overlay(report) {
              style="position:absolute; inset:0; z-index:10; min-height:300px;
                     display:flex; flex-direction:column; align-items:center; justify-content:center;
                     background:var(--bg-color); opacity:0.95;">
-            <div class="spinner-border text-primary" role="status" style="width:3rem; height:3rem;"></div>
-            <div style="margin-top:15px; font-size:15px; font-weight:500; color:var(--text-color);">
-                ${__("Report is being generated, please wait...")}
-            </div>
-            <div style="margin-top:5px; font-size:13px; color:var(--text-muted);">
-                ${__("Do not click Refresh. The report will load automatically when ready.")}
+            <style>
+                @keyframes production-report-spin { to { transform: rotate(360deg); } }
+            </style>
+            <div style="width:48px; height:48px; border-radius:50%;
+                        border:4px solid var(--gray-300); border-top-color:var(--primary);
+                        animation:production-report-spin 0.8s linear infinite;"></div>
+            <div style="margin-top:15px; font-size:14px; color:var(--text-muted);">
+                ${__("Generating report, please wait...")}
             </div>
         </div>
     `);

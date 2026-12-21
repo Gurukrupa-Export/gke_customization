@@ -23,7 +23,7 @@
 	--mfg-ink-dim: #5c3a47;
 	--mfg-ink-faint: #7d5766;
 	--mfg-brass: #b83a6b;          /* primary brand pink (replaces brass) */
-	--mfg-brass-bright: #d9608f;   /* lighter pink for highlights/hover */
+	--mfg-brass-bright: #a8325f;   /* deeper pink for the lamp weight figures (readable on the track) */
 	--mfg-copper: #c4553f;         /* warm coral accent */
 	--mfg-steel: #4d6aa3;          /* cool periwinkle for contrast/info */
 	--mfg-emerald: #2a8a63;
@@ -145,6 +145,57 @@
 	color: var(--mfg-ink-dim);
 }
 
+/* ---------- theme picker (1 / 2 / 3, like page-number boxes) - right end of the top bar ---------- */
+
+.mfgdash__themes {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	gap: 4px;
+	margin-left: auto;
+	padding-left: 10px;
+	border-left: 1px solid var(--mfg-border-soft);
+}
+
+.mfgdash__theme-btn {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 1px solid var(--mfg-border);
+	border-radius: 4px;
+	background: var(--mfg-panel-alt);
+	color: var(--mfg-ink-dim);
+	font-family: var(--mfg-mono);
+	font-size: 11.5px;
+	font-weight: 700;
+	line-height: 1;
+	cursor: pointer;
+	box-shadow: 0 1px 0 var(--mfg-bevel-hi) inset;
+	transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.mfgdash__theme-btn:hover {
+	color: var(--mfg-ink);
+	border-color: var(--mfg-brass);
+}
+
+.mfgdash__theme-btn.is-active {
+	background: var(--mfg-brass);
+	border-color: var(--mfg-brass);
+	color: var(--mfg-panel);
+}
+
+.mfgdash__theme-btn:focus-visible {
+	outline: 2px solid var(--mfg-brass);
+	outline-offset: 1px;
+}
+
+/* while the picked theme's stylesheet is being fetched */
+.mfgdash__themes.is-busy {
+	opacity: 0.55;
+	pointer-events: none;
+}
+
 /* ---------- filter bar (company / customer / order date) ---------- */
 
 /* all filters stay on one line: the inputs share the space instead of having fixed widths */
@@ -195,7 +246,7 @@
 }
 
 /* too narrow for one line - let the filters wrap rather than overflow the page */
-@media (max-width: 1150px) {
+@media (max-width: 1360px) {
 	.mfgdash__filters {
 		flex-wrap: wrap;
 		justify-content: flex-start;
@@ -254,6 +305,68 @@
 	border: 1px solid var(--mfg-border);
 }
 
+/* Frappe colours placeholders, dropdown text and the hover/selected rows with its own desk
+   variables, which can end up too faint (or the same colour as the panel) on a theme's palette -
+   every piece of filter text is pinned to the dashboard's tokens so it reads in all themes/modes */
+.mfgdash__filter input::placeholder,
+.mfgdash__filter .multiselect-list .text-extra-muted {
+	color: var(--mfg-ink-faint) !important;
+	opacity: 1;
+}
+
+.mfgdash__filter .multiselect-list .status-text {
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li,
+.mfgdash__filter .multiselect-list .dropdown-menu {
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li:hover,
+.mfgdash__filter .awesomplete ul li[aria-selected="true"] {
+	background: var(--mfg-track);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li p,
+.mfgdash__filter .awesomplete ul li .small {
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash__filter .multiselect-list .dropdown-menu {
+	background: var(--mfg-panel);
+	border: 1px solid var(--mfg-border);
+	box-shadow: 0 10px 24px -10px var(--mfg-shadow-strong);
+}
+
+.mfgdash__filter .multiselect-list .dropdown-menu input.form-control {
+	background: var(--mfg-track);
+	border: 1px solid var(--mfg-border);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item {
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item .icon {
+	--icon-stroke: var(--mfg-brass);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item:hover,
+.mfgdash__filter .multiselect-list .selectable-item.highlighted {
+	background: var(--mfg-track);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item.selected {
+	background: var(--mfg-panel-alt);
+	box-shadow: inset 3px 0 0 var(--mfg-brass);
+	color: var(--mfg-ink);
+}
+
 .mfgdash__check {
 	display: inline-flex;
 	align-items: center;
@@ -305,6 +418,44 @@
 
 .mfgdash__clear-filters:active {
 	box-shadow: inset 0 2px 3px var(--mfg-bevel-lo);
+}
+
+/* Load: applies the filter bar and the picked theme */
+.mfgdash__load {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	padding: 0 18px;
+	border: 1px solid var(--mfg-brass);
+	border-radius: 5px;
+	background: var(--mfg-brass);
+	color: var(--mfg-panel);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: 0 1px 0 var(--mfg-bevel-hi) inset, 0 3px 8px -4px var(--mfg-shadow-strong);
+	transition: filter 0.15s, transform 0.1s;
+}
+
+.mfgdash__load:hover {
+	filter: brightness(1.08);
+}
+
+.mfgdash__load:active {
+	transform: translateY(1px);
+}
+
+.mfgdash__load:focus-visible {
+	outline: 2px solid var(--mfg-brass);
+	outline-offset: 2px;
+}
+
+.mfgdash__load[disabled] {
+	opacity: 0.6;
+	cursor: progress;
 }
 
 .mfgdash__clear-filters-icon {
@@ -924,6 +1075,13 @@
 .mfg-lamp__days-input:focus {
 	outline: none;
 	border-color: var(--mfg-brass);
+}
+
+/* Production lamp's from/to dates; wider than the day-count input in every theme */
+.mfgdash .mfg-lamp .mfg-lamp__days-input.mfg-lamp__date-input {
+	width: 118px;
+	text-align: left;
+	color-scheme: light dark;
 }
 
 .mfg-lamp__count {

@@ -1930,3 +1930,25 @@ def get_catalogue_image(order_no=None):
 	# neutral name - nothing from the storage path
 	frappe.response.filename = f"{item_code}.{content_type.split('/')[-1]}"
 	frappe.response.filecontent = content
+
+
+# Themes 2 to 4 of the Manufacturing Dashboard page sit next to the page as
+# manufacturing_dashbo_theme_<n>.css (theme 1 is the page's own CSS). The page asks for just the
+# one a user picks, so the other themes are never sent.
+_DASHBOARD_THEMES = ("2", "3", "4")
+
+
+@frappe.whitelist()
+def get_dashboard_theme(theme=None):
+	theme = str(theme or "")
+	if theme not in _DASHBOARD_THEMES:
+		frappe.throw(_("Unknown theme"))
+	path = frappe.get_app_path(
+		"gke_customization",
+		"gke_catalog",
+		"page",
+		"manufacturing_dashbo",
+		f"manufacturing_dashbo_theme_{theme}.css",
+	)
+	with open(path) as f:
+		return f.read()
