@@ -1,0 +1,242 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "creation": "2026-12-21 11:18:40.034314",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "customer_reference_number",
+  "transaction_type",
+  "transaction_date",
+  "beneficiary_name",
+  "purchase_invoice",
+  "column_break_vjun",
+  "instruction_reference_number",
+  "beneficiary_email_id",
+  "instrument_amount",
+  "address_section",
+  "bene_address_2",
+  "bene_address_1",
+  "bene_address_3",
+  "column_break_rvkd",
+  "bene_address_5",
+  "bene_address_4",
+  "bank_details_section",
+  "bene_bank_name",
+  "beneficiary_account_number",
+  "beneficiary_code",
+  "column_break_zwev",
+  "ifsc_code",
+  "bene_bank_branch_name",
+  "payment_details_section",
+  "payment_details_1",
+  "payment_details_3",
+  "payment_details_2",
+  "payment_details_4",
+  "column_break_cwzb",
+  "payment_details_6",
+  "payment_details_5",
+  "payment_details_7"
+ ],
+ "fields": [
+  {
+   "fieldname": "transaction_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Transaction Type",
+   "options": "\nNEFT\nRTGS",
+   "reqd": 1
+  },
+  {
+   "fieldname": "beneficiary_code",
+   "fieldtype": "Data",
+   "label": "Beneficiary Code",
+   "reqd": 1
+  },
+  {
+   "fieldname": "beneficiary_account_number",
+   "fieldtype": "Int",
+   "label": "Beneficiary Account Number",
+   "reqd": 1
+  },
+  {
+   "fieldname": "instrument_amount",
+   "fieldtype": "Currency",
+   "label": "Instrument Amount",
+   "reqd": 1
+  },
+  {
+   "description": "Do Not Use Special Characters",
+   "fieldname": "beneficiary_name",
+   "fieldtype": "Data",
+   "label": "Beneficiary Name  ",
+   "reqd": 1
+  },
+  {
+   "fieldname": "bene_address_1",
+   "fieldtype": "Data",
+   "label": "Bene Address 1"
+  },
+  {
+   "fieldname": "bene_address_2",
+   "fieldtype": "Data",
+   "label": "Bene Address 2"
+  },
+  {
+   "fieldname": "bene_address_3",
+   "fieldtype": "Data",
+   "label": "Bene Address 3"
+  },
+  {
+   "fieldname": "bene_address_4",
+   "fieldtype": "Data",
+   "label": "Bene Address 4"
+  },
+  {
+   "fieldname": "bene_address_5",
+   "fieldtype": "Data",
+   "label": "Bene Address 5"
+  },
+  {
+   "fieldname": "instruction_reference_number",
+   "fieldtype": "Int",
+   "label": "Instruction Reference Number"
+  },
+  {
+   "fieldname": "customer_reference_number",
+   "fieldtype": "Link",
+   "label": "Customer Reference Number (Supplier)",
+   "options": "Supplier",
+   "reqd": 1
+  },
+  {
+   "fieldname": "payment_details_1",
+   "fieldtype": "Data",
+   "label": "Payment details 1"
+  },
+  {
+   "fieldname": "payment_details_2",
+   "fieldtype": "Data",
+   "label": "Payment details 2"
+  },
+  {
+   "fieldname": "payment_details_3",
+   "fieldtype": "Data",
+   "label": "Payment details 3"
+  },
+  {
+   "fieldname": "payment_details_4",
+   "fieldtype": "Data",
+   "label": "Payment details 4"
+  },
+  {
+   "fieldname": "payment_details_5",
+   "fieldtype": "Data",
+   "label": "Payment details 5"
+  },
+  {
+   "fieldname": "payment_details_6",
+   "fieldtype": "Data",
+   "label": "Payment details 6"
+  },
+  {
+   "fieldname": "payment_details_7",
+   "fieldtype": "Data",
+   "label": "Payment details 7"
+  },
+  {
+   "fieldname": "transaction_date",
+   "fieldtype": "Date",
+   "label": "Transaction Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "ifsc_code",
+   "fieldtype": "Data",
+   "label": "IFSC Code",
+   "reqd": 1
+  },
+  {
+   "fieldname": "bene_bank_name",
+   "fieldtype": "Data",
+   "label": "Bene Bank Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "bene_bank_branch_name",
+   "fieldtype": "Data",
+   "label": "Bene Bank Branch Name"
+  },
+  {
+   "fieldname": "beneficiary_email_id",
+   "fieldtype": "Data",
+   "label": "Beneficiary Email Id"
+  },
+  {
+   "fieldname": "purchase_invoice",
+   "fieldtype": "Data",
+   "label": "Purchase Invoice",
+   "options": "Purchase Invoice"
+  },
+  {
+   "fieldname": "column_break_vjun",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "payment_details_section",
+   "fieldtype": "Section Break",
+   "label": "Payment Details"
+  },
+  {
+   "fieldname": "column_break_cwzb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "address_section",
+   "fieldtype": "Section Break",
+   "label": "Address"
+  },
+  {
+   "fieldname": "column_break_rvkd",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bank_details_section",
+   "fieldtype": "Section Break",
+   "label": "Bank Details"
+  },
+  {
+   "fieldname": "column_break_zwev",
+   "fieldtype": "Column Break"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-21 17:57:50.027567",
+ "modified_by": "Administrator",
+ "module": "GKE Accounts",
+ "name": "Supplier Invoice Update",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}
