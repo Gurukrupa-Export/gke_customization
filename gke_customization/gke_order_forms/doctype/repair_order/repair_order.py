@@ -71,8 +71,8 @@ class RepairOrder(Document):
   
 		if self.workflow_state == "Creating BOM":
 			bom_creation(self)
-		if self.workflow_state == "BOM QC" and self.product_type == "Customer Goods (Other Company Manufactured)":
-			create_serial_no(self)
+		# if self.workflow_state == "BOM QC" and self.product_type == "Customer Goods (Other Company Manufactured)":
+		# 	create_serial_no(self)
 		if self.required_design == 'CAD':
 			if self.workflow_state == 'Create CAD' and not self.sketch_order_form:
 				order_form_id = create_cad(self,sketch_item_code=self.item)
