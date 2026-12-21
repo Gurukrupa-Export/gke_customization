@@ -118,6 +118,11 @@ def create_consumable_material_req(items, user, purpose=None, emp_department=Non
     material_req.company = company
     material_req.set_warehouse = target_emp_warehouse
     material_req.set_from_warehouse = source_warehouse
+    # Consumables always move from the store to the requester's own department.
+    # Set the type here so jewellery_erpnext does not derive it from the two
+    # warehouses' Branch fields: a stray Branch on one warehouse made it pick
+    # "Transfer To Branch", which has no Transfer Type record on KGGK.
+    material_req.custom_transfer_type = "Transfer To Department"
 
     for item in items:
         item_code = item.get("item_code")
