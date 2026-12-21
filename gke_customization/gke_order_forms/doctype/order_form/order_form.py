@@ -84,11 +84,20 @@ class OrderForm(Document):
 			# return
 
 	def validate_category_subcaegory(self):
-		for row in self.get("order_details"):
-			if row.subcategory:
-				parent = frappe.db.get_value("Attribute Value", row.subcategory, "parent_attribute_value")
-				if row.category != parent:
-					frappe.throw(_(f"Category & Sub Category mismatched in row #{row.idx}"))
+		rows = [row for row in self.get("order_details") if row.subcategory]
+		if not rows:
+			return
+		parents = dict(
+			frappe.get_all(
+				"Attribute Value",
+				filters={"name": ("in", list({row.subcategory for row in rows}))},
+				fields=["name", "parent_attribute_value"],
+				as_list=True,
+			)
+		)
+		for row in rows:
+			if row.category != parents.get(row.subcategory):
+				frappe.throw(_(f"Category & Sub Category mismatched in row #{row.idx}"))
 	
 	def validate_filed_value(self):
 		for row in self.get("order_details"):

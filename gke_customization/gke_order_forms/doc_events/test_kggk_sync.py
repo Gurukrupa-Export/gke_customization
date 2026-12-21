@@ -1636,12 +1636,30 @@ class TestReconciler(unittest.TestCase):
 
 	def test_drift_counts_only_plan_linked_records_and_limits_after_filtering(self):
 		"""Unlinked rows sort first here; limiting before the filter would starve I-3 forever."""
-		with patch.object(frappe.db, "sql", return_value=["I-1", "I-2", "I-3", "I-4"]) as sql, patch.object(
+		rows = [("I-1", "2026-01-01"), ("I-2", "2026-01-02"), ("I-3", "2026-01-03"), ("I-4", "2026-01-04")]
+		with patch.object(frappe.db, "sql", return_value=rows), patch.object(
 			k, "plan_linked", return_value={"I-3", "I-4"}
 		) as linked:
 			self.assertEqual(k._drifted("Item", "kggk.example.com", 1), ["I-3"])
-		self.assertNotIn("limit", sql.call_args.args[0].lower().split("order by")[1])
 		linked.assert_called_once_with("Item", ["I-1", "I-2", "I-3", "I-4"])
+
+	def test_drift_pages_past_unlinked_rows_and_stops_at_the_limit(self):
+		"""A full page of unlinked rows must not end the pass, and a pass that has its budget
+		must not read further pages."""
+		pages = [
+			[("U-1", "2026-01-01"), ("U-2", "2026-01-01")],
+			[("I-1", "2026-01-02"), ("U-3", "2026-01-02")],
+			[("I-2", "2026-01-03"), ("I-3", "2026-01-04")],
+			[("I-4", "2026-01-05")],
+		]
+		with patch.object(k, "DRIFT_PAGE_SIZE", 2), patch.object(
+			frappe.db, "sql", side_effect=pages
+		) as sql, patch.object(k, "plan_linked", side_effect=lambda dt, names: {n for n in names if n.startswith("I")}):
+			self.assertEqual(k._drifted("Item", "kggk.example.com", 2), ["I-1", "I-2"])
+		self.assertEqual(sql.call_count, 3)
+		# Each later page starts strictly after the last row of the one before.
+		second = sql.call_args_list[1].args[1]
+		self.assertEqual((second["after_modified"], second["after_name"]), ("2026-01-01", "U-2"))
 
 	def test_nothing_drifted_queues_nothing(self):
 		with patch.object(k, "setting", side_effect=lambda f, d=None: 1 if f == "auto_reconcile" else 200), patch.object(
