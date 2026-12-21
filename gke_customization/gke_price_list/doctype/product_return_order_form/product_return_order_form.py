@@ -1300,6 +1300,8 @@ class ProductReturnOrderForm(Document):
 			product_order.custom_handling_charges = self.custom_handling_charges
 			product_order.handling_charges = self.handling_charges
 			product_order.diamond_rate_type=self.diamond_rate_type
+			product_order.product_return_form_item = item_row.name
+
 
 			product_order.index =index
 			index += 1

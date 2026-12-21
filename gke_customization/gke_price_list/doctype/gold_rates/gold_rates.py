@@ -144,7 +144,7 @@ class GoldRates(Document):
 				field_name = None  
 
 			if field_name and len(self.table_djrm) > 5:
-				self.table_djrm[0].set(field_name, gold_value)
+				self.table_djrm[0].set(field_name, gold_value/10)
 
 
 
@@ -189,7 +189,7 @@ class GoldRates(Document):
 				field_name = None  
 
 			if field_name and len(self.table_djrm) > 5:
-				self.table_djrm[1].set(field_name, gold_value)
+				self.table_djrm[1].set(field_name, gold_value/10)
 
 
 
@@ -249,7 +249,7 @@ class GoldRates(Document):
 				field_name = None  
 
 			if field_name and len(self.table_djrm) > 5:
-				self.table_djrm[2].set(field_name, gold_value)
+				self.table_djrm[2].set(field_name, gold_value/10)
 
 
 	
@@ -314,7 +314,7 @@ class GoldRates(Document):
 				field_name = None 
 
 			if field_name and len(self.table_djrm) > 5:
-				self.table_djrm[3].set(field_name, gold_value)
+				self.table_djrm[3].set(field_name, gold_value/10)
 
 
 
@@ -366,7 +366,7 @@ class GoldRates(Document):
 				field_name = None 
 
 			if field_name and len(self.table_djrm) > 5:
-				self.table_djrm[5].set(field_name, gold_value)
+				self.table_djrm[5].set(field_name, gold_value/10)
 		
 
 
@@ -420,7 +420,7 @@ class GoldRates(Document):
 				field_name = None  
 
 			if field_name and len(self.table_djrm) > 6:
-				self.table_djrm[6].set(field_name, gold_value*10 )
+				self.table_djrm[6].set(field_name, gold_value )
     
     
     
