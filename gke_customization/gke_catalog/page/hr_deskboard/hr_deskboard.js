@@ -1,6 +1,18 @@
 // Copyright (c) 2026, Gurukrupa Export and contributors
 // For license information, please see license.txt
-
+const HRD_REQ_COMPANY_TABS  = [
+					"manpower_planning",
+					"recruitment",
+					"attrition_retention",
+					"attendance_discipline",
+					"leave_management",
+					"payroll_cost",
+					"hr_compliance",
+					"branch_hr",
+					"diamond_industry_dashboard",
+					"hr_head_dashboard",
+					"predictive_analytics"
+				];
 frappe.pages["hr-deskboard"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
 		parent: wrapper,
@@ -13,6 +25,7 @@ frappe.pages["hr-deskboard"].on_page_load = function (wrapper) {
 frappe.pages["hr-deskboard"].on_page_show = function (wrapper) {
 	wrapper.hr_deskboard && wrapper.hr_deskboard.refresh();
 };
+
 
 const HRD_DETAIL_METHOD = "gke_customization.gke_catalog.page.hr_deskboard.hr_deskboard.get_kpi_details";
 const HRD_MP_METHOD = "gke_customization.gke_catalog.page.hr_deskboard.hr_deskboard.get_manpower_planning";
@@ -77,7 +90,7 @@ const HRD_CARDS = [
 	{ key: "total_employee", label: __("Total Employee") },
 	{ key: "active_employees", label: __("Active Employees") },
 	{ key: "new_joining", label: __("New Joining Employees") },
-	{ key: "actual_strength", label: __("Actual Strength") },
+	// { key: "actual_strength", label: __("Actual Strength") },
 	{ key: "manpower_budget", label: __("Manpower Budget") },
 	{ key: "resignation", label: __("Resignation") },
 	{ key: "total_vacancies", label: __("Total Vacancies") },
@@ -92,6 +105,7 @@ const HRD_MP_CARDS = [
 ];
 
 const HRD_REC_CARDS = [
+	{ key: "total_requisition", label: __("Total Requisition") },
 	{ key: "open_positions", label: __("Open Positions") },
 	{ key: "position_filled", label: __("Position Filled") },
 	{ key: "time_to_fill", label: __("Time to Fill") },
@@ -101,18 +115,18 @@ const HRD_REC_CARDS = [
 
 const HRD_TABS = [
 	{ key: "key_kpis", label: __("Key KPIs") },
-	{ key: "manpower_planning", label: __("Manpower Planning Dashboard") },
+	{ key: "manpower_planning", label: __("Manpower Planning") },
 	{ key: "recruitment", label: __("Recruitment") },
 	{ key: "attrition_retention", label: __("Attrition & Retention") },
-	{ key: "attendance_discipline", label: __("Attendance & Discipline Dashboard") },
-	{ key: "leave_management", label: __("Leave Management Dashboard") },
-	{ key: "payroll_cost", label: __("Payroll Cost Dashboard") },
+	{ key: "attendance_discipline", label: __("Attendance & Discipline") },
+	{ key: "leave_management", label: __("Leave Management") },
+	{ key: "payroll_cost", label: __("Payroll Cost") },
 	{ key: "hr_compliance", label: __("HR Compliance") },
 	{ key: "branch_hr", label: __("Branch HR") },
-	{ key: "employee_lifecycle_dashboard", label: __("Employee Lifecycle Dashboard") },
-	{ key: "diamond_industry_dashboard", label: __("Diamond Industry Specific Dashboard") },
-	{ key: "hr_head_dashboard", label: __("HR Head Dashboard") },
-	{ key: "predictive_analytics", label: __("HR Analytics Dashboard (AI Ready)") },
+	{ key: "employee_lifecycle_dashboard", label: __("Employee Lifecycle") },
+	{ key: "diamond_industry_dashboard", label: __("Industry Specific") },
+	{ key: "hr_head_dashboard", label: __("HR Group") },
+	{ key: "predictive_analytics", label: __("Analytics(AI Ready)") },
 ];
 
 const chart_titles = {
@@ -278,26 +292,46 @@ class HRDeskboard {
 		this.show_tab("key_kpis");
 		const $row = this.page.main.find(".hrd-filters");
 		const today = frappe.datetime.get_today();
+		// const add = (fieldname, label, fieldtype, options, extra = {}) => {
+		// 	const $col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
+		// 	const control = frappe.ui.form.make_control(
+		// 		Object.assign(
+		// 			{
+		// 				parent: $col,
+		// 				df: Object.assign(
+		// 					{ fieldname, label: __(label), fieldtype, options },
+		// 					extra.df || {}
+		// 				),
+		// 				render_input: true,
+		// 			},
+		// 			{}
+		// 		)
+		// 	);
+		// 	control.$col = $col;
+		// 	if (extra.value) control.set_value(extra.value);
+		// 	control.df.change = () => this.refresh();
+		// 	return control;
+		// };
 		const add = (fieldname, label, fieldtype, options, extra = {}) => {
-			const $col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
-			const control = frappe.ui.form.make_control(
-				Object.assign(
-					{
-						parent: $col,
-						df: Object.assign(
-							{ fieldname, label: __(label), fieldtype, options },
-							extra.df || {}
-						),
-						render_input: true,
-					},
-					{}
-				)
-			);
+		const $col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
+		const control = frappe.ui.form.make_control({
+				parent: $col,
+				df: Object.assign(
+					{ fieldname, label: __(label), fieldtype, options },
+					extra.df || {}
+				),
+				only_input: extra.only_input || false,
+				render_input: true,
+			});
 			control.$col = $col;
+			if (extra.only_input) {
+				$col.prepend(`<label class="control-label" style="font-size:12px;margin-bottom:4px;">${__(label)}</label>`);
+			}
 			if (extra.value) control.set_value(extra.value);
 			control.df.change = () => this.refresh();
 			return control;
 		};
+
 		this.page.main.on("click", "[data-elc-card]", (e) => {
 			const k = $(e.currentTarget).data("elc-card");
 			this.show_details(k, {
@@ -348,37 +382,110 @@ class HRDeskboard {
 			});
 		});
 
-		// this.page.main.on("click", "[data-pred-card]", (e) => {
-		// const k = $(e.currentTarget).data("pred-card");
-		// 	this.show_details(`pred_${k}`, {
-		// 		method: HRD_PRED_DETAIL_METHOD,
-		// 		args: { kind: k, filters: this.pred_filters() }, 
-		// 		title: $(e.currentTarget).find(".hrd-label").text(),
-		// 	});
-		// });
-
-		// this.page.main.on("click", "[data-pred-dept]", (e) => {
-		// const dept = $(e.currentTarget).data("pred-dept");
-		// 	this.show_details(`pred_sal_${dept}`, {
-		// 		method: HRD_PRED_DETAIL_METHOD,
-		// 		args: { kind: "salary_dept", value: dept, filters: this.pred_filters() },
-		// 		title: `${dept} - ${__("Salary Budget Forecast")}`,
-		// 	});
-		// });
-
-
-
-
-
 		this.from_date = add("from_date", "From Date", "Date", null, {
 			value: frappe.datetime.year_start(),
 		});
 		this.to_date = add("to_date", "To Date", "Date", null, { value: today });
-		this.company = add("company", "Company", "Link", "Company");
+		
+		const $comp_col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
+		$comp_col.html(`
+			<label class="control-label" style="font-size:12px;margin-bottom:4px;">${__("Company")}</label>
+			<div class="dropdown hrd-comp-dd" style="position:relative;">
+				<button type="button" class="btn btn-default btn-sm dropdown-toggle" data-toggle="dropdown"
+					style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;height:28px;background:var(--control-bg);border:1px solid var(--border-color);">
+					<span class="hrd-comp-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${__("Select Company")}</span>
+					<span class="caret"></span>
+				</button>
+				<div class="dropdown-menu" style="width:100%;min-width:220px;max-height:260px;overflow-y:auto;padding:6px 10px;" onclick="event.stopPropagation()">
+					<input type="text" class="form-control input-xs hrd-comp-search" placeholder="${__("Search Company...")}" style="margin-bottom:6px;">
+					<div class="hrd-comp-list"></div>
+				</div>
+			</div>
+		`);
+
+		let selected_companies = [];
+		const update_comp_label = () => {
+			const $lbl = $comp_col.find(".hrd-comp-label");
+			if (!selected_companies.length) $lbl.text(__("Select Company"));
+			else if (selected_companies.length === 1) $lbl.text(selected_companies[0]);
+			else $lbl.text(`${selected_companies.length} ${__("Companies")}`);
+		};
+
+		const me = this;
+		frappe.call({
+			method: HRD_METHOD.replace(/\.[^.]+$/, ".get_all_companies"),
+			callback: (r) => {
+				const rows = r.message || [];
+				const $list = $comp_col.find(".hrd-comp-list");
+				$list.empty();
+
+				$list.append(`
+					<div class="checkbox" style="margin:4px 0;border-bottom:1px solid var(--border-color);padding-bottom:4px;">
+						<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;margin:0;">
+							<input type="checkbox" class="hrd-comp-all" style="margin:0;">
+							<span>${__("Select All")}</span>
+						</label>
+					</div>
+				`);
+
+				rows.forEach((name) => {
+					const esc = frappe.utils.escape_html(name);
+					$list.append(`
+						<div class="checkbox hrd-comp-item" data-name="${esc.toLowerCase()}" style="margin:4px 0;">
+							<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;margin:0;">
+								<input type="checkbox" class="hrd-comp-chk" value="${esc}" style="margin:0;">
+								<span>${esc}</span>
+							</label>
+						</div>
+					`);
+				});
+
+				$list.on("change", ".hrd-comp-all", function () {
+					const checked = $(this).is(":checked");
+					$list.find(".hrd-comp-chk").prop("checked", checked);
+					selected_companies = checked ? [...rows] : [];
+					update_comp_label();
+					me.refresh();
+				});
+
+				$list.on("change", ".hrd-comp-chk", () => {
+					selected_companies = $list
+						.find(".hrd-comp-chk:checked")
+						.map((_, el) => $(el).val())
+						.get();
+					$list.find(".hrd-comp-all").prop("checked", selected_companies.length === rows.length);
+					update_comp_label();
+					me.refresh();
+				});
+			},
+		});
+
+		$comp_col.find(".hrd-comp-search").on("input", function () {
+			const q = $(this).val().toLowerCase();
+			$comp_col.find(".hrd-comp-item").each(function () {
+				$(this).toggle($(this).data("name").includes(q));
+			});
+		});
+
+		this.company = {
+			$col: $comp_col,
+			df: { reqd: 0 },
+			get_value: () => (selected_companies.length ? selected_companies : null),
+			set_value: (vals) => {
+				selected_companies = Array.isArray(vals) ? vals : vals ? [vals] : [];
+				$comp_col.find(".hrd-comp-chk").each(function () {
+					$(this).prop("checked", selected_companies.includes($(this).val()));
+				});
+				update_comp_label();
+			},
+		};
+		
+
 		this.branch = add("branch", "Branch", "Link", "Branch");
 		this.department = add("department", "Department", "Link", "Department");
 		this.employee = add("employee", "Employee Code", "Link", "Employee");
 		this.employee.$col.hide();
+		this.refresh();
 		// Month (HR Compliance): last 24 months, filters Salary Slip end_date
 		const months = [];
 		const d = new Date();
@@ -413,6 +520,7 @@ class HRDeskboard {
 		this.tab = key;
 		// Manpower Planning uses only Company and Branch
 		// Recruitment uses only Company and Department
+		
 		const mp = key === "manpower_planning";
 		const rec = key === "recruitment";
 		const att = key === "attrition_retention"; // Company, Branch, Department
@@ -424,13 +532,15 @@ class HRDeskboard {
 		const hrh = key === "hr_head_dashboard";
 		const pred = key === "predictive_analytics"; 
 		if (this.from_date) {
-			this.from_date.$col.toggle(!mp && !rec && !att && !lv && !pay && !elc && !dia && !pred);
-			this.to_date.$col.toggle(!mp && !rec && !att && !lv && !pay && !elc && !dia && !pred);
+			this.from_date.$col.toggle(!rec && !att && !lv && !pay && !elc && !dia && !pred);
+			this.to_date.$col.toggle(!rec && !att && !lv && !pay && !elc && !dia && !pred);
 			this.month.$col.toggle(key === "hr_compliance");
 			this.company.$col.toggle(!elc);
+			this.company.df.reqd = !elc ? 1 : 0;
+			this.company.$col.find(".control-label").toggleClass("reqd", !elc);
 			this.department.$col.toggle(!mp && !elc);
-			this.branch.$col.toggle(!rec && !adc && !lv && !elc);
-			this.employee.$col.toggle(elc);
+			this.branch.$col.toggle(!rec && !lv && !elc);
+			this.employee.$col.toggle(elc || lv);
 		}
 		if (this.company) this.refresh();
 	}
@@ -515,32 +625,128 @@ class HRDeskboard {
 				["branch", "department", "grade", "cost_centre"].forEach((k) => this.render_chart(k, d[k]));
 
 				// Manpower pyramid: Active headcount per RL level (grade), horizontal bars
+				// const pyr = d.grade || [];
+				// const esc = frappe.utils.escape_html;
+				// const max = Math.max(1, ...pyr.map((r) => r.value));
+				// $m.find("[data-mp-pyramid]").html(
+				// 	pyr.length
+				// 		? pyr
+				// 			.map(
+				// 				(r, i) => `<div class="hrd-pyr-row hrd-click" data-mp-pyr data-grade="${esc(r.label)}" title="${esc(r.label)}">
+				// 					<div class="hrd-pyr-label">${esc(r.label)}</div>
+				// 					<div class="hrd-pyr-bar" style="width:${(r.value * 70) / max}%;background:${HRD_PYR_COLORS[i % HRD_PYR_COLORS.length]}"></div>
+				// 					<div class="hrd-pyr-val">${format_number(r.value, null, 0)}</div></div>`
+				// 			)
+				// 			.join("")
+				// 		: `<div class="hrd-empty">${__("No results!")}</div>`
+				// );
+				// Manpower pyramid: Default Pyramid View + inline employee list on click
+				// Manpower pyramid: Default Pyramid View + fetch & show employee_name on click
 				const pyr = d.grade || [];
 				const esc = frappe.utils.escape_html;
-				const max = Math.max(1, ...pyr.map((r) => r.value));
-				$m.find("[data-mp-pyramid]").html(
-					pyr.length
-						? pyr
-							.map(
-								(r, i) => `<div class="hrd-pyr-row hrd-click" data-mp-pyr data-grade="${esc(r.label)}" title="${esc(r.label)}">
-									<div class="hrd-pyr-label">${esc(r.label)}</div>
-									<div class="hrd-pyr-bar" style="width:${(r.value * 70) / max}%;background:${HRD_PYR_COLORS[i % HRD_PYR_COLORS.length]}"></div>
-									<div class="hrd-pyr-val">${format_number(r.value, null, 0)}</div></div>`
-							)
+				const totalTiers = Math.max(1, pyr.length);
+				const $box = $m.find("[data-mp-pyramid]");
+
+				if (!pyr.length) {
+					$box.html(`<div class="hrd-empty">${__("No results!")}</div>`);
+				} else {
+					$box.css({
+						"display": "flex",
+						"flex-direction": "column",
+						"align-items": "center",
+						"gap": "10px",
+						"padding": "12px 6px"
+					}).html(
+						pyr
+							.map((r, i) => {
+								const widthPct = Math.round(40 + ((i + 1) / totalTiers) * 60);
+								const bg = HRD_PYR_COLORS[i % HRD_PYR_COLORS.length];
+
+								return `
+								<div class="hrd-pyr-tier hrd-click" data-mp-pyr data-grade="${esc(r.label)}"
+									style="width:${widthPct}%; min-width:260px; background:${bg}; color:#ffffff; border-radius:8px; padding:10px 14px; text-align:center; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,0.08);">
+									<div style="font-size:13.5px; font-weight:800;">
+										${esc(r.label)} — ${format_number(r.value, null, 0)}
+									</div>
+									<div class="hrd-pyr-emps" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.25); flex-wrap:wrap; justify-content:center; gap:4px;"></div>
+								</div>`;
+							})
 							.join("")
-						: `<div class="hrd-empty">${__("No results!")}</div>`
-				);
+					);
+
+					// Remove any outer popup click listener on [data-mp-pyr]
+				$box.off("click", "[data-mp-pyr]").on("click", "[data-mp-pyr]", function (e) {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+
+				const $tier = $(this);
+				const grade = $tier.attr("data-grade");
+				const $emps = $tier.find(".hrd-pyr-emps");
+
+				if ($emps.is(":visible")) {
+					$emps.slideUp(150);
+					return;
+				}
+
+				if ($emps.data("loaded")) {
+					$emps.css("display", "flex").hide().slideDown(150);
+					return;
+				}
+
+				$emps.html(`<span style="font-size:11px; opacity:0.85;">${__("Loading...")}</span>`)
+					.css("display", "flex")
+					.hide()
+					.slideDown(150);
+
+				frappe.call({
+					method: "gke_customization.gke_catalog.page.hr_deskboard.hr_deskboard.get_manpower_details",
+					args: {
+						kind: "grade",
+						value: grade,
+						filters: { company: f.company, branch: f.branch }
+					},
+					error: (err) => {
+						console.error("Manpower pyramid load error:", err);
+						$emps.html(`<span style="font-size:11px; color:#fee2e2;">${__("Failed to load employees")}</span>`);
+					},
+					callback: (res) => {
+						const rows = (res.message && res.message.rows) || [];
+						$emps.data("loaded", true);
+
+						if (!rows.length) {
+							$emps.html(`<span style="font-size:11px; opacity:0.85;">${__("No employees found")}</span>`);
+							return;
+						}
+
+						const badges = rows
+							.map(
+								(emp) =>
+									`<span style="display:inline-block; background:rgba(255,255,255,0.22); color:#ffffff; font-size:11px; font-weight:600; padding:2px 9px; border-radius:12px;">
+										${esc(emp.employee_name)}
+									</span>`
+							)
+							.join("");
+
+						$emps.html(badges);
+					}
+				});
+			});
+
+				}
+
 			},
 		});
 	}
 
 	get_filters() {
+		const companies = this.company.get_value();
 		return {
 			from_date: this.from_date.get_value(),
 			to_date: this.to_date.get_value(),
-			company: this.company.get_value(),
-			branch: this.branch.get_value(),
+			company: Array.isArray(companies) && companies.length ? companies : null,
+			branch: this.branch?.get_value(),
 			department: this.department.get_value(),
+			employee: this.employee.get_value(),
 		};
 	}
 
@@ -564,7 +770,7 @@ class HRDeskboard {
 				this.end_loading("recruitment", tok);
 				const d = r.message || {};
 				const $m = this.page.main;
-				["open_positions", "position_filled", "time_to_fill", "time_to_hire", "joining_ratio"].forEach((k) =>
+				["total_requisition","open_positions", "position_filled", "time_to_fill", "time_to_hire", "joining_ratio"].forEach((k) =>
 					$m.find(`[data-rec="${k}"]`).text(format_number(d[k] || 0, null, k === "joining_ratio" ? 2 : 0))
 				);
 				const esc = frappe.utils.escape_html;
@@ -797,7 +1003,7 @@ class HRDeskboard {
 
 	lv_filters() {
 		const f = this.get_filters();
-		return { company: f.company, department: f.department };
+		return { company: f.company, department: f.department, employee:f.employee };
 	}
 
 	refresh_leave() {
@@ -838,7 +1044,7 @@ class HRDeskboard {
 
 	adc_filters() {
 		const f = this.get_filters();
-		return { from_date: f.from_date, to_date: f.to_date, company: f.company, department: f.department };
+		return { from_date: f.from_date, to_date: f.to_date, company: f.company, branch: f.branch ,department: f.department };
 	}
 
 	render_adc_report(key) {
@@ -949,6 +1155,26 @@ class HRDeskboard {
 		});
 	}
 
+	// refresh_attrition() {
+	// 	const tok = this.begin_loading("attrition_retention");
+	// 	frappe.call({
+	// 		method: HRD_ATT_METHOD,
+	// 		args: { filters: this.att_filters() },
+	// 		error: () => this.end_loading("attrition_retention", tok),
+	// 		callback: (r) => {
+	// 			this.end_loading("attrition_retention", tok);
+	// 			const d = r.message || {};
+	// 			["critical", "monthly_attrition", "involuntary", "voluntary"].forEach((k) =>
+	// 				this.page.main.find(`[data-att="${k}"]`).text(format_number(d[k] || 0, null, 0))
+	// 			);
+	// 			this.render_att_donut("branch", d.branch || []);
+	// 			this.render_att_donut("department", d.department || []);
+	// 			this.att_reasons = d.reasons || [];
+	// 			this.att_pg = 0;
+	// 			this.render_att_reasons();
+	// 		},
+	// 	});
+	// }
 	refresh_attrition() {
 		const tok = this.begin_loading("attrition_retention");
 		frappe.call({
@@ -958,9 +1184,17 @@ class HRDeskboard {
 			callback: (r) => {
 				this.end_loading("attrition_retention", tok);
 				const d = r.message || {};
-				["critical", "monthly_attrition", "involuntary", "voluntary"].forEach((k) =>
+
+				// Render integer KPI cards
+				["critical", "involuntary", "voluntary"].forEach((k) =>
 					this.page.main.find(`[data-att="${k}"]`).text(format_number(d[k] || 0, null, 0))
 				);
+
+				// Render Monthly Attrition % (supports both data-att="monthly_attrition_pct" and legacy "monthly_attrition")
+				const pctText = `${flt(d.monthly_attrition_pct || 0, 2)}%`;
+				this.page.main.find(`[data-att="monthly_attrition_pct"]`).text(pctText);
+				this.page.main.find(`[data-att="monthly_attrition"]`).text(pctText);
+
 				this.render_att_donut("branch", d.branch || []);
 				this.render_att_donut("department", d.department || []);
 				this.att_reasons = d.reasons || [];
@@ -1182,10 +1416,62 @@ class HRDeskboard {
 		});
 	}
 
+	toggle_company_placeholder(tab_key, show_msg) {
+		const key = tab_key || this.tab || "key_kpis";
+		const $pane = this.page.main.find(`.hrd-pane[data-pane="${key}"]`);
+		if (!$pane.length) return;
 
-
+		let $msg = $pane.find(".hrd-no-company-msg");
+		if (show_msg) {
+			$pane.children().not(".hrd-no-company-msg, .hrd-loader").hide();
+			if (!$msg.length) {
+				$msg = $(`
+					<div class="hrd-no-company-msg text-muted text-center" style="padding: 80px 20px; font-size: 15px;">
+						<i class="fa fa-building-o" style="font-size: 28px; display: block; margin-bottom: 10px; opacity: 0.6;"></i>
+						${__("Please select at least one Company to view dashboard data.")}
+					</div>
+				`).appendTo($pane);
+			}
+			$msg.show();
+		} else {
+			$msg.hide();
+			$pane.children().not(".hrd-no-company-msg, .hrd-loader").css("display", "");
+			$pane.find(".hrd-cards").css({
+				"display": "flex",
+				"flex-direction": "row",
+				"gap": "14px",
+				"width": "100%"
+			});
+			$pane.find(".hrd-card").css({
+				"flex": "1 1 0",
+				"min-width": "0",
+				"width": "auto"
+			});
+		}
+	}
 
 	refresh() {
+		const tab = this.tab || "key_kpis";
+		const f = this.get_filters();
+		const mandatory_tabs = [
+			"manpower_planning",
+			"recruitment",
+			"attrition_retention",
+			"attendance_discipline",
+			"leave_management",
+			"payroll_cost",
+			"hr_compliance",
+			"branch_hr",
+			"diamond_industry_dashboard",
+			"hr_head_dashboard",
+			"predictive_analytics",
+		];
+
+		if (mandatory_tabs.includes(tab) && !f.company) {
+			this.toggle_company_placeholder(tab, true);
+			return;
+		}
+		this.toggle_company_placeholder(tab, false);
 		if (this.tab === "payroll_cost") return this.refresh_payroll();
 		if (this.tab === "hr_compliance") return this.refresh_compliance();
 		if (this.tab === "branch_hr") return this.refresh_branch_hr();

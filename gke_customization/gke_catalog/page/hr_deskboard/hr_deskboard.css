@@ -19,7 +19,7 @@
 .hrd-placeholder { padding: 60px 0; text-align: center; color: var(--text-muted); }
 
 /* ---------- KPI cards ---------- */
-.hrd-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; }
+.hrd-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .hrd-mp-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .hrd-mp-cards--3 { grid-template-columns: repeat(3, 1fr); margin-top: 12px; }
 .hrd-mp-cards--5 { grid-template-columns: repeat(5, 1fr); margin-top: 12px; }
@@ -28,6 +28,8 @@
 	transition: box-shadow .15s, transform .15s; }
 .hrd-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
 .hrd-value { font-size: 48px; font-weight: 700; line-height: 1.1; color: var(--heading-color); }
+/* 2. ADD this new line right below .hrd-value so the 6th card spans 2 columns: */
+.hrd-grid .hrd-card:nth-child(6) { grid-column: span 1; }
 .hrd-label { margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--text-color); }
 
 /* ---------- boxes, sections ---------- */
