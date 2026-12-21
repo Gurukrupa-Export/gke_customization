@@ -262,14 +262,14 @@ def get_is_filter(search, values, wishlist_case, sub_where, customer_join, where
 
             FORMAT(bom.gross_weight,3) AS gross_metal_weight,
             FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+            FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
             FORMAT(bom.other_weight,3) AS other_weight,
             FORMAT(bom.finding_weight_,3) AS finding_weight_,
 
             bom.metal_colour,
             bom.metal_touch,
             bom.metal_purity,
-            FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+            FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
             bom.total_diamond_pcs,
             bom.total_gemstone_pcs,
             FORMAT(bom.gemstone_weight,3) AS gemstone_weight,
@@ -628,14 +628,14 @@ def catalogue_data(selectedSubcategory=None, itemCategory=None, itemCode=None, m
             
             FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
             FORMAT(bom.metal_and_finding_weight, 3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
+            FORMAT(bom.diamond_weight, 3) AS total_diamond_weight_in_gms,
             FORMAT(bom.other_weight, 3) AS other_weight,
             FORMAT(bom.finding_weight, 3) AS finding_weight_,
             
             bom.metal_colour,
             bom.metal_touch,
             bom.metal_purity,
-            FORMAT(bom.total_gemstone_weight_in_gms, 3) AS total_gemstone_weight_in_gms,
+            FORMAT(bom.gemstone_weight, 3) AS total_gemstone_weight_in_gms,
             
             bom.total_diamond_pcs,
             bom.total_gemstone_pcs,
@@ -1380,7 +1380,7 @@ def get_variants_by_itemcode(itemCode=None, customer=None):
 
             FORMAT(bom.gross_weight,3) AS gross_metal_weight,
             FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+            FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
             FORMAT(bom.other_weight,3) AS other_weight,
             FORMAT(bom.finding_weight_,3) AS finding_weight_,
 
@@ -1388,7 +1388,7 @@ def get_variants_by_itemcode(itemCode=None, customer=None):
             bom.metal_touch,
             bom.metal_purity,
             bom.metal_type,   
-            FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+            FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
 
             bom.total_diamond_pcs,
             bom.total_gemstone_pcs,
@@ -1588,7 +1588,7 @@ def get_similar_item(item_code, customer=None, user=None):
 
         FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
         FORMAT(bom.metal_and_finding_weight, 3) AS net_metal_finding_weight,
-        FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
+        FORMAT(bom.diamond_weight, 3) AS total_diamond_weight_in_gms,
         FORMAT(bom.other_weight, 3) AS other_weight,
         FORMAT(bom.finding_weight_, 3) AS finding_weight_,
 
@@ -2062,7 +2062,7 @@ def get_set_by_itemcode(itemCode=None, customer=None):
 
             FORMAT(bom.gross_weight,3) AS gross_metal_weight,
             FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+            FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
             FORMAT(bom.other_weight,3) AS other_weight,
             FORMAT(bom.finding_weight_,3) AS finding_weight_,
 
@@ -2070,7 +2070,7 @@ def get_set_by_itemcode(itemCode=None, customer=None):
             bom.metal_touch,
             bom.metal_purity,
             bom.metal_type,
-            FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+            FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
 
             bom.total_diamond_pcs,
             bom.total_gemstone_pcs,
@@ -2358,13 +2358,13 @@ def customer_wise_item(selectedSubcategory=None, customer=None, user=None, metal
                 item.setting_type,
                 FORMAT(bom.gross_weight,3) AS gross_metal_weight,
                 FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
-                FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
                 FORMAT(bom.other_weight,3) AS other_weight,
                 FORMAT(bom.finding_weight_,3) AS finding_weight_,
                 bom.metal_colour,
                 bom.metal_touch AS bom_touch,
                 bom.metal_purity,
-                FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+                FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
                 bom.total_diamond_pcs,
                 bom.total_gemstone_pcs,
                 FORMAT(bom.gemstone_weight,3) AS gemstone_weight,
@@ -2736,14 +2736,14 @@ def get_customer_filter(search, values, customer_join, where_clause, page, page_
 
                 FORMAT(bom.gross_weight,3) AS gross_metal_weight,
                 FORMAT(bom.metal_and_finding_weight,3) AS net_metal_finding_weight,
-                FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
                 FORMAT(bom.other_weight,3) AS other_weight,
                 FORMAT(bom.finding_weight_,3) AS finding_weight_,
 
                 bom.metal_colour,
                 bom.metal_touch AS bom_touch,
                 bom.metal_purity,
-                FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+                FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
                 bom.total_diamond_pcs,
                 bom.total_gemstone_pcs,
                 FORMAT(bom.gemstone_weight,3) AS gemstone_weight,
@@ -3212,13 +3212,13 @@ def get_item_of_customer_by_user(customer):
             bom.diamond_quality,
             FORMAT(bom.gross_weight, 3) AS gross_metal_weight,
             FORMAT(bom.metal_and_finding_weight, 3) AS net_metal_finding_weight,
-            FORMAT(bom.total_diamond_weight_in_gms, 3) AS total_diamond_weight_in_gms,
+            FORMAT(bom.diamond_weight, 3) AS total_diamond_weight_in_gms,
             FORMAT(bom.other_weight, 3) AS other_weight,
             FORMAT(bom.finding_weight_, 3) AS finding_weight_,
             bom.metal_colour,
             bom.metal_touch,
             bom.metal_purity,
-            FORMAT(bom.total_gemstone_weight_in_gms, 3) AS total_gemstone_weight_in_gms,
+            FORMAT(bom.gemstone_weight, 3) AS total_gemstone_weight_in_gms,
             bom.total_diamond_pcs,
             bom.total_gemstone_pcs,
             FORMAT(bom.gemstone_weight, 3) AS gemstone_weight,
