@@ -105,6 +105,7 @@ frappe.query_reports["Order Detail Report"] = {
     onload: function (report) {
         //Report Loader Function
         setup_prepared_report_loader(report);
+        setup_design_image_panel(report);
 
     // ✅ Clear Filter button
     report.page.add_inner_button(__("Clear Filter"), function () {
@@ -343,4 +344,89 @@ function hide_prepared_report_overlay(report) {
     report.page.main.find(".orderDetail-report-loader").remove();
     report.page.btn_primary && report.page.btn_primary.prop("disabled", false);
     report.page.btn_secondary && report.page.btn_secondary.prop("disabled", false);
+}
+
+
+// ---------------------------------------------------------------------------
+// Design image preview panel
+// Filters are laid out in a left block (5 per row, so one filter moves from
+// row 1 to row 2) and the selected row's design image shows on the right.
+// Selecting a cell (click / arrow keys) switches the image to that row's design.
+// Clicking the image opens it in a popup.
+// ---------------------------------------------------------------------------
+function setup_design_image_panel(report) {
+    if (report._orderDetail_image_ready) return;
+    report._orderDetail_image_ready = true;
+
+    const $form = report.page.main.find(".page-form").first();
+    if (!$form.length || $form.find(".od-layout").length) return;
+
+    if (!$("#od-image-panel-style").length) {
+        $("head").append(`
+            <style id="od-image-panel-style">
+                .od-layout { display:flex; align-items:flex-start; width:100%; }
+                .od-layout .od-filters { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; }
+                .od-layout .od-filters > .frappe-control { width:20%; max-width:20%; flex:0 0 20%; }
+                .od-layout .od-filters > .clearfix { display:none; }
+                .od-layout .od-image-panel { flex:0 0 160px; width:160px; margin:8px 15px 0 0;
+                    border:1px solid var(--border-color); border-radius:var(--border-radius-md);
+                    background:var(--card-bg); height:150px; display:flex; flex-direction:column;
+                    align-items:center; justify-content:center; overflow:hidden; }
+                .od-image-panel img { max-width:100%; max-height:120px; object-fit:contain; cursor:zoom-in; }
+                .od-image-panel .od-image-label { font-size:11px; color:var(--text-muted); padding:2px 4px;
+                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+                .od-image-panel .od-image-empty { font-size:12px; color:var(--text-muted); padding:8px; text-align:center; }
+            </style>
+        `);
+    }
+
+    const $layout = $('<div class="od-layout"></div>');
+    const $filters = $('<div class="od-filters"></div>');
+    const $panel = $(`
+        <div class="od-image-panel">
+            <div class="od-image-empty">${__("Select a row to view design image")}</div>
+        </div>
+    `);
+    $form.children().appendTo($filters);
+    $layout.append($filters, $panel).appendTo($form);
+
+    const set_panel = function (design_id, image) {
+        $panel.empty();
+        if (!design_id) {
+            $panel.append(`<div class="od-image-empty">${__("Select a row to view design image")}</div>`);
+            return;
+        }
+        if (image) {
+            const $img = $("<img>").attr({ src: image, title: __("Click to enlarge") });
+            $img.on("click", function () {
+                const d = new frappe.ui.Dialog({ title: design_id, size: "large" });
+                $(d.body).html(
+                    `<div style="text-align:center;"><img src="${frappe.utils.escape_html(image)}"
+                      style="max-width:100%; max-height:75vh; object-fit:contain;"></div>`
+                );
+                d.show();
+            });
+            $panel.append($img);
+        } else {
+            $panel.append(`<div class="od-image-empty">${__("No Image")}</div>`);
+        }
+        $panel.append($("<div class='od-image-label'></div>").text(design_id));
+    };
+
+    const update_from_selection = function () {
+        const $cell = report.page.main.find(".dt-cell--focus").first();
+        if (!$cell.length) return;
+        const row_index = $cell.attr("data-row-index");
+        const $design = report.page.main
+            .find(`.dt-cell[data-row-index="${row_index}"] .od-design-id`)
+            .first();
+        if (!$design.length) return;
+        set_panel($design.attr("data-design-id"), $design.attr("data-image"));
+    };
+
+    // Cell selection happens on click and on arrow-key navigation
+    report.page.main.on("click.odImage keyup.odImage", ".report-wrapper .datatable", function (e) {
+        if (e.type === "keyup" && !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)) return;
+        setTimeout(update_from_selection, 0);
+    });
 }
