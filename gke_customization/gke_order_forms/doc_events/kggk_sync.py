@@ -702,6 +702,10 @@ def _edited_since(doctype, name, sent_version):
 		return False
 
 
+# One write plus two retries when another job changed the same Sync State row first.
+STATE_WRITE_ATTEMPTS = 3
+
+
 def mark_state(doctype, name, status, target, error=None, local_modified=None, target_name=None):
 	"""Record what this site knows about one record on one target.
 
@@ -715,14 +719,18 @@ def mark_state(doctype, name, status, target, error=None, local_modified=None, t
 	if not name or not target:
 		return
 
-	def write():
+	def write(locked):
+		# A retry reads with FOR UPDATE: under REPEATABLE READ a plain read keeps returning this
+		# transaction's snapshot, without the row the other job inserted or its newer `modified`,
+		# so it would fail the same way again. A locking read sees the committed row.
 		existing = frappe.db.get_value(
 			STATE_DOCTYPE,
 			{"record_doctype": doctype, "record_name": name, "target_site": target},
 			"name",
+			for_update=locked,
 		)
 		doc = (
-			frappe.get_doc(STATE_DOCTYPE, existing)
+			frappe.get_doc(STATE_DOCTYPE, existing, for_update=locked)
 			if existing
 			else frappe.get_doc(
 				{
@@ -764,21 +772,28 @@ def mark_state(doctype, name, status, target, error=None, local_modified=None, t
 		doc.save(ignore_permissions=True)
 
 	# Read-then-write is not atomic, and a plan job, an item save and a prefill can all reach
-	# the same record at once. The unique constraint on (type, record, target) is what stops
-	# two rows existing; this turns the resulting error into the update it should have been.
-	try:
-		frappe.db.savepoint("kggk_state")
-		write()
-	except frappe.exceptions.DuplicateEntryError:
-		frappe.db.rollback(save_point="kggk_state")
+	# the same record at once. The unique constraint on (type, record, target) stops two rows
+	# existing, and the row's `modified` check stops two jobs updating it blind: either way the
+	# loser rolls back to the savepoint and writes again on a locked re-read of the row, so
+	# the retry updates the winner's version (81 TimestampMismatchError on gkexport, 1-15 Dec,
+	# each one a lost state write and a record re-pushed by the reconciler).
+	for attempt in range(STATE_WRITE_ATTEMPTS):
 		try:
-			write()
+			frappe.db.savepoint("kggk_state")
+			write(locked=attempt > 0)
+			return
+		except (
+			frappe.exceptions.DuplicateEntryError,
+			frappe.exceptions.TimestampMismatchError,
+		):
+			frappe.db.rollback(save_point="kggk_state")
+			if attempt + 1 == STATE_WRITE_ATTEMPTS:
+				frappe.logger("kggk_sync").exception(
+					f"could not record sync state for {doctype} {name} after a concurrent write"
+				)
 		except Exception:
-			frappe.logger("kggk_sync").exception(
-				f"could not record sync state for {doctype} {name} after a concurrent insert"
-			)
-	except Exception:
-		frappe.logger("kggk_sync").exception(f"could not record sync state for {doctype} {name}")
+			frappe.logger("kggk_sync").exception(f"could not record sync state for {doctype} {name}")
+			return
 
 
 def set_state_status(doctype, name, target, status):
