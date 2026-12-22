@@ -39,9 +39,20 @@ class DataMigrationinKGGK(Document):
 
 		from gke_customization.gke_order_forms.doc_events.kggk_sync import (
 			current_site_hosts,
+			has_userinfo,
 			host_of,
 			is_secure,
 		)
+
+		if has_userinfo(self.to_site) or has_userinfo(self.from_site):
+			# `http://localhost:80@evil.com` reads as localhost and goes to evil.com.
+			frappe.throw(
+				_(
+					"To Site and From Site must be bare site addresses, without a user name or "
+					"password before the host (user@host)."
+				),
+				title=_("Invalid Site URL"),
+			)
 
 		if not is_secure(self.to_site):
 			# The API secret goes out on every single request. On plain HTTP it is readable by
