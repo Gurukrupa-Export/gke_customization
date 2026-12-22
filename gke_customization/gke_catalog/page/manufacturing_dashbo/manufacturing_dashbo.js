@@ -107,9 +107,9 @@ class ManufacturingDashboard {
 		}, AUTO_REFRESH_MS);
 	}
 
-	// ---- theme picker (1 / 2 / 3 at the right end of the filter bar) ----
+	// ---- theme picker (colour swatches at the right end of the filter bar) ----
 
-	// picking a number only marks it; Load applies it
+	// picking a swatch only marks it; Load applies it
 	setup_theme_picker() {
 		this.$theme_picker = this.page.main.find('[data-field="theme-picker"]');
 		this.$theme_picker.on('click', '[data-theme-no]', (e) => {
@@ -1289,7 +1289,7 @@ class ManufacturingDashboard {
 		}
 		// always clickable, even at 0 - the list is where past dates are picked
 		this.$transfer.html(`
-			<div class="mfg-lamp ${data.count > 0 ? 'mfg-lamp--active' : ''}" style="--mfg-lamp-color:var(--mfg-steel)">
+			<div class="mfg-lamp ${data.mwo_count > 0 ? 'mfg-lamp--active' : ''}" style="--mfg-lamp-color:var(--mfg-steel)">
 				<svg class="mfg-transfer__icon" viewBox="0 0 24 24" aria-hidden="true">
 					<path d="M4 13v6h16v-6" />
 					<path d="M12 15V4" />
@@ -1298,7 +1298,8 @@ class ManufacturingDashboard {
 				<div>
 					<div class="mfg-lamp__label">${__('Issued Today')}</div>
 					<div class="mfg-lamp__count is-clickable" data-field="transfer-count" title="${__('Click to view transfers')}">
-						${this.fmt_count(data.count)}<span>pcs</span>
+						${this.fmt_count(data.mwo_count)}<span>MWO</span>
+						${this.fmt_count(data.pmo_count)}<span>PMO</span>
 					</div>
 				</div>
 				<div class="mfg-lamp__wts">
@@ -1691,8 +1692,8 @@ class ManufacturingDashboard {
 	// `orders` and shown through the column's own formatter; the rest stay blank.
 	// per_piece: the list has one row per MWO, so a piece can take several rows - the label carries
 	// the unique piece (PMO) count, and with `true` each piece is also summed once (its weights
-	// repeat on every row). 'count' keeps the count but sums every row, for lists where each row
-	// has its own weight (department transfers).
+	// repeat on every row). 'count' sums every row, for lists where each row has its own weight
+	// (department transfers), and labels it with both the MWO and the PMO count.
 	order_totals_row(columns, orders, per_piece = false) {
 		const label = this.total_label(orders, per_piece);
 		if (per_piece === true) orders = this.unique_pieces(orders);
@@ -1705,6 +1706,10 @@ class ManufacturingDashboard {
 	}
 
 	total_label(orders, per_piece) {
+		if (per_piece === 'count') {
+			const unique = (field) => new Set(orders.map((o) => o[field]).filter(Boolean)).size;
+			return __('Total ({0} MWO, {1} PMO)', [this.fmt_count(unique('mwo')), this.fmt_count(unique('order_no'))]);
+		}
 		return per_piece ? __('Total ({0} pcs)', [this.fmt_count(this.unique_pieces(orders).length)]) : __('Total');
 	}
 

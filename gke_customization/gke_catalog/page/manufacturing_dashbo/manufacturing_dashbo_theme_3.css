@@ -290,45 +290,10 @@
 	color: var(--mfg-bg);
 }
 
-/* theme numbers as roman numerals (the button's own digit is kept for its title / screen readers) */
 .mfgdash[data-mfg-theme="3"] .mfgdash__themes {
-	gap: 4px;
 	margin-left: 6px;
 	padding-left: 14px;
 	border-left: 1px solid var(--t3-gold);
-}
-
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn {
-	width: 30px;
-	height: 28px;
-	border: 1px solid transparent;
-	border-radius: 0;
-	background: transparent;
-	color: var(--mfg-ink-faint);
-	font-size: 0;
-	box-shadow: none;
-}
-
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn::after {
-	font-family: var(--t3-display);
-	font-size: 14px;
-	font-weight: 400;
-}
-
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="1"]::after { content: "I"; }
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="2"]::after { content: "II"; }
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="3"]::after { content: "III"; }
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn[data-theme-no="4"]::after { content: "IV"; }
-
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn:hover {
-	color: var(--mfg-ink);
-	border-color: var(--mfg-border);
-}
-
-.mfgdash[data-mfg-theme="3"] .mfgdash__theme-btn.is-active {
-	border-color: var(--mfg-ink);
-	background: transparent;
-	color: var(--mfg-ink);
 }
 
 /* ================= section titles: centred, between gold rules ================= */

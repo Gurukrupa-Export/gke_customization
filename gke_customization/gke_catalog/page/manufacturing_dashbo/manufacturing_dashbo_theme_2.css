@@ -350,47 +350,9 @@
 	border-color: var(--mfg-brass);
 }
 
-/* 1 / 2 / 3 as one joined segmented control */
 .mfgdash[data-mfg-theme="2"] .mfgdash__themes {
-	gap: 0;
 	padding-left: 18px;
 	border-left-color: var(--mfg-border-soft);
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn {
-	width: 28px;
-	height: 26px;
-	border: 1px solid var(--mfg-border);
-	border-radius: 0;
-	background: transparent;
-	color: var(--mfg-ink-faint);
-	font-size: 11px;
-	font-weight: 500;
-	box-shadow: none;
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn + .mfgdash__theme-btn {
-	margin-left: -1px;
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn:first-child {
-	border-radius: 2px 0 0 2px;
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn:last-child {
-	border-radius: 0 2px 2px 0;
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn:hover {
-	color: var(--mfg-ink);
-	border-color: var(--mfg-border);
-}
-
-.mfgdash[data-mfg-theme="2"] .mfgdash__theme-btn.is-active {
-	position: relative;
-	background: var(--mfg-ink);
-	border-color: var(--mfg-ink);
-	color: var(--mfg-bg);
 }
 
 /* ================= section titles: tracked label + running rule ================= */

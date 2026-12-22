@@ -337,33 +337,8 @@
 
 .mfgdash[data-mfg-theme="4"] .mfgdash__themes {
 	height: 32px;
-	gap: 4px;
 	padding-left: 12px;
 	border-left: 1px solid var(--mfg-border);
-}
-
-.mfgdash[data-mfg-theme="4"] .mfgdash__theme-btn {
-	width: 26px;
-	height: 26px;
-	border: 1px solid var(--mfg-border);
-	border-radius: 5px;
-	background: var(--mfg-panel);
-	color: var(--mfg-ink-faint);
-	font-family: var(--mfg-sans);
-	font-size: 11.5px;
-	font-weight: 600;
-	box-shadow: none;
-}
-
-.mfgdash[data-mfg-theme="4"] .mfgdash__theme-btn:hover {
-	border-color: var(--mfg-brass);
-	color: var(--mfg-ink);
-}
-
-.mfgdash[data-mfg-theme="4"] .mfgdash__theme-btn.is-active {
-	border-color: var(--t4-button);
-	background: var(--t4-button);
-	color: #ffffff;
 }
 
 /* ================= panel headings ================= */
