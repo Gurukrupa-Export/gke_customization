@@ -25,6 +25,8 @@ TAB_ACCESS_MAP = {
 	"arun_l@gkexport.com": {"nova_glow"},
 	"ashish_m@gkexport.com": {"open_setting", "close_open_setting"},
 	"proson_b@gkexport.com": {"open_setting", "close_open_setting"},
+	"tanvi_k@gkexport.com": {"nova_glow"},
+	"harshad_b@gkexport.com": {"nova_glow"},
 }
 
 ROLE_TAB_ACCESS = {
@@ -115,6 +117,7 @@ DESIGNER_SCOPE_EXEMPT_ROLES = {
 	"Department Manager",
 	"CAD Hod",
 	"Coordinator - ST - GE",
+	"CAD QC",
 }
 
 
@@ -512,40 +515,39 @@ def _build_extra_filter(
 			conditions.append(f"o.{column} IN %({key})s")
 			params[key] = tuple(values)
 	if date_basis == "completed":
-		# Orders that were ever moved to "Approved" (the point at which an
-		# order counts as Completed on this page) - read from the Version log,
-		# so an order still qualifies after it moves on to a later status.
-		# from/to then bound the date of that transition, not the order date.
-		completed_sql = (
-			"EXISTS (SELECT 1 FROM `tabVersion` v WHERE v.ref_doctype = 'Order' "
-			"AND v.docname = o.name "
-			"AND v.data REGEXP %(completed_pattern)s"
-		)
-		params["completed_pattern"] = '[[]"workflow_state", ?"[^"]*", ?"Approved"[]]'
-		if from_date:
-			completed_sql += " AND v.creation >= %(from_date)s"
-			params["from_date"] = getdate(from_date)
-		if to_date:
-			completed_sql += " AND v.creation < %(to_date)s"
-			params["to_date"] = add_days(getdate(to_date), 1)
-		completed_sql += ")"
-		# Safety net: an order that is *currently* Approved / past Approved and
-		# was ordered inside the range always counts, even if its Version log
-		# has no "-> Approved" row (bulk/patched/skipped transitions). This
-		# guarantees the Completed basis is never lower than the Order basis.
+		# An order counts as Completed when it is *currently* Approved or past
+		# Approved AND the date of its LATEST transition into "Approved" (read
+		# from the Version log) falls inside from/to. Using the latest
+		# transition means an order that was approved, sent back for rework and
+		# approved again is counted only in the month of its last approval.
 		known_states = tuple(
 			st for bucket, states in BUCKET_STATES.items() if bucket != "approved" for st in states
 		)
-		fallback_sql = "(o.workflow_state NOT IN %(known_non_completed_states)s"
 		params["known_non_completed_states"] = known_states
+		params["completed_pattern"] = '[[]"workflow_state", ?"[^"]*", ?"Approved"[]]'
+		approved_ver = (
+			"SELECT MAX(v.creation) FROM `tabVersion` v WHERE v.ref_doctype = 'Order' "
+			"AND v.docname = o.name AND v.data REGEXP %(completed_pattern)s"
+		)
+		latest_conds = []
 		if from_date:
-			fallback_sql += " AND o.order_date >= %(from_date)s"
+			latest_conds.append(f"({approved_ver}) >= %(from_date)s")
 			params["from_date"] = getdate(from_date)
 		if to_date:
-			fallback_sql += " AND o.order_date < %(fb_to_date)s"
-			params["fb_to_date"] = add_days(getdate(to_date), 1)
+			latest_conds.append(f"({approved_ver}) < %(to_date)s")
+			params["to_date"] = add_days(getdate(to_date), 1)
+		latest_sql = "(" + " AND ".join(latest_conds) + ")" if latest_conds else f"(({approved_ver}) IS NOT NULL)"
+		# Safety net: an order with NO "-> Approved" Version row at all (bulk /
+		# patched / skipped transitions) falls back to its order date.
+		fallback_sql = f"(NOT EXISTS ({approved_ver.replace('SELECT MAX(v.creation)', 'SELECT 1')})"
+		if from_date:
+			fallback_sql += " AND o.order_date >= %(from_date)s"
+		if to_date:
+			fallback_sql += " AND o.order_date < %(to_date)s"
 		fallback_sql += ")"
-		conditions.append(f"({completed_sql} OR {fallback_sql})")
+		conditions.append(
+			f"(o.workflow_state NOT IN %(known_non_completed_states)s AND ({latest_sql} OR {fallback_sql}))"
+		)
 	else:
 		if from_date:
 			conditions.append("o.order_date >= %(from_date)s")
