@@ -56,7 +56,7 @@
   },
   {
    "fieldname": "beneficiary_account_number",
-   "fieldtype": "Int",
+   "fieldtype": "Data",
    "label": "Beneficiary Account Number",
    "reqd": 1
   },
@@ -215,7 +215,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-21 17:57:50.027567",
+ "modified": "2026-12-21 18:16:50.565449",
  "modified_by": "Administrator",
  "module": "GKE Accounts",
  "name": "Supplier Invoice Update",
