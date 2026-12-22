@@ -18,6 +18,8 @@
   "api_key",
   "column_break_qpnk",
   "api_secret",
+  "gk_sync_section",
+  "sync_api_user",
   "section_break_cadsite_section",
   "cad_from_site",
   "column_break_cadsite_column",
@@ -68,9 +70,21 @@
    "fieldtype": "Column Break"
   },
   {
-    "fieldname": "api_secret",
+   "fieldname": "api_secret",
    "fieldtype": "Password",
    "label": "API Secret"
+  },
+  {
+   "fieldname": "gk_sync_section",
+   "fieldtype": "Section Break",
+   "label": "GK Sync (incoming)"
+  },
+  {
+   "description": "The user the GK site's sync logs in as here (the user whose API key the GK site uses). Only its requests may name who made a change on GK; Items and BOMs it saves are then credited to that person. While it is empty, every synced change stays under the API user.",
+   "fieldname": "sync_api_user",
+   "fieldtype": "Link",
+   "label": "Sync API User",
+   "options": "User"
   },
   {
    "fieldname": "section_break_tfs8",
@@ -110,7 +124,7 @@
    "fieldname": "column_break_cadsite_column",
    "fieldtype": "Column Break"
   },
-   {
+  {
    "fieldname": "section_break_rsdx",
    "fieldtype": "Section Break"
   },
@@ -138,7 +152,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-07-15 15:37:22.702470",
+ "modified": "2026-12-07 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "GKE Order Forms",
  "name": "Data Migration in KGGK",

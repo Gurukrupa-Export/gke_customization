@@ -307,14 +307,18 @@ doc_events = {
         "on_cancel": "gke_customization.gke_hrms.doc_events.journal_entry.update_withholding_release_status",
         "on_trash": "gke_customization.gke_hrms.doc_events.journal_entry.cancel_withholding_releases_on_trash",
     },
+    # Items and BOMs the Gurukrupa sync pushes here: credit the GK editor, not the API user.
+    # `on_change`, because it runs after Frappe has written the save's Version row.
     "Item": {
         "before_validate": [
             "gke_customization.gke_order_forms.doc_events.item.set_numeric_attribute_values",
             "gke_customization.gke_order_forms.doc_events.item.create_item_kggk",
-        ]
+        ],
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor",
     },
     "BOM": {
-        "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
+        "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk",
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor",
     },
     # "Department IR": {
     #     "autoname": "gke_customization.gke_order_forms.doc_events.department_ir.autoname"
