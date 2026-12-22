@@ -126,7 +126,9 @@ frappe.ui.form.on("OT Details", {
 	allow(frm, cdt, cdn) {
 		if (frm.doctype !== "OT Request") return;
 		const row = locals[cdt][cdn];
-		if (!row.allow && row.attn_ot_hrs) {
+		if (row.from_time && row.to_time) {
+			set_allowed_ot_from_time_range(frm, cdt, cdn);
+		} else if (!row.allow && row.attn_ot_hrs) {
 			frappe.model.set_value(cdt, cdn, "allowed_ot", row.attn_ot_hrs);
 		}
 	},
@@ -134,13 +136,17 @@ frappe.ui.form.on("OT Details", {
 	allowed_ot(frm, cdt, cdn) {
 		if (frm.doctype !== "OT Request") return;
 		const row = locals[cdt][cdn];
-		if (is_remote_ot_row(row) || !row.attn_ot_hrs) return;
+		if (is_remote_ot_row(row) || row.weekly_off || !row.attn_ot_hrs) return;
 
-		if (
-			time_to_seconds(row.allowed_ot) > time_to_seconds(row.attn_ot_hrs) ||
-			!row.allow ||
-			!row.allowed_ot
-		) {
+		if (!row.allowed_ot) {
+			frappe.model.set_value(cdt, cdn, "allowed_ot", row.attn_ot_hrs);
+			return;
+		}
+
+		// With Allow checked or an OT time entered, Allowed OT can go beyond Attn OT Hrs and is validated on save.
+		if (row.allow || (row.from_time && row.to_time)) return;
+
+		if (time_to_seconds(row.allowed_ot) !== time_to_seconds(row.attn_ot_hrs)) {
 			frappe.model.set_value(cdt, cdn, "allowed_ot", row.attn_ot_hrs);
 		}
 	},
@@ -168,5 +174,21 @@ function set_allowed_ot_from_time_range(frm, cdt, cdn) {
 		frappe.msgprint(__("Row {0}: To Time must be after From Time.", [row.idx]));
 		return;
 	}
-	frappe.model.set_value(cdt, cdn, "allowed_ot", seconds_to_time(duration_seconds));
+
+	if (row.weekly_off) {
+		frappe.show_alert({
+			message: __(
+				"Row {0}: Holiday OT. Allowed OT is set as a full or half day when the document is saved.",
+				[row.idx]
+			),
+			indicator: "blue",
+		});
+		return;
+	}
+
+	let allowed_ot_seconds = duration_seconds;
+	if (row.allow && row.attn_ot_hrs && !row.in_checkin && !row.out_checkin) {
+		allowed_ot_seconds += time_to_seconds(row.attn_ot_hrs);
+	}
+	frappe.model.set_value(cdt, cdn, "allowed_ot", seconds_to_time(allowed_ot_seconds));
 }
