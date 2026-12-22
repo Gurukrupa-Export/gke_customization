@@ -1,5 +1,23 @@
 // Copyright (c) 2025, Gurukrupa Export and contributors
 // For license information, please see license.txt
+const INLINE_FILTER_COLS = [
+    "mwo_id", "mwo_posting_date", "mwo_is_finding", "mwo_customer", "old_cust_code",
+    "customer_po", "pmo_name", "mwo_mp_id", "mwo_design_id", "mwo_mfg_bom",
+    "mwo_item_category", "mwo_item_subcategory", "mwo_setting_type", "mwo_manufacturer",
+    "mwo_diam_grade", "mwo_metal_type", "mwo_metal_touch", "mwo_metal_color",
+    "mwo_metal_purity", "mwo_order_type", "mwo_delivery_date", "mwo_updated_delivery_date",
+    "mop_id", "mop_status", "mop_operation", "mop_department", "mop_employee",
+    "mop_emp_name", "mo_subcontractor", "pmo_diam_quality", "pmo_is_cust_gold",
+    "pmo_is_cust_diam", "pmo_is_cust_gem", "pmo_is_cust_material", "pmo_due_days",
+    "pmo_est_delivery_date", "pmo_est_delivery_days", "manufacturing_end_date",
+    "pmo_order_form_id", "pmo_order_form_date", "pmo_quotation_id", "pmo_sales_order_id",
+    "pmo_customer_po", "pmo_jewelex_order_no", "pmo_jewelex_batch_no",
+    "pmo_parent_quotation_id", "pmo_parent_sales_order_id", "pmo_parent_plan_id",
+    "pmo_ref_customer_id", "pmo_ref_customer_name", "q_creation_date", "q_branch",
+    "so_creation_date", "so_delivery_date", "sn_creator_id", "sn_serial_no",
+    "serial_creation", "sn_fg_bom",
+];
+
 frappe.query_reports["Order Detail Report"] = {
     filters: [
         // {
@@ -66,14 +84,14 @@ frappe.query_reports["Order Detail Report"] = {
         {
             fieldname: "category",
             label: __("Item Category"),
-            fieldtype: "Select",
+            fieldtype: "MultiSelectList",
             options: [],
             reqd: 0,
         },
         {
             fieldname: "department",
             label: __("Department"),
-            fieldtype: "Select",
+            fieldtype: "MultiSelectList",
             options: [],
             reqd: 0,
         },
@@ -106,6 +124,9 @@ frappe.query_reports["Order Detail Report"] = {
         //Report Loader Function
         setup_prepared_report_loader(report);
         setup_design_image_panel(report);
+        enable_bulk_paste(report, "mp", "Manufacturing Work Order");
+        enable_bulk_paste(report, "qt", "Quotation");
+        enable_bulk_paste(report, "so", "Sales Order");
 
     // ✅ Clear Filter button
     report.page.add_inner_button(__("Clear Filter"), function () {
@@ -121,6 +142,7 @@ frappe.query_reports["Order Detail Report"] = {
         });
         report.run();
     });
+    
 
     // ✅ Fetch logged-in user's employee Company + Department
     frappe.call({
@@ -199,7 +221,28 @@ frappe.query_reports["Order Detail Report"] = {
     fetchOptions("Parent Manufacturing Order", "customer", "customer");
     fetchOptions("Manufacturing Operation", "department", "department");
     fetchOptions("Parent Manufacturing Order", "item_category", "category");
+    enable_bulk_paste_list(report, "customer_po");
+    enable_bulk_paste_list(report, "customer");
+    enable_bulk_paste_list(report, "category");
+    enable_bulk_paste_list(report, "department");
 },
+
+    after_datatable_render: function (datatable) {
+        setTimeout(() => {
+            try {
+                const state = (frappe.query_report._inline_dd = {
+                    all_rows: (frappe.query_report.data || []).slice(),
+                    cols: INLINE_FILTER_COLS,
+                    selected: {},       // fieldname -> Set of ticked values
+                    text: {},           // fieldname -> typed text
+                    reopen: null,
+                });
+                state.cols.forEach((f) => attach_dropdown_filter(datatable, state, f));
+            } catch (e) {
+                console.error("Inline dropdown filter failed:", e);
+            }
+        }, 0);
+    },
 
     // ✅ Columns that should show a unique count (instead of a sum) in the
     // fixed total row at the bottom of the report.
@@ -429,4 +472,243 @@ function setup_design_image_panel(report) {
         if (e.type === "keyup" && !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Enter"].includes(e.key)) return;
         setTimeout(update_from_selection, 0);
     });
+}
+
+function inline_row_matches(state, r) {
+    return state.cols.every((f) => {
+        const val = plain(r[f] ?? "");
+        const sel = state.selected[f];
+        if (sel && sel.size) return sel.has(val);
+        const terms = (state.text[f] || "")
+            .split(/[,;\n]+/).map((t) => t.trim().toLowerCase()).filter(Boolean);
+        return !terms.length || terms.some((t) => val.toLowerCase().includes(t));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Inline dropdown filter for datatable columns
+// ---------------------------------------------------------------------------
+function attach_dropdown_filter(datatable, state, fieldname) {
+    const col = datatable.datamanager.columns.find((c) => c.id === fieldname);
+    if (!col) return;
+    const input = datatable.wrapper.querySelector(
+        `.dt-row-filter .dt-cell--col-${col.colIndex} .dt-filter`
+    );
+    if (!input || input._dd_ready) return;
+    input._dd_ready = true;
+
+    const selected = (state.selected[fieldname] = state.selected[fieldname] || new Set());
+    state.text[fieldname] = state.text[fieldname] || "";
+
+    const all_values = [
+        ...new Set(state.all_rows.map((r) => r[fieldname])
+            .filter((v) => v !== null && v !== undefined && v !== "")),
+    ].map(plain).sort();
+
+    const show_closed = () => {
+        input.value = selected.size ? [...selected].join(", ") : state.text[fieldname];
+        input.title = input.value;
+        input.placeholder = __("Type or select...");
+    };
+    show_closed();
+
+    // stop the datatable's own single-value filter
+    ["keydown", "keyup", "input", "change"].forEach((evt) =>
+        input.addEventListener(evt, (e) => e.stopPropagation())
+    );
+
+    let panel = null;
+    let snapshot = "";
+
+    const on_outside = (e) => {
+        if (panel && !panel.contains(e.target) && e.target !== input) close();
+    };
+    const destroy = () => {
+        if (panel) panel.remove();
+        panel = null;
+        document.removeEventListener("mousedown", on_outside, true);
+    };
+    const apply = (reopen) => {
+        destroy();
+        state.reopen = reopen ? fieldname : null;
+        datatable.refresh(state.all_rows.filter((r) => inline_row_matches(state, r)));
+        // refresh() rebuilds the filter row, so attach to the new inputs
+        setTimeout(() => state.cols.forEach((f) => attach_dropdown_filter(datatable, state, f)), 0);
+    };
+    const close = () => {
+        if (!panel) return;
+        destroy();
+        if (selected.size) state.text[fieldname] = "";
+        else state.text[fieldname] = input.value;
+        show_closed();
+        if (snapshot !== [...selected].sort().join("|")) apply(false);
+    };
+
+    const render_list = () => {
+        const list = panel.querySelector(".dd-list");
+        list.innerHTML = "";
+        const t = input.value.trim().toLowerCase();
+        const terms = t.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+        const shown = all_values.filter(
+            (v) => !terms.length || terms.some((x) => v.toLowerCase().includes(x))
+        );
+        panel._shown = shown;
+        shown.slice(0, 500).forEach((v) => {
+            const label = document.createElement("label");
+            label.style.cssText = "display:flex;gap:6px;align-items:center;padding:3px 8px;margin:0;cursor:pointer;font-weight:normal;white-space:nowrap;";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = selected.has(v);
+            cb.onchange = () => (cb.checked ? selected.add(v) : selected.delete(v));
+            label.append(cb, document.createTextNode(v));
+            list.appendChild(label);
+        });
+        if (!shown.length) list.innerHTML = `<div style="padding:8px;color:#888;">${__("No values")}</div>`;
+        else if (shown.length > 500) {
+            list.insertAdjacentHTML("beforeend",
+                `<div style="padding:6px 8px;color:#888;">${__("Type more to narrow down ({0} matches)", [shown.length])}</div>`);
+        }
+    };
+
+    const open = () => {
+        if (panel) return;
+        snapshot = [...selected].sort().join("|");
+        const r = input.getBoundingClientRect();
+        panel = document.createElement("div");
+        panel.style.cssText =
+            `position:fixed;z-index:99999;left:${r.left}px;top:${r.bottom + 2}px;` +
+            `min-width:${Math.max(r.width, 280)}px;background:var(--card-bg,#fff);` +
+            "border:1px solid var(--border-color,#d1d8dd);border-radius:6px;" +
+            "box-shadow:0 4px 12px rgba(0,0,0,.2);font-size:12px;";
+        panel.innerHTML = `
+            <div style="padding:6px 8px;border-bottom:1px solid var(--border-color,#eee);display:flex;gap:10px;">
+                <a class="dd-all" href="#">${__("Select all")}</a>
+                <a class="dd-clear" href="#">${__("Clear")}</a>
+                <a class="dd-apply" href="#" style="margin-left:auto;font-weight:600;">${__("Apply")}</a>
+            </div>
+            <div class="dd-list" style="max-height:260px;overflow:auto;"></div>`;
+        document.body.appendChild(panel);
+
+        input.value = state.text[fieldname];   // show typed text, so the user can keep typing
+        render_list();
+
+        panel.querySelector(".dd-all").onclick = (e) => {
+            e.preventDefault();
+            panel._shown.forEach((v) => selected.add(v));
+            render_list();
+        };
+        panel.querySelector(".dd-clear").onclick = (e) => {
+            e.preventDefault();
+            selected.clear();
+            state.text[fieldname] = "";
+            input.value = "";
+            render_list();
+            snapshot = "x"; // force apply on close
+        };
+        panel.querySelector(".dd-apply").onclick = (e) => {
+            e.preventDefault();
+            close();
+        };
+        document.addEventListener("mousedown", on_outside, true);
+    };
+
+    input.addEventListener("focus", open);
+    input.addEventListener("click", open);
+
+    let timer;
+    input.addEventListener("keyup", (e) => {
+        if (e.key === "Escape" || e.key === "Enter") return close();
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Shift", "Control"].includes(e.key)) return;
+        if (panel) render_list();
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            if (input.value === state.text[fieldname]) return;
+            state.text[fieldname] = input.value;
+            apply(true);   // grid filters live while typing
+        }, 350);
+    });
+
+    // pasted list (comma / newline separated) filters on all pasted values
+    input.addEventListener("paste", (e) => {
+        const text = (e.clipboardData || window.clipboardData).getData("text");
+        if (!text) return;
+        e.preventDefault();
+        state.text[fieldname] = text.split(/[\r\n,;]+/).map((t) => t.trim()).filter(Boolean).join(", ");
+        apply(true);
+    });
+
+    // after a live-typing refresh: restore focus and reopen the list
+    if (state.reopen === fieldname) {
+        state.reopen = null;
+        input.focus();
+        open();
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
+}
+
+// ---------------------------------------------------------------------------
+//Bulk paste support for MultiSelectList filters
+//---------------------------------------------------------------------------
+function enable_bulk_paste(report, fieldname, doctype) {
+    const field = report.get_filter(fieldname);
+    if (!field || !field.$wrapper) return;
+    const el = field.$wrapper[0];
+
+    // remove the old listener so it never attaches twice
+    if (el._bulk_paste_handler) {
+        el.removeEventListener("paste", el._bulk_paste_handler, true);
+    }
+
+    el._bulk_paste_handler = function (e) {
+        const text = (e.clipboardData || window.clipboardData).getData("text") || "";
+
+        // IDs can contain spaces, so split only on newline, tab, comma, semicolon
+        const pasted = [...new Set(
+            text.split(/[\r\n\t,;]+/).map((t) => t.trim()).filter(Boolean)
+        )];
+
+        // a plain single value without a line break: normal paste
+        if (!pasted.length || (pasted.length === 1 && !/[\r\n]/.test(text))) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        frappe.db
+            .get_list(doctype, {
+                filters: { name: ["in", pasted] },
+                fields: ["name"],
+                limit: pasted.length,
+            })
+            .then((rows) => {
+                const found = rows.map((r) => r.name);
+                const missing = pasted.filter((p) => !found.includes(p));
+
+                field.set_value([...new Set([...(field.get_value() || []), ...found])]);
+
+                if (missing.length) {
+                    frappe.msgprint({
+                        title: __("Not found"),
+                        message: missing.join("<br>"),
+                        indicator: "orange",
+                    });
+                } else {
+                    frappe.show_alert({
+                        message: __("{0} added", [found.length]),
+                        indicator: "green",
+                    });
+                }
+            });
+    };
+
+    // capture phase, so it runs before the control's own paste handling
+    el.addEventListener("paste", el._bulk_paste_handler, true);
+}
+
+// Visible text of a cell value: strips HTML such as the Design ID <span>. Added this as Design ID was showing whole HTML in the inline dropdown filter, making it unusable.
+function plain(v) {
+    if (v === null || v === undefined) return "";
+    const s = String(v);
+    if (!s.includes("<")) return s.trim();
+    const doc = new DOMParser().parseFromString(s, "text/html");
+    return (doc.body.textContent || "").trim();
 }
