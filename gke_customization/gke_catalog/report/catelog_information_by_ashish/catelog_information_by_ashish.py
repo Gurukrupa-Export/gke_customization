@@ -1,8 +1,10 @@
 # Copyright (c) 2026, Gurukrupa Export and contributors
 # For license information, please see license.txt
 
-import frappe
+
+import frappe,requests
 from frappe import _
+from urllib.parse import unquote, urlparse    # Import request  
 
 
 def execute(filters=None):
@@ -298,3 +300,47 @@ def get_conditions(filters):
         filters["status_val"] = 0 if filters.get("status") == "Active" else 1
 
     return condition
+
+# Image Obtaining Part From Server
+
+  # To get the signed URL Have to pass this to a Lambda Function
+
+"""The catalogue folder is private, so the plain S3 URL returns AccessDenied.​
+Ask the signing Lambda for a short-lived presigned URL (server-side, with the 
+secret key)."""  
+# Defining Funtion to pass URL to function name as get_signed_S3_url
+
+
+
+_S3_SIGN_URL = "https://g0hkuajs9d.execute-api.ap-south-1.amazonaws.com/S3_image/S3_image/image"
+
+
+def _get_signed_s3_url(url):
+    key = unquote(urlparse(url).path.lstrip("/"))
+    if not key:
+        return None
+
+    try:
+        res = requests.get(
+            _S3_SIGN_URL,
+            params={"key": key},
+            headers={"x-api-key": frappe.conf.get("s3_image_lambda_key") or ""},
+            timeout=10,
+        )
+        res.raise_for_status()
+        return res.json().get("url")
+    except Exception:
+        frappe.log_error(
+            title="Catalogue image signing failed",
+            message=frappe.get_traceback(),
+        )
+        return None
+
+@frappe.whitelist()
+def get_signed_image_url(url):
+    """Called from the report JS when the user clicks a row."""
+    if not url:
+        return None
+    return _get_signed_s3_url(url)
+
+

@@ -4,7 +4,7 @@
 frappe.query_reports["Catelog Information By Ashish"] = {
 
 	// =====================================================================
-	// FILTERS (same as before, no change)
+	// FILTERS (no change)
 	// =====================================================================
 	filters: [
 		{
@@ -24,8 +24,6 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 			options: "Attribute Value",
 			reqd: 0,
 			get_query: function () {
-				// If a category is selected, show only its sub categories.
-				// Otherwise show all sub categories.
 				let category = frappe.query_report.get_filter_value("category");
 				if (category) {
 					return { filters: { parent_attribute_value: category } };
@@ -43,26 +41,10 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 				return { filters: { is_setting_type: 1 } };
 			},
 		},
-		{
-			fieldname: "style_bio",
-			label: __("Jwelex Style Bio"),
-			fieldtype: "Data",
-		},
-		{
-			fieldname: "jwelex_tag_no",
-			label: __("Jwelex Tag No."),
-			fieldtype: "Data",
-		},
-		{
-			fieldname: "style",
-			label: __("Style"),
-			fieldtype: "Data",
-		},
-		{
-			fieldname: "design_style",
-			label: __("Design Style"),
-			fieldtype: "Data",
-		},
+		{ fieldname: "style_bio", label: __("Jwelex Style Bio"), fieldtype: "Data" },
+		{ fieldname: "jwelex_tag_no", label: __("Jwelex Tag No."), fieldtype: "Data" },
+		{ fieldname: "style", label: __("Style"), fieldtype: "Data" },
+		{ fieldname: "design_style", label: __("Design Style"), fieldtype: "Data" },
 		{
 			fieldname: "status",
 			label: __("Status"),
@@ -73,16 +55,25 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 	],
 
 	// =====================================================================
-	// ONLOAD: build the layout, hover, click, Clear button and CSS
+	// ONLOAD: build layout + register cleanup
 	// =====================================================================
 	onload(report) {
-		// Stop here if the panel already exists (avoids duplicate panels)
-		if ($("#cat-left").length) return;
+		// If a previous instance is still active, clean it up first
+		if (window.__catCleanup) window.__catCleanup();
 
 		const $main = $(report.page.main);
+		const $form = $(report.page.page_form);
+		const STYLE_ID = "cat-layout-style";
+
+		// Remember where the Frappe filter form originally lives,
+		// so we can put it back when leaving this report
+		const $placeholder = $('<div id="cat-form-ph" style="display:none"></div>').insertBefore($form);
+
+		// Report's "identity": path + hash (query string ignore, Becasue from filter it is changed too)
+		const startPath = location.pathname + location.hash;
 
 		// ---------------------------------------------------------------
-		// 1) LEFT PANEL: filters on top, Image Preview box below
+		// 1) LEFT PANEL
 		// ---------------------------------------------------------------
 		const $left = $(`
 			<div id="cat-left">
@@ -90,68 +81,91 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 				<div id="cat-img-box">
 					<div class="cat-img-title">Image Preview</div>
 					<div id="cat-img-holder">
-						<span class="text-muted">Row pe hover karo</span>
+						<span class="text-muted">Click on a row to see the image</span>
 					</div>
 				</div>
 			</div>
 		`);
 
-		// Put the panel at the start (left side) of the report area
 		$left.prependTo($main);
-		// Move the Frappe filter form inside our left panel
-		$(report.page.page_form).appendTo($left.find("#cat-filters"));
-		// Add the grid layout class (CSS is at the bottom)
+		$form.appendTo($left.find("#cat-filters"));
 		$main.addClass("cat-layout");
 
 		// ---------------------------------------------------------------
-		// 2) URL helper
-		//    - If only a file name is given, add the "/files/" prefix
-		//    - Encode special characters like "^" (example: RI14570-001^.jpg)
-		//    - If the URL already has "%", do not encode it again
+		// 3) CLICK ON ROW: get signed URL from server and show image.
+		//    Image stays in the holder until another row is clicked.
 		// ---------------------------------------------------------------
-		const fix_url = (u) => {
-			u = (u || "").trim();
-			if (!u) return "";
-			if (!/^(https?:)?\/\//i.test(u) && !u.startsWith("/")) {
-				u = "/files/" + u;
-			}
-			return u.includes("%") ? u : encodeURI(u);
-		};
+		const SIGN_METHOD = "gke_customization.gke_catalog.report.catelog_information_by_ashish.catelog_information_by_ashish.get_signed_image_url";
+		const CACHE_MS = 4 * 60 * 1000;
+		const cache = {};
 
-		// ---------------------------------------------------------------
-		// 3) HOVER: when the mouse is on a row, show its image in the preview box
-		// ---------------------------------------------------------------
-		$main.off("mouseover.cat").on("mouseover.cat", ".dt-row", function () {
-			// The image URL is hidden inside the image column cell (see formatter below)
+		$main.off("click.cat").on("click.cat", ".dt-cell", function () {
+			// header aur filter row pe click ignore karo
+			if ($(this).closest(".dt-row-header, .dt-row-filter").length) return;
+
 			const raw = $(this).find(".cat-img-url").attr("data-url");
-			if (!raw) return; // header row or row without image
-
-			const url = fix_url(raw);
 			const $holder = $("#cat-img-holder");
 
-			// If this image is already showing, do nothing (stops flicker)
-			if ($holder.data("url") === url) return;
+			// selected row highlight
+			$main.find(".dt-row").css("background", "");
+			$(this).closest(".dt-row").css("background", "var(--control-bg)");
 
-			const $img = $("<img>")
-				.on("error", () =>
-					// If the image fails to load, show a message with the URL (helps in debugging)
-					$holder.html(
-						`<span class="text-muted" style="word-break:break-all;padding:8px">Image Not Available:<br>${frappe.utils.escape_html(url)}</span>`
-					)
-				)
-				.attr("src", url);
+			// is row mein image hi nahi hai
+			if (!raw) {
+				$holder
+					.removeClass("has-img")
+					.data("raw", "")
+					.removeData("url")
+					.html('<span class="text-muted">Image Not Available</span>');
+				return;
+			}
 
-			// Save the URL in data. The click handler below reads it from here.
-			$holder.data("url", url).empty().append($img);
+			// same row clicked again and image already shown: do nothing
+			if ($holder.data("raw") === raw && $holder.find("img").length) return;
+
+			const fail = () => {
+				if ($holder.data("raw") === raw)
+					$holder
+						.removeClass("has-img")
+						.html('<span class="text-muted">Image Not Available</span>');
+			};
+
+			const show = (signed) => {
+				if ($holder.data("raw") !== raw) return;
+				const $img = $("<img>").on("error", fail).attr("src", signed);
+				$holder.addClass("has-img").data("url", signed).empty().append($img);
+			};
+
+			$holder
+				.removeClass("has-img")
+				.data("raw", raw)
+				.removeData("url")
+				.html('<span class="text-muted">Loading...</span>');
+
+			const hit = cache[raw];
+			if (hit && Date.now() - hit.t < CACHE_MS) return show(hit.url);
+
+			frappe.call({
+				method: SIGN_METHOD,
+				args: { url: raw },
+				callback: (r) => {
+					if (r.message) {
+						cache[raw] = { url: r.message, t: Date.now() };
+						show(r.message);
+					} else {
+						fail();
+					}
+				},
+				error: fail,
+			});
 		});
 
+
 		// ---------------------------------------------------------------
-		// 4) CLICK: click on the preview box to open the big image in a dialog
+		// 4) CLICK: open big image in dialog
 		// ---------------------------------------------------------------
 		$("#cat-img-holder").off("click.cat").on("click.cat", function () {
 			const url = $(this).data("url");
-
-			// Do nothing if there is no URL or the image did not load (no img tag)
 			if (!url || !$(this).find("img").length) return;
 
 			const d = new frappe.ui.Dialog({
@@ -168,9 +182,10 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 		});
 
 		// ---------------------------------------------------------------
-		// 5) CLEAR BUTTON: reset all filters to default and refresh the report
+		// 5) CLEAR BUTTON
 		// ---------------------------------------------------------------
-		report.page.add_inner_button(__("Clear"), () => {
+		const CLEAR_LABEL = __("Clear");
+		report.page.add_inner_button(CLEAR_LABEL, () => {
 			report.filters.forEach((f) => {
 				if (f.df.fieldname) f.set_input(f.df.default || "");
 			});
@@ -178,61 +193,102 @@ frappe.query_reports["Catelog Information By Ashish"] = {
 		});
 
 		// ---------------------------------------------------------------
-		// 6) CSS
+		// 6) CSS (only one time, with ID, it will be removed with clean up )
 		// ---------------------------------------------------------------
-		$("<style>")
-			.text(`
-				/* Main layout: 300px left panel, everything else (table, messages) on the right */
-				.cat-layout { display:grid; grid-template-columns:300px minmax(0,1fr); column-gap:12px; align-items:start; }
-				.cat-layout > :not(#cat-left) { grid-column:2; min-width:0; }
+		if (!document.getElementById(STYLE_ID)) {
+			$("<style>")
+				.attr("id", STYLE_ID)
+				.text(`
+					.cat-layout { display:grid; grid-template-columns:300px minmax(0,1fr); column-gap:12px; align-items:start; }
+					.cat-layout > :not(#cat-left) { grid-column:2; min-width:0; }
 
-				/* Left panel: stays in place when page scrolls (sticky).
-				   padding 0 16px gives the same space on left and right,
-				   so the fields and the image box end at the same right edge. */
-				.cat-layout > #cat-left {
-					grid-column:1; grid-row:1 / span 20;
-					position:sticky; top:80px;
-					padding:0 16px; box-sizing:border-box;
-				}
+					.cat-layout > #cat-left {
+						grid-column:1; grid-row:1 / span 20;
+						position:sticky; top:80px;
+						padding:0 16px; box-sizing:border-box;
+					}
 
-				/* Make the Frappe filter fields vertical (full width) */
-				#cat-filters .page-form { display:block; border:0; padding:0; }
-				#cat-filters .page-form .form-group,
-				#cat-filters .page-form [class*="col-"] {
-					width:100% !important; max-width:100% !important;
-					flex:0 0 100% !important;
-					margin:0 0 8px 0 !important;
-					padding-left:0 !important; padding-right:0 !important;
-				}
+					#cat-filters .page-form { display:block; border:0; padding:0; }
+					#cat-filters .page-form .form-group,
+					#cat-filters .page-form [class*="col-"] {
+						width:100% !important; max-width:100% !important;
+						flex:0 0 100% !important;
+						margin:0 0 8px 0 !important;
+						padding-left:0 !important; padding-right:0 !important;
+					}
 
-				/* Image Preview box (border lines up with the fields) */
-				#cat-img-box {
-					margin:12px 0 0 0; width:100%; box-sizing:border-box;
-					border:1px solid var(--border-color); border-radius:8px; padding:8px;
-				}
-				.cat-img-title { font-weight:600; margin-bottom:6px; }
+					#cat-img-box {
+						margin:12px 0 0 0; width:100%; box-sizing:border-box;
+						border:1px solid var(--border-color); border-radius:8px; padding:8px;
+					}
+					.cat-img-title { font-weight:600; margin-bottom:6px; }
 
-				/* Image holder. cursor zoom-in shows that click will enlarge the image */
-				#cat-img-holder {
-					height:280px; display:flex; align-items:center; justify-content:center;
+					#cat-img-holder {
+					min-height:200px; display:flex; align-items:center; justify-content:center;
 					background:var(--control-bg); border-radius:6px; overflow:hidden;
-					cursor:zoom-in;
-				}
-				#cat-img-holder img { max-width:100%; max-height:100%; object-fit:contain; }
-			`)
-			.appendTo("head");
+					cursor:zoom-in; }
+					
+					#cat-img-holder.has-img { background:#fff; }
+					#cat-img-holder img { width:100%; height:auto; max-height:420px; object-fit:contain; }
+				`)
+				.appendTo("head");
+		}
+
+		// ---------------------------------------------------------------
+		// 7) CLEANUP: Rollback
+		// ---------------------------------------------------------------
+		let timer = null;
+
+		const cleanup = () => {
+			// watcher band
+			if (timer) clearInterval(timer);
+			window.removeEventListener("popstate", check);
+			window.removeEventListener("hashchange", check);
+
+			// Frappe filter form send to the original form place
+			if ($placeholder.parent().length) {
+				$placeholder.replaceWith($form);
+			} else {
+				$form.detach();
+			}
+
+			// panel, class, events, style, button hatao
+			$left.remove();
+			$main.removeClass("cat-layout").off(".cat");
+			$("#" + STYLE_ID).remove();
+			try {
+				report.page.remove_inner_button(CLEAR_LABEL);
+			} catch (e) {}
+
+			window.__catCleanup = null;
+		};
+
+		const check = () => {
+			if (location.pathname + location.hash !== startPath) cleanup();
+		};
+
+		timer = setInterval(check, 150);
+		window.addEventListener("popstate", check);
+		window.addEventListener("hashchange", check);
+
+		window.__catCleanup = cleanup;
 	},
 
 	// =====================================================================
-	// FORMATTER: hide the image URL inside the "image" column cell.
-	// The cell only shows a small icon. Hover code reads the URL from it.
-	// (In Python, this column needs fieldname "image" and fieldtype "Data")
+	// FORMATTER (no change)
 	// =====================================================================
 	formatter(value, row, column, data, default_formatter) {
+		const imgUrl = data && data.image ? frappe.utils.escape_html(data.image) : "";
+
 		if (column.fieldname === "image") {
 			if (!value) return "";
 			return `<span class="cat-img-url" data-url="${frappe.utils.escape_html(value)}">🖼</span>`;
 		}
-		return default_formatter(value, row, column, data);
+
+		// baaki har cell mein chhupa hua URL, taaki kisi bhi cell pe click chale
+		const html = default_formatter(value, row, column, data);
+		return imgUrl
+			? html + `<span class="cat-img-url" data-url="${imgUrl}" style="display:none"></span>`
+			: html;
 	},
 };
