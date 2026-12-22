@@ -22,6 +22,17 @@ MANAGER_ROLES = ("GK MFG Department HOD", "Manufacturer HOD")
 HR_ROLES = ("GK HR Hod", "HR Manager", "GK HR")
 WORK_LOCATION_BY_REASON = {"Work From Home": "WFH", "On Duty": "OD"}
 OFFICE_ATTENDANCE_STATUSES = ("Present", "Half Day", "Work From Home")
+# Search never overwrites these, since HR enters them or OT creation links them.
+FIELDS_KEPT_ON_SEARCH = (
+    "from_time",
+    "to_time",
+    "allow",
+    "allowed_ot",
+    "remarks",
+    "in_checkin",
+    "out_checkin",
+    "ot_log",
+)
 
 
 def user_has_any_role(roles):
@@ -37,6 +48,12 @@ def is_remote_ot_row_without_attendance(row):
     """OD/WFH rows whose employee had no Attendance on the OT date. They only get checkins, so the whole
     OT time is their working time."""
     return row.work_location in ("OD", "WFH") and not row.attendance
+
+
+def is_ot_log_created_on_attendance_submit(row):
+    """Working day OD/WFH rows without Attendance only get checkins. Their OT Log is created by the
+    auto OT Log hook once Attendance is processed from those checkins."""
+    return not row.weekly_off and is_remote_ot_row_without_attendance(row)
 
 
 def get_current_shift_by_employee_date(employee_dates):
@@ -202,7 +219,8 @@ class OTRequest(Document):
         if not requested_ot_hours:
             frappe.throw(_("Please add employees in Order Request."))
 
-        self.ot_details = []
+        self.remove_ot_rows_not_in_order_request(requested_ot_hours)
+
         remote_attendance_requests = self.get_remote_attendance_requests(
             list(requested_ot_hours)
         )
@@ -220,6 +238,7 @@ class OTRequest(Document):
             )
         if self.work_location in ("OD/WFH", "Both"):
             self.add_remote_ot_rows(requested_ot_hours, remote_attendance_requests)
+            self.link_remote_ot_checkins_from_other_requests(list(requested_ot_hours))
 
         self.flags.from_ot_search = True
         self.save()
@@ -245,7 +264,54 @@ class OTRequest(Document):
                 indicator="orange",
             )
 
+    def remove_ot_rows_not_in_order_request(self, requested_employees):
+        """Remove the OT Details rows of employees taken out of Order Request, along with their OT Logs.
+        Their checkins are removed on save by reverse_checkins_for_changed_ot_rows."""
+        rows_to_keep = []
+        rows_to_remove = []
+        for row in self.ot_details:
+            if row.employee and row.employee not in requested_employees:
+                rows_to_remove.append(row)
+            else:
+                rows_to_keep.append(row)
+
+        if not rows_to_remove:
+            return
+
+        frappe.flags.in_ot_auto_sync = True
+        try:
+            self.remove_disallowed_ot_logs(
+                [row for row in rows_to_remove if row.ot_log]
+            )
+        finally:
+            frappe.flags.in_ot_auto_sync = False
+
+        self.ot_details = rows_to_keep
+        for idx, row in enumerate(self.ot_details, start=1):
+            row.idx = idx
+
+    def get_ot_rows_by_employee_and_date(self):
+        rows_by_key = {}
+        for row in self.ot_details:
+            if row.employee and row.attendance_date:
+                rows_by_key.setdefault(
+                    (row.employee, getdate(row.attendance_date)), row
+                )
+        return rows_by_key
+
+    def fill_missing_ot_row_values(self, row, values):
+        """Set only the fields that are still empty on an existing row, so Search keeps what HR entered
+        and the checkins and OT Logs already linked to the row."""
+        for fieldname, value in values.items():
+            if fieldname in FIELDS_KEPT_ON_SEARCH or value in (None, ""):
+                continue
+            if not row.get(fieldname):
+                row.set(fieldname, value)
+
     def add_office_ot_rows(self, requested_ot_hours):
+        """Add the office OT rows of the requested employees. Rows already in OT Details for the same
+        employee and date are kept and only their missing values are filled."""
+        existing_rows = self.get_ot_rows_by_employee_and_date()
         entry = frappe.new_doc("OT Allowance Entry")
         entry.company = self.company
         entry.from_date = self.date
@@ -268,7 +334,14 @@ class OTRequest(Document):
                             "ot_request_hrs": ot_request_hrs,
                         }
                     )
-                    self.append("ot_details", row_data)
+
+                    existing_row = existing_rows.get(
+                        (row_data.employee, getdate(row_data.attendance_date))
+                    )
+                    if existing_row:
+                        self.fill_missing_ot_row_values(existing_row, row_data)
+                    else:
+                        self.append("ot_details", row_data)
         finally:
             frappe.flags.in_ot_auto_sync = False
 
@@ -290,17 +363,10 @@ class OTRequest(Document):
         """Add one OD/WFH row for each requested employee not yet in OT Details. The timing and OT hours
         are left blank so HR can enter the OT time. Work Location comes from the Work From Home or On Duty
         Attendance Request when one exists, otherwise HR selects it. Employees without such a request who
-        already worked in the office on the OT date are skipped."""
-        employees_with_ot_rows = {row.employee for row in self.ot_details}
-        pending_employees = [
-            employee
-            for employee in requested_ot_hours
-            if employee not in employees_with_ot_rows
-        ]
-        if not pending_employees:
-            return
-
-        employee_details = self.get_ot_eligible_employee_details(pending_employees)
+        already worked in the office on the OT date are skipped. Rows already in OT Details only get their
+        missing Attendance, Shift and Work Location filled."""
+        employees = list(requested_ot_hours)
+        employee_details = self.get_ot_eligible_employee_details(employees)
 
         request_by_employee = {}
         for request in attendance_requests:
@@ -311,7 +377,7 @@ class OTRequest(Document):
             for attendance in frappe.get_all(
                 "Attendance",
                 filters={
-                    "employee": ["in", pending_employees],
+                    "employee": ["in", employees],
                     "attendance_date": self.date,
                     "docstatus": 1,
                 },
@@ -319,13 +385,34 @@ class OTRequest(Document):
             )
         }
 
-        for employee in pending_employees:
+        existing_rows = self.get_ot_rows_by_employee_and_date()
+        ot_date = getdate(self.date)
+        for employee in employees:
             employee_detail = employee_details.get(employee)
             if not employee_detail:
                 continue
 
             request = request_by_employee.get(employee)
             attendance = attendance_by_employee.get(employee)
+            work_location = WORK_LOCATION_BY_REASON[request.reason] if request else None
+
+            existing_row = existing_rows.get((employee, ot_date))
+            if existing_row:
+                if attendance and not existing_row.attendance:
+                    existing_row.attendance = attendance.name
+                    if attendance.shift:
+                        existing_row.shift = attendance.shift
+
+                self.fill_missing_ot_row_values(
+                    existing_row,
+                    {
+                        "shift": request.shift if request else None,
+                        "work_location": work_location,
+                        "ot_request_hrs": requested_ot_hours.get(employee),
+                    },
+                )
+                continue
+
             if (
                 not request
                 and attendance
@@ -337,9 +424,7 @@ class OTRequest(Document):
                 employee_detail,
                 requested_ot_hours.get(employee),
                 shift=request.shift if request else None,
-                work_location=(
-                    WORK_LOCATION_BY_REASON[request.reason] if request else None
-                ),
+                work_location=work_location,
             )
             if attendance:
                 row.attendance = attendance.name
@@ -367,6 +452,77 @@ class OTRequest(Document):
                 ],
             )
         }
+
+    def link_remote_ot_checkins_from_other_requests(self, employees):
+        """Link the checkins that another submitted OT Request created for OD/WFH rows without
+        Attendance on the same date, so this request reuses them instead of creating new ones."""
+        source_rows = frappe.get_all(
+            "OT Details",
+            filters=[
+                ["parenttype", "=", self.doctype],
+                ["parent", "!=", self.name or ""],
+                ["docstatus", "=", 1],
+                ["employee", "in", employees],
+                ["attendance_date", "=", self.date],
+                ["work_location", "in", ("OD", "WFH")],
+                ["attendance", "is", "not set"],
+                ["in_checkin", "is", "set"],
+                ["out_checkin", "is", "set"],
+            ],
+            fields=[
+                "employee",
+                "work_location",
+                "weekly_off",
+                "from_time",
+                "to_time",
+                "first_in",
+                "last_out",
+                "allow",
+                "allowed_ot",
+                "in_checkin",
+                "out_checkin",
+            ],
+            order_by="modified desc",
+        )
+        if not source_rows:
+            return
+
+        rows_by_key = self.get_ot_rows_by_employee_and_date()
+        linked_checkins = {
+            checkin
+            for row in self.ot_details
+            for checkin in (row.in_checkin, row.out_checkin)
+            if checkin
+        }
+
+        for source_row in source_rows:
+            if (
+                source_row.in_checkin in linked_checkins
+                or source_row.out_checkin in linked_checkins
+            ):
+                continue
+
+            row = rows_by_key.get((source_row.employee, getdate(self.date)))
+            if not row:
+                continue
+            if row.from_time or row.to_time or row.in_checkin or row.out_checkin:
+                continue
+
+            row.update(
+                {
+                    "work_location": row.work_location or source_row.work_location,
+                    "weekly_off": source_row.weekly_off,
+                    "from_time": source_row.from_time,
+                    "to_time": source_row.to_time,
+                    "first_in": source_row.first_in,
+                    "last_out": source_row.last_out,
+                    "allow": source_row.allow,
+                    "allowed_ot": source_row.allowed_ot,
+                    "in_checkin": source_row.in_checkin,
+                    "out_checkin": source_row.out_checkin,
+                }
+            )
+            linked_checkins.update((source_row.in_checkin, source_row.out_checkin))
 
     def append_remote_ot_row(
         self, employee, ot_request_hrs, shift=None, work_location=None
@@ -1192,6 +1348,7 @@ class OTRequest(Document):
                     if not row.ot_log
                     and is_ot_row_allowed(row)
                     and row.idx not in absent_row_indexes
+                    and not is_ot_log_created_on_attendance_submit(row)
                 ]
             )
         finally:
@@ -1337,11 +1494,9 @@ class OTRequest(Document):
 
             if not existing_log:
                 row.ot_log = self.create_ot_log(row)
-            elif existing_log.ot_request == self.name:
-                row.ot_log = existing_log.name
-                self.update_system_generated_ot_log(existing_log.name, row)
-            elif existing_log.is_system_generated:
-                self.update_system_generated_ot_log(existing_log.name, row)
+            elif existing_log.is_system_generated or existing_log.ot_request:
+                # A log from an earlier OT Request is extended by this one, so it moves to this request.
+                self.update_existing_ot_log(existing_log.name, row)
                 row.ot_log = existing_log.name
             else:
                 skipped_rows.append(row.idx)
@@ -1379,7 +1534,7 @@ class OTRequest(Document):
         ot_log.insert(ignore_permissions=True)
         return ot_log.name
 
-    def update_system_generated_ot_log(self, ot_log_name, row):
+    def update_existing_ot_log(self, ot_log_name, row):
         ot_log = frappe.get_doc("OT Log", ot_log_name)
         ot_log.update(
             {
@@ -1526,12 +1681,29 @@ class OTRequest(Document):
 
     def delete_ot_row_checkins(self, rows):
         """Delete the checkins created from the given OT Details rows and remove their OT duration from the
-        linked Attendance."""
+        linked Attendance. Checkins still linked in another submitted OT Request are only unlinked."""
+        linked_checkins = [
+            name for row in rows for name in (row.in_checkin, row.out_checkin) if name
+        ]
+        if not linked_checkins:
+            return
+
+        checkins_used_by_other_requests = self.get_checkins_linked_in_other_ot_requests(
+            linked_checkins
+        )
         checkin_names = []
         ot_hours_by_attendance = {}
         for row in rows:
             row_checkins = [name for name in (row.in_checkin, row.out_checkin) if name]
             if not row_checkins:
+                continue
+
+            if checkins_used_by_other_requests.intersection(row_checkins):
+                checkin_names.extend(
+                    name
+                    for name in row_checkins
+                    if name not in checkins_used_by_other_requests
+                )
                 continue
 
             checkin_names.extend(row_checkins)
@@ -1547,9 +1719,6 @@ class OTRequest(Document):
                     row.attendance, 0
                 ) + time_diff_in_hours(row.to_time, row.from_time)
 
-        if not checkin_names:
-            return
-
         # Clear the saved links first, otherwise the link check blocks deleting the checkins.
         OTDetails = frappe.qb.DocType("OT Details")
         (
@@ -1561,13 +1730,41 @@ class OTRequest(Document):
             .where(OTDetails.name.isin([row.name for row in rows]))
         ).run()
 
-        existing_checkins = frappe.get_all(
-            "Employee Checkin", filters={"name": ["in", checkin_names]}, pluck="name"
-        )
-        for checkin_name in existing_checkins:
-            frappe.delete_doc("Employee Checkin", checkin_name, ignore_permissions=True)
+        if checkin_names:
+            existing_checkins = frappe.get_all(
+                "Employee Checkin",
+                filters={"name": ["in", checkin_names]},
+                pluck="name",
+            )
+            for checkin_name in existing_checkins:
+                frappe.delete_doc(
+                    "Employee Checkin", checkin_name, ignore_permissions=True
+                )
 
         self.restore_attendance_after_checkin_delete(ot_hours_by_attendance)
+
+    def get_checkins_linked_in_other_ot_requests(self, checkin_names):
+        """Return the checkins that rows of other submitted OT Requests also link to."""
+        shared_rows = frappe.get_all(
+            "OT Details",
+            filters=[
+                ["parenttype", "=", self.doctype],
+                ["parent", "!=", self.name],
+                ["docstatus", "=", 1],
+            ],
+            or_filters=[
+                ["in_checkin", "in", checkin_names],
+                ["out_checkin", "in", checkin_names],
+            ],
+            fields=["in_checkin", "out_checkin"],
+        )
+        requested_checkins = set(checkin_names)
+        return {
+            checkin
+            for row in shared_rows
+            for checkin in (row.in_checkin, row.out_checkin)
+            if checkin in requested_checkins
+        }
 
     def restore_attendance_after_checkin_delete(self, ot_hours_by_attendance):
         """Subtract the removed OT hours from the Attendance working hours and set in/out to the first and
