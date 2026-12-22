@@ -384,10 +384,14 @@ def process_salary_adjustment(docname):
         data, employee_map, doc.from_date, doc.to_date
     )
     holiday_lists = get_employee_holiday_lists(employee_map)
+    lookup_start, lookup_end = get_lookup_window(doc.from_date, doc.to_date)
     weekly_off_map, paid_holiday_map = get_holiday_map(
         [holiday_lists[row.get("employee")] for row in valid_rows],
-        doc.from_date,
-        doc.to_date,
+        lookup_start,
+        lookup_end,
+    )
+    sandwich_context = get_sandwich_context(
+        [row.get("employee") for row in valid_rows], doc.from_date, doc.to_date
     )
 
     review_data = []
@@ -412,8 +416,19 @@ def process_salary_adjustment(docname):
         working_dates = get_working_dates(
             start, end, weekly_off_dates | paid_holiday_dates
         )
-        holidays = len(paid_holiday_dates)
-        present_days = max(payable["target_days"] - holidays, 0)
+        holiday_list = holiday_lists[employee]
+        checkin_dates, unpaid_holidays = get_checkin_dates(
+            employee,
+            start,
+            end,
+            payable["target_days"],
+            working_dates,
+            paid_holiday_map[holiday_list],
+            weekly_off_map[holiday_list],
+            sandwich_context,
+        )
+        holidays = len(paid_holiday_dates) - len(unpaid_holidays)
+        present_days = len(checkin_dates)
 
         remove_days = 0
         if payable["action"] == "Checkin Adjustment":
@@ -579,17 +594,17 @@ def get_sandwich_context(employees, from_date, to_date):
     )
 
 
-def mark_unpaid_sandwich_holidays(
+def get_unpaid_sandwich_holidays(
     employee, start, end, present_dates, public_holidays, weekly_offs, sandwich_context
 ):
-    """Mark paid holidays in the period as Leave Without Pay using the shared Sandwich Rule.
+    """Return the paid holidays in the period that the shared Sandwich Rule makes Leave Without Pay.
 
-    Inside the period, a working date is Present when the tool created checkins for it
+    Inside the period, a working date is Present when the tool creates checkins for it
     and Absent otherwise. Dates outside the period use the employee's attendance.
     """
     candidate_holidays = {date for date in public_holidays if start <= date <= end}
     if not candidate_holidays:
-        return
+        return set()
 
     non_working_days = public_holidays | weekly_offs
 
@@ -598,7 +613,7 @@ def mark_unpaid_sandwich_holidays(
             return "Present" if day in present_dates else "Absent"
         return sandwich_context.day_status_map.get((employee, day), "Present")
 
-    sandwiched_holidays = get_sandwiched_holidays(
+    return get_sandwiched_holidays(
         public_holidays,
         weekly_offs,
         candidate_holidays,
@@ -606,7 +621,51 @@ def mark_unpaid_sandwich_holidays(
         sandwich_context.attendance_request_dates.get(employee, set()),
     )
 
-    for holiday_date in sorted(sandwiched_holidays):
+
+def get_checkin_dates(
+    employee,
+    start,
+    end,
+    target_days,
+    working_dates,
+    public_holidays,
+    weekly_offs,
+    sandwich_context,
+):
+    """Return the dates to create checkins on and the paid holidays that become Leave Without Pay.
+
+    A paid holiday counts as a payable day only when the Sandwich Rule keeps it paid, so
+    checkin dates are added until the checkin days and the paid holidays reach the target days.
+    """
+    period_holiday_count = len(
+        [date for date in public_holidays if start <= date <= end]
+    )
+    present_days = min(max(target_days - period_holiday_count, 0), len(working_dates))
+
+    while True:
+        checkin_dates = working_dates[:present_days]
+        unpaid_holidays = get_unpaid_sandwich_holidays(
+            employee,
+            start,
+            end,
+            set(checkin_dates),
+            public_holidays,
+            weekly_offs,
+            sandwich_context,
+        )
+        paid_holiday_count = period_holiday_count - len(unpaid_holidays)
+        target_reached = present_days + paid_holiday_count >= target_days
+        no_working_dates_left = present_days >= len(working_dates)
+
+        if target_reached or no_working_dates_left:
+            return checkin_dates, unpaid_holidays
+
+        present_days += 1
+
+
+def mark_unpaid_sandwich_holidays(employee, holiday_dates, sandwich_context):
+    """Create submitted Leave Without Pay attendance for the given paid holidays."""
+    for holiday_date in sorted(holiday_dates):
         if (employee, holiday_date) in sandwich_context.existing_attendance:
             continue
 
@@ -691,7 +750,7 @@ def update_proceed_check_in_modify(docname):
             working_dates = get_working_dates(
                 start, end, weekly_off_dates | paid_holiday_dates
             )
-            present_days = payable["target_days"] - len(paid_holiday_dates)
+            holiday_list = holiday_lists[employee]
 
             if payable["action"] == "Incentive":
                 payroll_date = getdate(doc.to_date)
@@ -712,17 +771,35 @@ def update_proceed_check_in_modify(docname):
                 create_product_incentive(
                     employee, details.company, payroll_date, incentive_amount
                 )
-                present_days = len(working_dates)
+                dates_to_create = working_dates
+                unpaid_holidays = get_unpaid_sandwich_holidays(
+                    employee,
+                    start,
+                    end,
+                    set(dates_to_create),
+                    paid_holiday_map[holiday_list],
+                    weekly_off_map[holiday_list],
+                    sandwich_context,
+                )
             else:
-                present_days = max(present_days, 0)
+                dates_to_create, unpaid_holidays = get_checkin_dates(
+                    employee,
+                    start,
+                    end,
+                    payable["target_days"],
+                    working_dates,
+                    paid_holiday_map[holiday_list],
+                    weekly_off_map[holiday_list],
+                    sandwich_context,
+                )
 
+            paid_holiday_count = len(paid_holiday_dates) - len(unpaid_holidays)
             fractional_hours = payable["fractional_hours"]
             apply_fractional_trim = (
                 payable["action"] != "Incentive"
                 and fractional_hours > 0
-                and present_days <= len(working_dates)
+                and len(dates_to_create) + paid_holiday_count >= payable["target_days"]
             )
-            dates_to_create = working_dates[:present_days]
 
             for index, current_date in enumerate(dates_to_create):
                 shift_start = get_datetime(
@@ -738,16 +815,7 @@ def update_proceed_check_in_modify(docname):
                 create_employee_checkin(employee, shift_start, "IN")
                 create_employee_checkin(employee, shift_end, "OUT")
 
-            holiday_list = holiday_lists[employee]
-            mark_unpaid_sandwich_holidays(
-                employee,
-                start,
-                end,
-                set(dates_to_create),
-                paid_holiday_map[holiday_list],
-                weekly_off_map[holiday_list],
-                sandwich_context,
-            )
+            mark_unpaid_sandwich_holidays(employee, unpaid_holidays, sandwich_context)
             frappe.db.commit()
 
         doc.db_set("workflow_state", "Completed")
