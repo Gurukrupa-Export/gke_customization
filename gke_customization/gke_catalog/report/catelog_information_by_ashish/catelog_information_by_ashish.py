@@ -201,7 +201,7 @@ def get_data(filters):
             A.order_form_type          AS `design_created_from`,
             A.name                     AS `item_id`,
             A.variant_of               AS `design_id`,
-            CASE WHEN A.finish_front_view IS NULL THEN A.front_view  ELSE A.finish_front_view   AS `image`,
+            COALESCE(A.finish_front_view, A.top_view,A.custom_catalogue_image) AS `image`,
             A.old_tag_no               AS `jwelex_tag_no`,
             A.item_category            AS `category`,
             A.item_subcategory         AS `sub_category`,
