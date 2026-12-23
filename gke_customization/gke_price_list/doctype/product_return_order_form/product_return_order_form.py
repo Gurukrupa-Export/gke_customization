@@ -1306,7 +1306,7 @@ class ProductReturnOrderForm(Document):
 
 			product_order.item_code = item_row.item_code
 			product_order.item_name = item_row.item_name
-			is_kggk_serial_no = bool(item_row.kggk_serial_no)
+			product_order.is_kggk_serial_no = bool(item_row.kggk_serial_no)
 			product_order.is_jewelex_tag = item_row.is_jewelex_tag
 			product_order.jewelex_tag = item_row.jewelex_tag
 			# product_order.bom = bom.name if bom else item_row.bom
@@ -5185,6 +5185,7 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"item_group": row.item_group,
 			"is_jewelex_tag": row.is_jewelex_tag,
 			"item_name": row.item_name,
+			"kggk_serial_no" :  row.kggk_serial_no,
 			# "bom": row.bom,
 			"is_sale": row.is_sale,
 			"jewelex_tag": row.jewelex_tag,
