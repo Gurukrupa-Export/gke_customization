@@ -1,11 +1,20 @@
 import frappe
 from frappe import _
-from frappe.model.document import Document
-from frappe.model.mapper import get_mapped_doc
-from frappe.utils import format_duration, get_link_to_form, time_diff_in_seconds
-import hrms
-
+from frappe.utils import get_link_to_form
 from hrms.hr.doctype.job_requisition.job_requisition import JobRequisition
+
+
+def can_create_duplicate_job_requisition():
+    hr_settings = frappe.get_cached_doc("HR Settings")
+    allowed_roles = {
+        row.role
+        for row in hr_settings.get(
+            "custom_roles_allowed_to_create_duplicate_job_requisition"
+        )
+        or []
+    }
+    return bool(allowed_roles.intersection(frappe.get_roles()))
+
 
 class CustomJobRequisition(JobRequisition):
     def autoname(self):
@@ -20,32 +29,40 @@ class CustomJobRequisition(JobRequisition):
         else:
             company_abbr = frappe.db.get_value("Company", self.company, "abbr")
             series = f"{company_abbr}-HIREQ-.#####"
-            
+
             self.name = frappe.model.naming.make_autoname(series)
 
     def validate(self):
-        self.validate_duplicates()
+        if self.is_new():
+            self.validate_duplicates()
         self.set_time_to_fill()
 
-    def validate_duplicates(self):
-        duplicate = frappe.db.exists(
+    def get_open_duplicate_job_requisition(self):
+        return frappe.db.exists(
             "Job Requisition",
             {
                 "designation": self.designation,
                 "department": self.department,
                 "requested_by": self.requested_by,
-                "custom_branch": self.custom_branch  or "",
-                "status": ("not in", ["Rejected","Cancelled", "Filled"]),
+                "custom_branch": self.custom_branch or ("is", "not set"),
+                "status": ("not in", ["Rejected", "Cancelled", "Filled"]),
                 "name": ("!=", self.name),
             },
         )
 
-        if duplicate:
+    def validate_duplicates(self):
+        duplicate = self.get_open_duplicate_job_requisition()
+
+        if duplicate and not can_create_duplicate_job_requisition():
             frappe.throw(
-                _("A Job Requisition for {0} requested by {1} already exists: {2}").format(
-                    frappe.bold(self.designation),
-                    frappe.bold(self.requested_by),
-                    get_link_to_form("Job Requisition", duplicate),
-                ),
+                _(
+                    "A Job Requisition already exists for this post: {0}. Please contact HR."
+                ).format(get_link_to_form("Job Requisition", duplicate)),
                 title=_("Duplicate Job Requisition"),
             )
+
+    @frappe.whitelist()
+    def check_duplicate_job_requisition(self):
+        """Return the duplicate only to users allowed to create one, so that core asks them to confirm."""
+        if can_create_duplicate_job_requisition():
+            return self.get_open_duplicate_job_requisition()
