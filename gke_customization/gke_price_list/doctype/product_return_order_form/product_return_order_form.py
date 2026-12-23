@@ -595,7 +595,7 @@ class ProductReturnOrderForm(Document):
 		# 	)
 
 		# else:
-		02(self)
+		trigger_pricing_calculation(self)
 
 		# Backfill weight/pcs fields from the BOM for rows saved before these
 		# fields existed on the row (e.g. serial_no was set before this
