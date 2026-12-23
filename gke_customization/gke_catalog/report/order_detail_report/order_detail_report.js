@@ -124,6 +124,7 @@ frappe.query_reports["Order Detail Report"] = {
         //Report Loader Function
         setup_prepared_report_loader(report);
         setup_design_image_panel(report);
+        setup_layout_route_hook();
         enable_bulk_paste(report, "mp", "Manufacturing Work Order");
         enable_bulk_paste(report, "qt", "Quotation");
         enable_bulk_paste(report, "so", "Sales Order");
@@ -398,8 +399,7 @@ function hide_prepared_report_overlay(report) {
 // Clicking the image opens it in a popup.
 // ---------------------------------------------------------------------------
 function setup_design_image_panel(report) {
-    if (report._orderDetail_image_ready) return;
-    report._orderDetail_image_ready = true;
+    report.page.main.addClass("od-main"); 
 
     const $form = report.page.main.find(".page-form").first();
     if (!$form.length || $form.find(".od-layout").length) return;
@@ -407,18 +407,34 @@ function setup_design_image_panel(report) {
     if (!$("#od-image-panel-style").length) {
         $("head").append(`
             <style id="od-image-panel-style">
-                .od-layout { display:flex; align-items:flex-start; width:100%; }
-                .od-layout .od-filters { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; }
-                .od-layout .od-filters > .frappe-control { width:20%; max-width:20%; flex:0 0 20%; }
-                .od-layout .od-filters > .clearfix { display:none; }
-                .od-layout .od-image-panel { flex:0 0 160px; width:160px; margin:8px 15px 0 0;
-                    border:1px solid var(--border-color); border-radius:var(--border-radius-md);
-                    background:var(--card-bg); height:150px; display:flex; flex-direction:column;
-                    align-items:center; justify-content:center; overflow:hidden; }
-                .od-image-panel img { max-width:100%; max-height:120px; object-fit:contain; cursor:zoom-in; }
-                .od-image-panel .od-image-label { font-size:11px; color:var(--text-muted); padding:2px 4px;
-                    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
-                .od-image-panel .od-image-empty { font-size:12px; color:var(--text-muted); padding:8px; text-align:center; }
+                /* page: filters on the left, report output on the right */
+                .od-main:has(.od-layout) > .page-form {
+                    float: left; width: 300px; margin: 0 !important; padding: 12px;
+                    background: var(--card-bg); border: 1px solid var(--border-color);
+                    border-radius: var(--border-radius-md);
+                }
+                .od-main:has(.od-layout) > :not(.page-form) { margin-left: 316px; }
+                .od-main:has(.od-layout)::after { content: ""; display: block; clear: both; }
+                    
+                /* inside the left panel: filters stacked, image at the bottom */
+                .od-layout { display: flex; flex-direction: column; width: 100%; }
+                .od-layout .od-filters { display: block; }
+                .od-layout .od-filters > .frappe-control { width: 100%; max-width: 100%; }
+                .od-layout .od-filters > .clearfix { display: none; }
+                .od-layout .od-image-panel { flex: none; width: 100%; margin: 12px 0 0; height: 220px;
+                    border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+                    background: var(--card-bg); display: flex; flex-direction: column;
+                    align-items: center; justify-content: center; overflow: hidden; }
+                .od-image-panel img { max-width: 100%; max-height: 170px; object-fit: contain; cursor: zoom-in; }
+                .od-image-panel .od-image-label { font-size: 12px; color: var(--text-muted); padding: 4px 8px;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+                .od-image-panel .od-image-empty { font-size: 12px; color: var(--text-muted); padding: 8px; text-align: center; }
+                    
+                /* small screens: back to the normal stacked page */
+                @media (max-width: 992px) {
+                    .od-main:has(.od-layout) > .page-form { float: none; width: auto; }
+                    .od-main:has(.od-layout) > :not(.page-form) { margin-left: 0; }
+                }
             </style>
         `);
     }
@@ -474,6 +490,35 @@ function setup_design_image_panel(report) {
     });
 }
 
+// ---------------------------------------------------------------------------
+// Remove the image panel when leaving the report page
+// ---------------------------------------------------------------------------
+function setup_layout_route_hook() {
+    if (window._od_route_hook) return;
+    window._od_route_hook = true;
+
+    frappe.router.on("change", () => {
+        const route = frappe.get_route();
+        const here =
+            route[0] === "query-report" &&
+            decodeURIComponent(route[1] || "") === Report_Name;
+        if (here) return;
+
+        // leaving the report: put the filters back, then remove our layout
+        $(".od-layout").each(function () {
+            const $form = $(this).parent();
+            $(this).find(".od-filters").children().appendTo($form);   // restore filters first
+            $(this).remove();                                         // removes the image panel too
+        });
+        $(".od-main").removeClass("od-main").off(".odImage");
+        $("#design-tooltip-box").remove();
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Inline dropdown filter for datatable columns
+// ---------------------------------------------------------------------------
+
 function inline_row_matches(state, r) {
     return state.cols.every((f) => {
         const val = plain(r[f] ?? "");
@@ -485,9 +530,7 @@ function inline_row_matches(state, r) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Inline dropdown filter for datatable columns
-// ---------------------------------------------------------------------------
+
 function attach_dropdown_filter(datatable, state, fieldname) {
     const col = datatable.datamanager.columns.find((c) => c.id === fieldname);
     if (!col) return;
