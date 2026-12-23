@@ -34,7 +34,7 @@ class AssetItemMaster(Document):
 							row.item_name = item.item_name
 
 @frappe.whitelist()
-def create_asset_material_req(items, user, branch):
+def create_asset_material_req(items, user, branch,emp_department=None):
 	if isinstance(items, str):
 		items = json.loads(items)
 
@@ -82,6 +82,7 @@ def create_asset_material_req(items, user, branch):
 	# frappe.throw(f"{items} {required_by} {employee_detail} {warehouse}")
 	material_req = frappe.new_doc('Material Request')
 	material_req.material_request_type = 'Purchase'
+	material_req.custom_department = emp_department if emp_department else None
 	material_req.schedule_date = required_by
 	material_req.set_warehouse = warehouse
 	material_req.company = company

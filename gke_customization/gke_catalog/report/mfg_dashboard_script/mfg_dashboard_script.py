@@ -1167,27 +1167,24 @@ def get_production_pieces(
 	return {"orders": orders, "order_count": len(orders)}
 
 
-# Department transfers: the actual weights issued out of a department to the next one, as
-# recorded on the submitted Department IR (Issue, Next Department - Repairing issues are left out)
-# rows. Only main MWOs: the Department IR's own "Is Finding" tick isn't reliable, so finding / FG
-# MWOs are dropped on the MWO's flags. Metal = net + finding wt. Company only - the dashboard's
-# Customer / Order / Delivery Date filters don't apply. Dates are the Department IR's date.
+# Department transfers: the weights issued out of a department, read the same way as the
+# Department Workorder IR report (Status = Issue, From Dept = the department): every non-cancelled
+# Department IR of type Issue (draft or submitted, any transfer type) and all its MWO rows, finding /
+# FG MWOs included. Metal = net + finding wt. Company only - the dashboard's Customer / Order /
+# Delivery Date filters don't apply. Dates are the Department IR's date.
 def _transfer_query(select, joins=""):
 	return f"""
 SELECT {select}
 FROM `tabDepartment IR` dir
-INNER JOIN `tabDepartment IR Operation` dio ON dio.parent = dir.name
-INNER JOIN `tabManufacturing Work Order` mwo ON mwo.name = dio.manufacturing_work_order
+LEFT JOIN `tabDepartment IR Operation` dio ON dio.parent = dir.name
+LEFT JOIN `tabManufacturing Work Order` mwo ON mwo.name = dio.manufacturing_work_order
 {joins}
-WHERE dir.docstatus = 1
+WHERE dir.docstatus < 2
 	AND dir.type = 'Issue'
-	AND dir.transfer_type = 'Next Department'
 	AND dir.company = %(company)s
 	AND dir.current_department = %(department)s
 	AND dir.date_time >= %(from_date)s
 	AND dir.date_time < %(to_date_next)s
-	AND mwo.for_fg = 0
-	AND mwo.is_finding_mwo = 0
 """
 
 
@@ -1217,7 +1214,8 @@ def get_department_transfer_summary(company=None, department=None, from_date=Non
 	params = _transfer_params(company, department, from_date, to_date)
 	row = frappe.db.sql(
 		_transfer_query(
-			"""COUNT(DISTINCT COALESCE(dio.parent_manufacturing_order, mwo.manufacturing_order)) AS pcs,
+			"""COUNT(DISTINCT dio.manufacturing_work_order) AS mwo_count,
+	COUNT(DISTINCT mwo.manufacturing_order) AS pmo_count,
 	COALESCE(SUM(COALESCE(dio.net_wt, 0) + COALESCE(dio.finding_wt, 0)), 0) AS gold_wt,
 	COALESCE(SUM(COALESCE(dio.diamond_wt, 0)), 0) AS diamond_wt"""
 		),
@@ -1233,7 +1231,7 @@ FROM `tabDepartment` d
 WHERE d.company = %(company)s
 	AND d.name IN (
 		SELECT dir.current_department FROM `tabDepartment IR` dir
-		WHERE dir.docstatus = 1 AND dir.type = 'Issue' AND dir.company = %(company)s
+		WHERE dir.docstatus < 2 AND dir.type = 'Issue' AND dir.company = %(company)s
 	)
 """,
 		params,
@@ -1249,7 +1247,8 @@ WHERE d.company = %(company)s
 		"department": params["department"],
 		"from_date": params["from_date"],
 		"to_date": params["to_date"],
-		"count": cint(row.pcs),
+		"mwo_count": cint(row.mwo_count),
+		"pmo_count": cint(row.pmo_count),
 		"gold_wt": flt(row.gold_wt),
 		"diamond_wt": flt(row.diamond_wt),
 	}
@@ -1260,7 +1259,7 @@ def get_department_transfers(company=None, department=None, from_date=None, to_d
 	params = _transfer_params(company, department, from_date, to_date)
 	orders = frappe.db.sql(
 		_transfer_query(
-			"""COALESCE(dio.parent_manufacturing_order, mwo.manufacturing_order) AS order_no,
+			"""mwo.manufacturing_order AS order_no,
 	dio.manufacturing_work_order AS mwo,
 	dir.name AS department_ir,
 	dir.date_time AS transfer_date,
@@ -1930,3 +1929,25 @@ def get_catalogue_image(order_no=None):
 	# neutral name - nothing from the storage path
 	frappe.response.filename = f"{item_code}.{content_type.split('/')[-1]}"
 	frappe.response.filecontent = content
+
+
+# Themes 2 to 4 of the Manufacturing Dashboard page sit next to the page as
+# manufacturing_dashbo_theme_<n>.css (theme 1 is the page's own CSS). The page asks for just the
+# one a user picks, so the other themes are never sent.
+_DASHBOARD_THEMES = ("2", "3", "4")
+
+
+@frappe.whitelist()
+def get_dashboard_theme(theme=None):
+	theme = str(theme or "")
+	if theme not in _DASHBOARD_THEMES:
+		frappe.throw(_("Unknown theme"))
+	path = frappe.get_app_path(
+		"gke_customization",
+		"gke_catalog",
+		"page",
+		"manufacturing_dashbo",
+		f"manufacturing_dashbo_theme_{theme}.css",
+	)
+	with open(path) as f:
+		return f.read()

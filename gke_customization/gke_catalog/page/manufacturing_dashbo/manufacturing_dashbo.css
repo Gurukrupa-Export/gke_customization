@@ -23,7 +23,7 @@
 	--mfg-ink-dim: #5c3a47;
 	--mfg-ink-faint: #7d5766;
 	--mfg-brass: #b83a6b;          /* primary brand pink (replaces brass) */
-	--mfg-brass-bright: #d9608f;   /* lighter pink for highlights/hover */
+	--mfg-brass-bright: #a8325f;   /* deeper pink for the lamp weight figures (readable on the track) */
 	--mfg-copper: #c4553f;         /* warm coral accent */
 	--mfg-steel: #4d6aa3;          /* cool periwinkle for contrast/info */
 	--mfg-emerald: #2a8a63;
@@ -145,6 +145,82 @@
 	color: var(--mfg-ink-dim);
 }
 
+/* ---------- theme picker (palette label + one colour swatch per theme) - right end of the top bar ---------- */
+/* shared by every theme: each swatch always shows its own theme's background + accent colour */
+
+.mfgdash__themes {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	gap: 8px;
+	margin-left: auto;
+	padding-left: 10px;
+	border-left: 1px solid var(--mfg-border-soft);
+}
+
+.mfgdash__themes-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin-right: 2px;
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--mfg-ink-faint);
+	white-space: nowrap;
+}
+
+.mfgdash__themes-label svg {
+	width: 15px;
+	height: 15px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.6;
+	stroke-linejoin: round;
+}
+
+.mfgdash__theme-btn[data-theme-no="1"] { --mfg-swatch-bg: #fbeef2; --mfg-swatch-accent: #b83a6b; }
+.mfgdash__theme-btn[data-theme-no="2"] { --mfg-swatch-bg: #f7f7f4; --mfg-swatch-accent: #1f3f99; }
+.mfgdash__theme-btn[data-theme-no="3"] { --mfg-swatch-bg: #faf7f2; --mfg-swatch-accent: #6b2e8a; }
+.mfgdash__theme-btn[data-theme-no="4"] { --mfg-swatch-bg: #eef2f7; --mfg-swatch-accent: #2563eb; }
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn {
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 1px solid var(--mfg-border);
+	border-radius: 50%;
+	background: linear-gradient(135deg, var(--mfg-swatch-bg) 0 50%, var(--mfg-swatch-accent) 50% 100%);
+	font-size: 0;
+	cursor: pointer;
+	box-shadow: none;
+	transition: transform 0.15s;
+}
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn::after {
+	content: none;
+}
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn:hover {
+	transform: scale(1.12);
+}
+
+/* picked swatch: a ring in the current theme's accent */
+.mfgdash .mfgdash__themes .mfgdash__theme-btn.is-active {
+	outline: 2px solid var(--mfg-brass);
+	outline-offset: 2px;
+}
+
+.mfgdash .mfgdash__themes .mfgdash__theme-btn:focus-visible {
+	outline: 2px dotted var(--mfg-ink-dim);
+	outline-offset: 2px;
+}
+
+/* while the picked theme's stylesheet is being fetched */
+.mfgdash__themes.is-busy {
+	opacity: 0.55;
+	pointer-events: none;
+}
+
 /* ---------- filter bar (company / customer / order date) ---------- */
 
 /* all filters stay on one line: the inputs share the space instead of having fixed widths */
@@ -195,7 +271,7 @@
 }
 
 /* too narrow for one line - let the filters wrap rather than overflow the page */
-@media (max-width: 1150px) {
+@media (max-width: 1360px) {
 	.mfgdash__filters {
 		flex-wrap: wrap;
 		justify-content: flex-start;
@@ -254,6 +330,68 @@
 	border: 1px solid var(--mfg-border);
 }
 
+/* Frappe colours placeholders, dropdown text and the hover/selected rows with its own desk
+   variables, which can end up too faint (or the same colour as the panel) on a theme's palette -
+   every piece of filter text is pinned to the dashboard's tokens so it reads in all themes/modes */
+.mfgdash__filter input::placeholder,
+.mfgdash__filter .multiselect-list .text-extra-muted {
+	color: var(--mfg-ink-faint) !important;
+	opacity: 1;
+}
+
+.mfgdash__filter .multiselect-list .status-text {
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li,
+.mfgdash__filter .multiselect-list .dropdown-menu {
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li:hover,
+.mfgdash__filter .awesomplete ul li[aria-selected="true"] {
+	background: var(--mfg-track);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .awesomplete ul li p,
+.mfgdash__filter .awesomplete ul li .small {
+	color: var(--mfg-ink-faint);
+}
+
+.mfgdash__filter .multiselect-list .dropdown-menu {
+	background: var(--mfg-panel);
+	border: 1px solid var(--mfg-border);
+	box-shadow: 0 10px 24px -10px var(--mfg-shadow-strong);
+}
+
+.mfgdash__filter .multiselect-list .dropdown-menu input.form-control {
+	background: var(--mfg-track);
+	border: 1px solid var(--mfg-border);
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item {
+	color: var(--mfg-ink);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item .icon {
+	--icon-stroke: var(--mfg-brass);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item:hover,
+.mfgdash__filter .multiselect-list .selectable-item.highlighted {
+	background: var(--mfg-track);
+}
+
+.mfgdash__filter .multiselect-list .selectable-item.selected {
+	background: var(--mfg-panel-alt);
+	box-shadow: inset 3px 0 0 var(--mfg-brass);
+	color: var(--mfg-ink);
+}
+
 .mfgdash__check {
 	display: inline-flex;
 	align-items: center;
@@ -305,6 +443,44 @@
 
 .mfgdash__clear-filters:active {
 	box-shadow: inset 0 2px 3px var(--mfg-bevel-lo);
+}
+
+/* Load: applies the filter bar and the picked theme */
+.mfgdash__load {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	padding: 0 18px;
+	border: 1px solid var(--mfg-brass);
+	border-radius: 5px;
+	background: var(--mfg-brass);
+	color: var(--mfg-panel);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: 0 1px 0 var(--mfg-bevel-hi) inset, 0 3px 8px -4px var(--mfg-shadow-strong);
+	transition: filter 0.15s, transform 0.1s;
+}
+
+.mfgdash__load:hover {
+	filter: brightness(1.08);
+}
+
+.mfgdash__load:active {
+	transform: translateY(1px);
+}
+
+.mfgdash__load:focus-visible {
+	outline: 2px solid var(--mfg-brass);
+	outline-offset: 2px;
+}
+
+.mfgdash__load[disabled] {
+	opacity: 0.6;
+	cursor: progress;
 }
 
 .mfgdash__clear-filters-icon {
@@ -924,6 +1100,13 @@
 .mfg-lamp__days-input:focus {
 	outline: none;
 	border-color: var(--mfg-brass);
+}
+
+/* Production lamp's from/to dates; wider than the day-count input in every theme */
+.mfgdash .mfg-lamp .mfg-lamp__days-input.mfg-lamp__date-input {
+	width: 118px;
+	text-align: left;
+	color-scheme: light dark;
 }
 
 .mfg-lamp__count {

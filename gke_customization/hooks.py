@@ -263,7 +263,7 @@ app_include_js = "gke_customization.gke_catalog.api.item_catalog.update_xyz"
 
 app_include_js = "gke_customization.gke_catalog.api.reposne.get_submited_data"
 
-app_include_js = "gke_customization.gke_catalog.api.price_list.diamond_price_list"
+# app_include_js = "gke_customization.gke_catalog.api.price_list.diamond_price_list"
 
 doc_events = {
     "SolitaireCalculator": {
@@ -349,6 +349,11 @@ doc_events = {
 # app_include_js = [
 #     '/assets/gke_customization/js/solitaire_calculator.js'
 # ]
+
+app_include_js = [
+    '/assets/gke_customization/js/report_column_chooser.js'
+]
+
 
 fixtures = [
     {

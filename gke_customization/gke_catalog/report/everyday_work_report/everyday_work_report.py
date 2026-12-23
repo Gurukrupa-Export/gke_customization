@@ -17,6 +17,7 @@ NO_EMPLOYEE_IR_DEPARTMENTS = ("Tagging",)
 def has_no_employee_ir(department):
     return any((department or "").startswith(p) for p in NO_EMPLOYEE_IR_DEPARTMENTS)
 
+
 # Ye MWO report me nahi aayenge. "Completed" = MWO submitted, isliye wo report me dikhta hai.
 EXCLUDE_MWO_STATUS = ("Closed", "Stopped")
 
@@ -36,7 +37,9 @@ def execute(filters=None):
 
     # Text/date columns left align, sirf numbers right align
     for col in columns:
-        col["align"] = "right" if col.get("fieldtype") in ("Float", "Int", "Currency") else "left"
+        col["align"] = (
+            "right" if col.get("fieldtype") in ("Float", "Int", "Currency") else "left"
+        )
 
     return columns, data
 
@@ -44,9 +47,9 @@ def execute(filters=None):
 def fit_column_widths(columns, data):
     """Har column ki width header aur data ki sabse lambi value ke hisaab se set karta hai,
     taaki user ko column expand na karna pade."""
-    PX_PER_CHAR = 10     # ek character ki approx width (px)
-    CELL_PAD = 40        # cell ka padding
-    HEADER_PAD = 56      # header ke sort arrow / menu ke liye jagah
+    PX_PER_CHAR = 10  # ek character ki approx width (px)
+    CELL_PAD = 40  # cell ka padding
+    HEADER_PAD = 56  # header ke sort arrow / menu ke liye jagah
     MIN_W, MAX_W = 90, 500
 
     for col in columns:
@@ -69,37 +72,153 @@ def fit_column_widths(columns, data):
 
 def get_columns():
     return [
-        {"label": "Department", "fieldname": "department", "fieldtype": "Link", "options": "Department", "width": 270},
+        {
+            "label": "Department",
+            "fieldname": "department",
+            "fieldtype": "Link",
+            "options": "Department",
+            "width": 270,
+        },
         {"label": "Status", "fieldname": "status", "fieldtype": "Data", "width": 110},
-        {"label": "Operation", "fieldname": "current_process", "fieldtype": "Data", "width": 180},
-        {"label": "Employee", "fieldname": "worker_code", "fieldtype": "Link", "options": "Employee", "width": 130},
-        {"label": "Employee Name", "fieldname": "worker", "fieldtype": "Data", "width": 200},
-        {"label": "Issue Date", "fieldname": "issue_date", "fieldtype": "Date", "width": 110},
-        {"label": "MWO", "fieldname": "batch_no", "fieldtype": "Link", "options": "Manufacturing Work Order", "width": 300},
-        {"label": "Tree Number", "fieldname": "tree_number", "fieldtype": "Data", "width": 130},
-        {"label": "Is Finding MWO", "fieldname": "is_finding_mwo", "fieldtype": "Data", "width": 140},
-        {"label": "Jewelex Batch No", "fieldname": "jewelex_batch_no", "fieldtype": "Data", "width": 150},
-        {"label": "Item Code", "fieldname": "design_id", "fieldtype": "Data", "width": 120},
-        {"label": "Category", "fieldname": "category", "fieldtype": "Data", "width": 110},
-        {"label": "Sub Category", "fieldname": "sub_category", "fieldtype": "Data", "width": 170},
+        {
+            "label": "Operation",
+            "fieldname": "current_process",
+            "fieldtype": "Data",
+            "width": 180,
+        },
+        {
+            "label": "Employee",
+            "fieldname": "worker_code",
+            "fieldtype": "Link",
+            "options": "Employee",
+            "width": 130,
+        },
+        {
+            "label": "Employee Name",
+            "fieldname": "worker",
+            "fieldtype": "Data",
+            "width": 200,
+        },
+        {
+            "label": "Issue Date",
+            "fieldname": "issue_date",
+            "fieldtype": "Date",
+            "width": 110,
+        },
+        {
+            "label": "MWO",
+            "fieldname": "batch_no",
+            "fieldtype": "Link",
+            "options": "Manufacturing Work Order",
+            "width": 300,
+        },
+        {
+            "label": "Tree Number",
+            "fieldname": "tree_number",
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
+            "label": "Is Finding MWO",
+            "fieldname": "is_finding_mwo",
+            "fieldtype": "Data",
+            "width": 140,
+        },
+        {
+            "label": "Jewelex Batch No",
+            "fieldname": "jewelex_batch_no",
+            "fieldtype": "Data",
+            "width": 150,
+        },
+        {
+            "label": "Item Code",
+            "fieldname": "design_id",
+            "fieldtype": "Data",
+            "width": 120,
+        },
+        {
+            "label": "Category",
+            "fieldname": "category",
+            "fieldtype": "Data",
+            "width": 110,
+        },
+        {
+            "label": "Sub Category",
+            "fieldname": "sub_category",
+            "fieldtype": "Data",
+            "width": 170,
+        },
         {"label": "PMO", "fieldname": "g_order_no", "fieldtype": "Data", "width": 210},
-        {"label": "Customer Code", "fieldname": "old_customer_code", "fieldtype": "Data", "width": 140},
-        {"label": "Gold wt", "fieldname": "gold_wt", "fieldtype": "Float", "width": 100, "precision": 3},
-        {"label": "Gross Wt", "fieldname": "gross_wt", "fieldtype": "Float", "width": 100, "precision": 3},
-        {"label": "Diamond pcs", "fieldname": "diamond_pcs", "fieldtype": "Int", "width": 125},
-        {"label": "Diamond Wt", "fieldname": "diamond_wt", "fieldtype": "Float", "width": 120, "precision": 3},
-        {"label": "Day Pending", "fieldname": "day_pending", "fieldtype": "Int", "width": 125},
-        {"label": "Metal Touch", "fieldname": "metal_touch", "fieldtype": "Data", "width": 120},
-        {"label": "Metal Purity", "fieldname": "metal_purity", "fieldtype": "Data", "width": 120},
-        {"label": "Due date", "fieldname": "due_date", "fieldtype": "Date", "width": 110},
-        {"label": "Order type", "fieldname": "order_type", "fieldtype": "Data", "width": 120},
+        {
+            "label": "Customer Code",
+            "fieldname": "old_customer_code",
+            "fieldtype": "Data",
+            "width": 140,
+        },
+        {
+            "label": "Gold wt",
+            "fieldname": "gold_wt",
+            "fieldtype": "Float",
+            "width": 100,
+            "precision": 3,
+        },
+        {
+            "label": "Gross Wt",
+            "fieldname": "gross_wt",
+            "fieldtype": "Float",
+            "width": 100,
+            "precision": 3,
+        },
+        {
+            "label": "Diamond pcs",
+            "fieldname": "diamond_pcs",
+            "fieldtype": "Int",
+            "width": 125,
+        },
+        {
+            "label": "Diamond Wt",
+            "fieldname": "diamond_wt",
+            "fieldtype": "Float",
+            "width": 120,
+            "precision": 3,
+        },
+        {
+            "label": "Day Pending",
+            "fieldname": "day_pending",
+            "fieldtype": "Int",
+            "width": 125,
+        },
+        {
+            "label": "Metal Touch",
+            "fieldname": "metal_touch",
+            "fieldtype": "Data",
+            "width": 120,
+        },
+        {
+            "label": "Metal Purity",
+            "fieldname": "metal_purity",
+            "fieldtype": "Data",
+            "width": 120,
+        },
+        {
+            "label": "Due date",
+            "fieldname": "due_date",
+            "fieldtype": "Date",
+            "width": 110,
+        },
+        {
+            "label": "Order type",
+            "fieldname": "order_type",
+            "fieldtype": "Data",
+            "width": 120,
+        },
     ]
 
 
 def chunks(items, n=1000):
     items = list(items)
     for i in range(0, len(items), n):
-        yield items[i:i + n]
+        yield items[i : i + n]
 
 
 # "Make Receive Entry" dialog jis server function se bharta hai
@@ -108,7 +227,7 @@ MRE_METHOD = (
     "manufacturing_operation.get_make_receive_entry_rows"
 )
 MRE_CACHE_SECONDS = 60
-_mre_cache = {}        # mop -> (time, rows)   (har worker process ka apna, 60 sec)
+_mre_cache = {}  # mop -> (time, rows)   (har worker process ka apna, 60 sec)
 
 
 def _make_receive_rows(fn, mop):
@@ -147,30 +266,41 @@ def get_balances_from_dialog(mwo_mop):
 
     mwo_mop: {mwo name: uski current MOP}
     """
-    fn = frappe.get_attr(MRE_METHOD)        # nahi mila to exception -> caller fallback use karega
+    fn = frappe.get_attr(
+        MRE_METHOD
+    )  # nahi mila to exception -> caller fallback use karega
 
     # Function sirf unhi MWO par chalate hain jinki active Stock Reservation Entry hai
     # (baaki ke liye dialog "No active ... found" deta hai, yani 0).
     with_mop = [m for m, mop in mwo_mop.items() if mop]
     active = set()
     for part in chunks(with_mop):
-        active.update(frappe.db.sql(
-            """
+        active.update(
+            frappe.db.sql(
+                """
             SELECT DISTINCT manufacturing_work_order
             FROM `tabStock Reservation Entry`
             WHERE docstatus = 1
               AND status NOT IN %(inactive)s
               AND manufacturing_work_order IN %(m)s
             """,
-            {"m": tuple(part), "inactive": INACTIVE_SRE_STATUS},
-            pluck="manufacturing_work_order",
-        ))
+                {"m": tuple(part), "inactive": INACTIVE_SRE_STATUS},
+                pluck="manufacturing_work_order",
+            )
+        )
 
     raw = {}
     for mwo in active:
         raw[mwo] = _make_receive_rows(fn, mwo_mop[mwo])
 
-    item_codes = list({r.get("item_code") for rows in raw.values() for r in rows if r.get("item_code")})
+    item_codes = list(
+        {
+            r.get("item_code")
+            for rows in raw.values()
+            for r in rows
+            if r.get("item_code")
+        }
+    )
     groups = {}
     for part in chunks(item_codes):
         for name, group in frappe.db.sql(
@@ -217,7 +347,7 @@ def get_balances_from_reservations(mwo_names):
     name_set = set(names)
 
     # 1) Active Stock Reservation Entries -> weights
-    diamond_keys = {}      # mwo -> {(item_code, warehouse)}
+    diamond_keys = {}  # mwo -> {(item_code, warehouse)}
     for part in chunks(names):
         sres = frappe.db.sql(
             """
@@ -241,7 +371,9 @@ def get_balances_from_reservations(mwo_names):
             if round(qty, 3) <= 0:
                 continue
             g = (r.item_group or "").lower()
-            d = out.setdefault(r.mwo, {"gold_wt": 0.0, "diamond_wt": 0.0, "diamond_pcs": 0.0})
+            d = out.setdefault(
+                r.mwo, {"gold_wt": 0.0, "diamond_wt": 0.0, "diamond_pcs": 0.0}
+            )
             if g.startswith("metal") or g.startswith("finding"):
                 d["gold_wt"] += qty
             elif g.startswith("diamond"):
@@ -250,7 +382,7 @@ def get_balances_from_reservations(mwo_names):
 
     # 2) Diamond pcs: sirf un MWOs ke liye jinke active diamond reservations hain
     if diamond_keys:
-        net_pcs = {}       # (mwo, item, warehouse) -> net pcs
+        net_pcs = {}  # (mwo, item, warehouse) -> net pcs
         for part in chunks(list(diamond_keys.keys())):
             lines = frappe.db.sql(
                 """
@@ -277,7 +409,9 @@ def get_balances_from_reservations(mwo_names):
                 # Line par apna MWO ho to wahi malik, nahi to entry ke header ka MWO
                 owner = r.mwo
                 if r.line_mwo and r.line_mwo != r.mwo:
-                    parts = [x.strip() for x in re.split(r"[,;\n]+", r.line_mwo) if x.strip()]
+                    parts = [
+                        x.strip() for x in re.split(r"[,;\n]+", r.line_mwo) if x.strip()
+                    ]
                     if not parts or r.mwo in parts:
                         owner = r.mwo
                     elif len(parts) == 1:
@@ -296,7 +430,7 @@ def get_balances_from_reservations(mwo_names):
 
         for mwo, keys in diamond_keys.items():
             total = 0.0
-            for (item, wh) in keys:
+            for item, wh in keys:
                 total += max(net_pcs.get((mwo, item, wh), 0.0), 0.0)
             out[mwo]["diamond_pcs"] = total
     return out
@@ -310,7 +444,11 @@ def get_data(filters):
     emp_filter = set(as_list(filters["employee"])) if filters.get("employee") else None
     op_filter = set(as_list(filters["operation"])) if filters.get("operation") else None
     has_worker_filter = bool(emp_filter or op_filter)
-    finding_filter = set(as_list(filters["is_finding_mwo"])) if filters.get("is_finding_mwo") else set()
+    finding_filter = (
+        set(as_list(filters["is_finding_mwo"]))
+        if filters.get("is_finding_mwo")
+        else set()
+    )
 
     # ---- MWO level conditions ----
     conds = ["mwo.status NOT IN %(excluded_status)s"]
@@ -335,13 +473,15 @@ def get_data(filters):
         if from_date:
             issue_conds.append("COALESCE(ir.date_time, ir.creation) >= %(from_date)s")
         if to_date:
-            issue_conds.append("COALESCE(ir.date_time, ir.creation) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)")
+            issue_conds.append(
+                "COALESCE(ir.date_time, ir.creation) < DATE_ADD(%(to_date)s, INTERVAL 1 DAY)"
+            )
         issued_mwos = frappe.db.sql(
             f"""
             SELECT DISTINCT eiro.manufacturing_work_order
             FROM `tabEmployee IR Operation` eiro
             JOIN `tabEmployee IR` ir ON ir.name = eiro.parent
-            WHERE {' AND '.join(issue_conds)}
+            WHERE {" AND ".join(issue_conds)}
             """,
             values,
             pluck="manufacturing_work_order",
@@ -363,7 +503,9 @@ def get_data(filters):
         values["department"] = tuple(dept_filter)
     if filters.get("manufacturing_work_order"):
         conds.append("mwo.name IN %(manufacturing_work_order)s")
-        values["manufacturing_work_order"] = tuple(as_list(filters["manufacturing_work_order"]))
+        values["manufacturing_work_order"] = tuple(
+            as_list(filters["manufacturing_work_order"])
+        )
     if filters.get("order_type"):
         conds.append("mwo.order_type = %(order_type)s")
         values["order_type"] = filters["order_type"]
@@ -385,7 +527,6 @@ def get_data(filters):
             cmop.previous_mop               AS prev_mop,
             pmop.department                 AS prev_mop_dept,
             cmop.gross_wt                   AS cur_gross_wt,
-            pmop.gross_wt                   AS prev_gross_wt,
             mwo.posting_date                AS issue_date,
             mwo.tree_number                 AS tree_number,
             IF(mwo.is_finding_mwo = 1, 'Yes', 'No')
@@ -429,7 +570,9 @@ def get_data(filters):
         balances = get_balances_from_dialog(mwo_mop)
     except Exception:
         # Dialog wali function na mile / chale to reservation + stock entry wala tareeka
-        frappe.log_error(title="Everyday Work Report: Make Receive Entry function use nahi ho payi")
+        frappe.log_error(
+            title="Everyday Work Report: Make Receive Entry function use nahi ho payi"
+        )
         balances = get_balances_from_reservations(list(mwo_mop.keys()))
 
     # ---- Query 2: present MOP ke submitted Employee IR (Issue / Receive) ----
@@ -442,11 +585,11 @@ def get_data(filters):
         if r.prev_mop and r.prev_mop_dept == r.mwo_department:
             mop_set.add(r.prev_mop)
     cur_mops = list(mop_set)
-    last_issue = {}   # mop -> latest submitted Issue
-    last_recv = {}    # mop -> latest submitted Receive time
+    last_issue = {}  # mop -> latest submitted Issue
+    last_recv = {}  # mop -> latest submitted Receive time
 
     for i in range(0, len(cur_mops), 1000):
-        part = cur_mops[i:i + 1000]
+        part = cur_mops[i : i + 1000]
         ir_rows = frappe.db.sql(
             """
             SELECT
@@ -467,7 +610,7 @@ def get_data(filters):
         )
         for o in ir_rows:
             if o.ir_type == "Issue":
-                last_issue[o.mop] = o        # ASC order => last wins = latest
+                last_issue[o.mop] = o  # ASC order => last wins = latest
             elif o.ir_type == "Receive":
                 last_recv[o.mop] = o.ir_time
 
@@ -480,7 +623,6 @@ def get_data(filters):
         prev_mop = base.pop("prev_mop")
         prev_mop_dept = base.pop("prev_mop_dept")
         cur_gross_wt = base.pop("cur_gross_wt")
-        prev_gross_wt = base.pop("prev_gross_wt")
 
         row = dict(base)
         bal = balances.get(base.batch_no, {})
@@ -507,14 +649,15 @@ def get_data(filters):
 
         iss = last_issue.get(src_mop) if src_mop else None
 
-        # Gross Wt: usi MOP ka jiske Employee IR se status nikla hai (nahi to current MOP ka)
-        if src_mop and src_mop == prev_mop and src_mop != cur_mop:
-            row["gross_wt"] = prev_gross_wt
-        else:
-            row["gross_wt"] = cur_gross_wt
+        # Gross Wt: hamesha MWO ki current MOP ka.
+        # Received rows me current MOP wo nayi khali MOP hoti hai jo receive ke baad bani,
+        # yani receive ke baad (loss ke baad) wala weight.
+        row["gross_wt"] = cur_gross_wt
         if iss:
             row["current_process"] = iss.operation
-            row["issue_date"] = iss.ir_time.date() if hasattr(iss.ir_time, "date") else iss.ir_time
+            row["issue_date"] = (
+                iss.ir_time.date() if hasattr(iss.ir_time, "date") else iss.ir_time
+            )
             recv_time = last_recv.get(src_mop)
             if recv_time and recv_time >= iss.ir_time:
                 row["status"] = "Received"
@@ -558,25 +701,35 @@ def get_data(filters):
         return []
 
     # ---- Worker ka naam sirf WIP rows ke liye (single query) ----
-    emp_ids = list({r["worker_code"] for r in rows if r.get("status") == "WIP" and r.get("worker_code")})
+    emp_ids = list(
+        {
+            r["worker_code"]
+            for r in rows
+            if r.get("status") == "WIP" and r.get("worker_code")
+        }
+    )
     if emp_ids:
-        names = dict(frappe.get_all(
-            "Employee",
-            filters={"name": ["in", emp_ids]},
-            fields=["name", "employee_name"],
-            as_list=True,
-            limit_page_length=0,
-        ))
+        names = dict(
+            frappe.get_all(
+                "Employee",
+                filters={"name": ["in", emp_ids]},
+                fields=["name", "employee_name"],
+                as_list=True,
+                limit_page_length=0,
+            )
+        )
         for r in rows:
             if r.get("status") == "WIP" and r.get("worker_code"):
                 r["worker"] = names.get(r["worker_code"])
 
     # sort: department, status order, phir latest issue date pehle
     rows.sort(key=lambda r: str(r.get("issue_date") or ""), reverse=True)
-    rows.sort(key=lambda r: (
-        r.get("department") or "",
-        STATUS_ORDER.index(r["status"]),
-    ))
+    rows.sort(
+        key=lambda r: (
+            r.get("department") or "",
+            STATUS_ORDER.index(r["status"]),
+        )
+    )
 
     # Total row Frappe ka built-in frozen row dikhata hai (JS ke get_datatable_options me
     # PMO ka distinct count aur sums set hote hain), isliye yahan total row nahi jodte.
