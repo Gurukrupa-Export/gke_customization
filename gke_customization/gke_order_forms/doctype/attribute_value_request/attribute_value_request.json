@@ -1,0 +1,335 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "AVR-.YYYY.-.#####",
+ "creation": "2026-12-11 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "request_section",
+  "status",
+  "order",
+  "order_table",
+  "row_no",
+  "column_break_request",
+  "requested_by",
+  "requested_on",
+  "value_section",
+  "item_attribute",
+  "order_field",
+  "is_size",
+  "column_break_value",
+  "attribute_value",
+  "new_size",
+  "size_section",
+  "parent_attribute_value",
+  "batch_abbreviation",
+  "item_attribute_abbreviation",
+  "size",
+  "size_batch_abbreviation",
+  "column_break_size",
+  "metal_type",
+  "metal_touch",
+  "metal_colour",
+  "weight",
+  "diameter",
+  "sieve_size_range",
+  "remarks_section",
+  "remarks",
+  "decision_section",
+  "decided_by",
+  "decided_on",
+  "column_break_decision",
+  "rejection_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_section",
+   "fieldtype": "Section Break",
+   "label": "Request"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nApproved\nRejected",
+   "default": "Pending",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "order",
+   "fieldtype": "Link",
+   "label": "Order",
+   "options": "Order",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "order_table",
+   "fieldtype": "Select",
+   "label": "Material",
+   "options": "\nMetal Detail\nFinding Detail\nDiamond Detail\nGemstone Detail",
+   "read_only": 1,
+   "description": "The Order BOM table the request was raised from."
+  },
+  {
+   "fieldname": "row_no",
+   "fieldtype": "Int",
+   "label": "Row No",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_request",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "User",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "requested_on",
+   "fieldtype": "Datetime",
+   "label": "Requested On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "value_section",
+   "fieldtype": "Section Break",
+   "label": "Value"
+  },
+  {
+   "fieldname": "item_attribute",
+   "fieldtype": "Link",
+   "label": "Attribute",
+   "options": "Item Attribute",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The dropdown the value is missing from."
+  },
+  {
+   "fieldname": "order_field",
+   "fieldtype": "Data",
+   "label": "Order Field",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_size",
+   "fieldtype": "Check",
+   "label": "Is Size",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_value",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "attribute_value",
+   "fieldtype": "Link",
+   "label": "Existing Value",
+   "options": "Attribute Value",
+   "in_list_view": 1,
+   "description": "The value already in the system. Empty for a new value until it is approved."
+  },
+  {
+   "fieldname": "new_size",
+   "fieldtype": "Data",
+   "label": "New Value",
+   "depends_on": "eval:doc.is_size || doc.order_field=='diamond_sieve_size' || doc.new_size",
+   "description": "Only for a value that does not exist yet: a size or sieve size, e.g. 6.30*4.30 MM or +11-11.5, or a new Stone Shape, Diamond Quality, Diamond Grade, Sub Setting Type, Cut or Cab or Gemstone Quality."
+  },
+  {
+   "fieldname": "size_section",
+   "fieldtype": "Section Break",
+   "label": "Details"
+  },
+  {
+   "fieldname": "parent_attribute_value",
+   "fieldtype": "Link",
+   "label": "Parent (Shape / Sub-Category / Category)",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "description": "For a size: the Stone Shape or Finding Sub-Category whose size list it is added to. For a new Finding Sub-Category: its Finding Category.",
+   "depends_on": "eval:doc.parent_attribute_value"
+  },
+  {
+   "fieldname": "batch_abbreviation",
+   "fieldtype": "Data",
+   "label": "Batch Abbreviation",
+   "description": "Used in batch names. Needed for a new size, and for a new Stone Shape, Gemstone Type or Finding Sub-Category."
+  },
+  {
+   "fieldname": "item_attribute_abbreviation",
+   "fieldtype": "Data",
+   "label": "Item Attribute Abbreviation"
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Data",
+   "label": "Size",
+   "depends_on": "eval:doc.size",
+   "description": "Optional first size asked for with a new Stone Shape or Finding Sub-Category. Approving creates it (or uses the existing size) and adds it to the new value's size list."
+  },
+  {
+   "fieldname": "size_batch_abbreviation",
+   "fieldtype": "Data",
+   "label": "Size Batch Abbreviation",
+   "depends_on": "eval:doc.size",
+   "description": "Used in batch names. Needed only when the size is new."
+  },
+  {
+   "fieldname": "column_break_size",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "metal_type",
+   "fieldtype": "Link",
+   "label": "Metal Type",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
+   "description": "Finding size only. Taken from the Order row."
+  },
+  {
+   "fieldname": "metal_touch",
+   "fieldtype": "Link",
+   "label": "Metal Touch",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
+   "description": "Finding size only. Taken from the Order row."
+  },
+  {
+   "fieldname": "metal_colour",
+   "fieldtype": "Link",
+   "label": "Metal Colour",
+   "options": "Attribute Value",
+   "read_only": 1,
+   "depends_on": "eval:doc.order_field=='finding_size' || (doc.order_field=='finding_type' && doc.size)",
+   "description": "Finding size only. Taken from the Order row. The size and weight are added to the Finding Sub-Category for this metal."
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Float",
+   "label": "Weight",
+   "precision": "3",
+   "description": "Finding sizes: entered by the requester for the metal above; the approver can correct it. Diamond sizes: filled by the approver. Sieve size: the weight per piece in cts."
+  },
+  {
+   "fieldname": "diameter",
+   "fieldtype": "Float",
+   "label": "Diameter (mm)",
+   "precision": "3",
+   "depends_on": "eval:doc.order_field=='diamond_sieve_size'",
+   "description": "New sieve size only. A Round size with this mm number fills this sieve size on the Order."
+  },
+  {
+   "fieldname": "sieve_size_range",
+   "fieldtype": "Link",
+   "options": "Attribute Value",
+   "label": "Sieve Size Range",
+   "depends_on": "eval:doc.order_field=='diamond_sieve_size'",
+   "description": "New sieve size only, e.g. +8-11."
+  },
+  {
+   "fieldname": "remarks_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Decision",
+   "depends_on": "eval:doc.status!='Pending'"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_decision",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Rejection Reason",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-18 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "GKE Order Forms",
+ "name": "Attribute Value Request",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Attribute Value Approver",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "if_owner": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "All"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "item_attribute,attribute_value,new_size",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

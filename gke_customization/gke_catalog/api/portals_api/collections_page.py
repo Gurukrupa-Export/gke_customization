@@ -71,7 +71,7 @@ def get_catalogue_collection_details(customers, collection=None, username=None):
                 image_map = {i["name"]: i for i in images}
                 
                 bom_fields = [
-                    "gross_weight", "metal_and_finding_weight", "total_diamond_weight_in_gms",
+                    "gross_weight", "metal_and_finding_weight", "diamond_weight",
                     "total_diamond_pcs", "diamond_quality", "metal_touch", "metal_colour", "setting_type", 
                     "metal_type", "total_gemstone_pcs", "gemstone_weight",
                 ]
@@ -220,7 +220,7 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
         where_clause = where_clause + f" AND item.item_subcategory = '{selectedSubcategory}' "
     
     if itemCode:
-        where_clause = where_clause + f" AND item.item_code = '{itemCode}' " 
+        where_clause = where_clause + f" AND item.item_code = {frappe.db.escape(itemCode, percent=False)} " 
 
     db_data = frappe.db.sql(
         f""" SELECT
@@ -246,13 +246,13 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
                 item.setting_type,
                 FORMAT(bom.gross_weight,3) AS gross_metal_weight,
                 FORMAT(bom.metal_and_finding_weight, 3) AS net_metal_finding_weight,
-                FORMAT(bom.total_diamond_weight_in_gms,3) AS total_diamond_weight_in_gms,
+                FORMAT(bom.diamond_weight,3) AS total_diamond_weight_in_gms,
                 FORMAT(bom.other_weight,3) AS other_weight,
                 FORMAT(bom.finding_weight_,3) AS finding_weight_,
                 bom.metal_touch as bom_touch,
                 bom.metal_colour,
                 bom.metal_purity,
-                FORMAT(bom.total_gemstone_weight_in_gms,3) AS total_gemstone_weight_in_gms,
+                FORMAT(bom.gemstone_weight,3) AS total_gemstone_weight_in_gms,
                 bom.total_diamond_pcs,
                 bom.total_gemstone_pcs,
                 FORMAT(bom.gemstone_weight,3) AS gemstone_weight,
@@ -340,8 +340,8 @@ def get_catalogue_collection_item_data(selectedSubcategory, itemCode):
                 {where_clause}
             # GROUP BY
             #     item.name, item.creation, item.item_code, item.item_category, item.image, item.item_subcategory, bom.tag_no,
-            #     bom.gross_weight, bom.metal_and_finding_weight, bom.total_diamond_weight_in_gms, bom.other_weight,
-            #     bom.finding_weight_, bom.total_gemstone_weight_in_gms, item.item_name,item.variant_of
+            #     bom.gross_weight, bom.metal_and_finding_weight, bom.diamond_weight, bom.other_weight,
+            #     bom.finding_weight_, bom.gemstone_weight, item.item_name,item.variant_of
             GROUP BY
                 item.item_code, item.variant_of
             ORDER BY

@@ -1,6 +1,8 @@
 import frappe
 import json
 from frappe import _
+from frappe.model.workflow import apply_workflow
+from frappe.model.document import Document
 
 @frappe.whitelist()
 def get_department_wise_items(user_id=None, item_group=None):
@@ -72,7 +74,7 @@ def get_department_wise_items(user_id=None, item_group=None):
 
 
 @frappe.whitelist()
-def create_consumable_material_req(items, user):
+def create_consumable_material_req(items, user, purpose=None, emp_department=None):
     if isinstance(items, str):
         items = json.loads(items)
     
@@ -84,35 +86,36 @@ def create_consumable_material_req(items, user):
         frappe.throw(_("Required By date is missing."))
 
     employee_detail = frappe.db.get_value("Employee", {'user_id': user}, ['company','name','branch','department'], as_dict=True)
-    if not employee_detail:
+    company = ''
+    department = ''
+    if user == "it_srt@gkexport.com":
+        department = "Computer Hardware & Networking - KGJPL"
+        company = "KG GK Jewellers Private Limited"
+    elif employee_detail:
+        department = employee_detail.department
+        company = employee_detail.company
+    else:
         frappe.throw(_("User Id is not linked to Employee."))
     
     target_emp_warehouse = frappe.db.get_value("Warehouse",
-                    {'department': employee_detail.department,'company':employee_detail.company,'warehouse_type':'Consumables'}, 
+                    {'department': department,'company':company,'warehouse_type':'Consumables'}, 
                     ['name'])
     
     # frappe.throw(f"{target_emp_warehouse} , {user}")
     if not target_emp_warehouse:
         frappe.throw(_("Employee's Department is not linked to the Warehouse."))
 
-    source_warehouse = frappe.db.get_value("Consumable Master", {'department': employee_detail.department}, ['warehouse'])
-    # source_warehouse = frappe.db.get_value("Warehouse",
-    #         {   
-    #             'name': consumable_warehouse,
-    #             'custom_branch': employee_detail.branch,
-    #             'company': employee_detail.company,
-    #             'warehouse_type': 'Consumables',
-    #             'parent_warehouse': ['like', 'Stores%']
-    #         }, 
-    #         ['name']) 
+    source_warehouse = frappe.db.get_value("Consumable Master", {'department': department}, ['warehouse'])
     
     if not source_warehouse:
         frappe.throw(_("Check Store Warehouse once in Warehouse."))
 
+
     material_req = frappe.new_doc('Material Request')
-    material_req.material_request_type = 'Material Transfer'
+    material_req.material_request_type = purpose if purpose else "Material Transfer"
+    material_req.custom_department = emp_department if emp_department else None
     material_req.schedule_date = required_by
-    material_req.company = employee_detail.company
+    material_req.company = company
     material_req.set_warehouse = target_emp_warehouse
     material_req.set_from_warehouse = source_warehouse
 
@@ -127,10 +130,19 @@ def create_consumable_material_req(items, user):
             'warehouse': target_emp_warehouse
         })
 
-    material_req.insert()
-    material_req.submit()
+    # frappe.throw(f"{items} {material_req}")
 
-    frappe.db.set_value("Material Request", material_req.name, 'workflow_state', 'Submitted')
+    material_req.insert()
+    # material_req.submit()
+    # frappe.db.set_value("Material Request", material_req.name, 'workflow_state', 'Submitted')
+    if department.startswith("Computer Hardware & Networking"):
+        # goes for approval, so no submit here
+        if material_req.workflow_state == 'Draft':
+            apply_workflow(material_req, "Send For Approval")
+    else:
+        material_req.submit()
+        frappe.db.set_value("Material Request", material_req.name, 'workflow_state', 'Submitted')
+
     
     return material_req.name
  
