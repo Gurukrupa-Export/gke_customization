@@ -21,6 +21,18 @@ from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift
 MANAGER_ROLES = ("GK MFG Department HOD", "Manufacturer HOD")
 HR_ROLES = ("GK HR Hod", "HR Manager", "GK HR")
 WORK_LOCATION_BY_REASON = {"Work From Home": "WFH", "On Duty": "OD"}
+OFFICE_ATTENDANCE_STATUSES = ("Present", "Half Day", "Work From Home")
+# Search never overwrites these, since HR enters them or OT creation links them.
+FIELDS_KEPT_ON_SEARCH = (
+    "from_time",
+    "to_time",
+    "allow",
+    "allowed_ot",
+    "remarks",
+    "in_checkin",
+    "out_checkin",
+    "ot_log",
+)
 
 
 def user_has_any_role(roles):
@@ -30,6 +42,18 @@ def user_has_any_role(roles):
 
 def is_ot_row_allowed(row):
     return bool(row.allow) and get_timedelta(row.allowed_ot) > datetime.timedelta(0)
+
+
+def is_remote_ot_row_without_attendance(row):
+    """OD/WFH rows whose employee had no Attendance on the OT date. They only get checkins, so the whole
+    OT time is their working time."""
+    return row.work_location in ("OD", "WFH") and not row.attendance
+
+
+def is_ot_log_created_on_attendance_submit(row):
+    """Working day OD/WFH rows without Attendance only get checkins. Their OT Log is created by the
+    auto OT Log hook once Attendance is processed from those checkins."""
+    return not row.weekly_off and is_remote_ot_row_without_attendance(row)
 
 
 def get_current_shift_by_employee_date(employee_dates):
@@ -52,7 +76,6 @@ def get_current_shift_by_employee_date(employee_dates):
 
 class OTRequest(Document):
     def autoname(self):
-        # Get company abbreviation
         company_abbr = frappe.db.get_value("Company", self.company, "abbr")
         if company_abbr:
             if self.branch:
@@ -65,63 +88,35 @@ class OTRequest(Document):
 
     def validate(self):
         for child in self.order_request:
-            # Validate OT Hours
             if child.ot_hours:
-                try:
-                    ot_value = child.ot_hours
-
-                    # Convert string to time
-                    if isinstance(ot_value, str):
-                        try:
-                            ot_time = datetime.datetime.strptime(
-                                ot_value, "%H:%M:%S"
-                            ).time()
-                        except ValueError:
-                            frappe.throw(
-                                _(
-                                    "Row {0}: Invalid OT Hours format '{1}'. Please use HH:MM:SS format."
-                                ).format(child.idx, ot_value)
-                            )
-
-                    # If timedelta
-                    elif isinstance(ot_value, datetime.timedelta):
-                        total_hours = ot_value.total_seconds() / 3600
-                        ot_time = None
-
-                    # If time object
-                    elif isinstance(ot_value, datetime.time):
-                        ot_time = ot_value
-
-                    else:
-                        frappe.throw(
-                            _("Row {0}: Unsupported OT Hours type.").format(child.idx)
-                        )
-
-                    # Convert time → total hours
-                    if isinstance(ot_value, datetime.timedelta):
-                        pass  # already calculated
-                    else:
-                        total_hours = (
-                            ot_time.hour
-                            + (ot_time.minute / 60)
-                            + (ot_time.second / 3600)
-                        )
-
-                    # Eligibility rule (1 hour or more)
-                    child.food_eligibility = (
-                        "Eligible" if total_hours >= 1 else "Not Eligible"
-                    )
-
-                except Exception as e:
-                    frappe.throw(
-                        _("Row {0}: Error processing OT Hours. {1}").format(
-                            child.idx, str(e)
-                        )
-                    )
+                total_hours = self.get_ot_hours_in_hours(child)
+                child.food_eligibility = (
+                    "Eligible" if total_hours >= 1 else "Not Eligible"
+                )
 
         self.set_max_ot_hrs()
         if self.ot_details:
             self.validate_ot_attendance_details()
+
+    def get_ot_hours_in_hours(self, child):
+        ot_value = child.ot_hours
+        if isinstance(ot_value, datetime.timedelta):
+            return ot_value.total_seconds() / 3600
+
+        if isinstance(ot_value, str):
+            try:
+                ot_value = datetime.datetime.strptime(ot_value, "%H:%M:%S").time()
+            except ValueError:
+                frappe.throw(
+                    _(
+                        "Row {0}: Invalid OT Hours format '{1}'. Please use HH:MM:SS format."
+                    ).format(child.idx, ot_value)
+                )
+
+        if not isinstance(ot_value, datetime.time):
+            frappe.throw(_("Row {0}: Unsupported OT Hours type.").format(child.idx))
+
+        return ot_value.hour + ot_value.minute / 60 + ot_value.second / 3600
 
     def set_max_ot_hrs(self):
         if self.order_request:
@@ -224,7 +219,8 @@ class OTRequest(Document):
         if not requested_ot_hours:
             frappe.throw(_("Please add employees in Order Request."))
 
-        self.ot_details = []
+        self.remove_ot_rows_not_in_order_request(requested_ot_hours)
+
         remote_attendance_requests = self.get_remote_attendance_requests(
             list(requested_ot_hours)
         )
@@ -242,6 +238,7 @@ class OTRequest(Document):
             )
         if self.work_location in ("OD/WFH", "Both"):
             self.add_remote_ot_rows(requested_ot_hours, remote_attendance_requests)
+            self.link_remote_ot_checkins_from_other_requests(list(requested_ot_hours))
 
         self.flags.from_ot_search = True
         self.save()
@@ -267,7 +264,54 @@ class OTRequest(Document):
                 indicator="orange",
             )
 
+    def remove_ot_rows_not_in_order_request(self, requested_employees):
+        """Remove the OT Details rows of employees taken out of Order Request, along with their OT Logs.
+        Their checkins are removed on save by reverse_checkins_for_changed_ot_rows."""
+        rows_to_keep = []
+        rows_to_remove = []
+        for row in self.ot_details:
+            if row.employee and row.employee not in requested_employees:
+                rows_to_remove.append(row)
+            else:
+                rows_to_keep.append(row)
+
+        if not rows_to_remove:
+            return
+
+        frappe.flags.in_ot_auto_sync = True
+        try:
+            self.remove_disallowed_ot_logs(
+                [row for row in rows_to_remove if row.ot_log]
+            )
+        finally:
+            frappe.flags.in_ot_auto_sync = False
+
+        self.ot_details = rows_to_keep
+        for idx, row in enumerate(self.ot_details, start=1):
+            row.idx = idx
+
+    def get_ot_rows_by_employee_and_date(self):
+        rows_by_key = {}
+        for row in self.ot_details:
+            if row.employee and row.attendance_date:
+                rows_by_key.setdefault(
+                    (row.employee, getdate(row.attendance_date)), row
+                )
+        return rows_by_key
+
+    def fill_missing_ot_row_values(self, row, values):
+        """Set only the fields that are still empty on an existing row, so Search keeps what HR entered
+        and the checkins and OT Logs already linked to the row."""
+        for fieldname, value in values.items():
+            if fieldname in FIELDS_KEPT_ON_SEARCH or value in (None, ""):
+                continue
+            if not row.get(fieldname):
+                row.set(fieldname, value)
+
     def add_office_ot_rows(self, requested_ot_hours):
+        """Add the office OT rows of the requested employees. Rows already in OT Details for the same
+        employee and date are kept and only their missing values are filled."""
+        existing_rows = self.get_ot_rows_by_employee_and_date()
         entry = frappe.new_doc("OT Allowance Entry")
         entry.company = self.company
         entry.from_date = self.date
@@ -290,7 +334,14 @@ class OTRequest(Document):
                             "ot_request_hrs": ot_request_hrs,
                         }
                     )
-                    self.append("ot_details", row_data)
+
+                    existing_row = existing_rows.get(
+                        (row_data.employee, getdate(row_data.attendance_date))
+                    )
+                    if existing_row:
+                        self.fill_missing_ot_row_values(existing_row, row_data)
+                    else:
+                        self.append("ot_details", row_data)
         finally:
             frappe.flags.in_ot_auto_sync = False
 
@@ -309,48 +360,76 @@ class OTRequest(Document):
         )
 
     def add_remote_ot_rows(self, requested_ot_hours, attendance_requests):
-        """Add OD/WFH rows for the requested employees not yet in OT Details. Employees without a Work From
-        Home or On Duty Attendance Request get a row with blank timing so HR can enter the OT time."""
-        employees_with_ot_rows = {row.employee for row in self.ot_details}
-        pending_employees = [
-            employee
-            for employee in requested_ot_hours
-            if employee not in employees_with_ot_rows
-        ]
-        if not pending_employees:
-            return
+        """Add one OD/WFH row for each requested employee not yet in OT Details. The timing and OT hours
+        are left blank so HR can enter the OT time. Work Location comes from the Work From Home or On Duty
+        Attendance Request when one exists, otherwise HR selects it. Employees without such a request who
+        already worked in the office on the OT date are skipped. Rows already in OT Details only get their
+        missing Attendance, Shift and Work Location filled."""
+        employees = list(requested_ot_hours)
+        employee_details = self.get_ot_eligible_employee_details(employees)
 
-        employee_details = self.get_ot_eligible_employee_details(pending_employees)
-
-        requests_by_employee = {}
+        request_by_employee = {}
         for request in attendance_requests:
-            requests_by_employee.setdefault(request.employee, []).append(request)
+            request_by_employee.setdefault(request.employee, request)
 
-        remote_rows = []
-        for employee in pending_employees:
+        attendance_by_employee = {
+            attendance.employee: attendance
+            for attendance in frappe.get_all(
+                "Attendance",
+                filters={
+                    "employee": ["in", employees],
+                    "attendance_date": self.date,
+                    "docstatus": 1,
+                },
+                fields=["name", "employee", "shift", "status"],
+            )
+        }
+
+        existing_rows = self.get_ot_rows_by_employee_and_date()
+        ot_date = getdate(self.date)
+        for employee in employees:
             employee_detail = employee_details.get(employee)
             if not employee_detail:
                 continue
 
-            ot_request_hrs = requested_ot_hours.get(employee)
-            employee_requests = requests_by_employee.get(employee)
-            if not employee_requests:
-                remote_rows.append(
-                    self.append_remote_ot_row(employee_detail, ot_request_hrs)
+            request = request_by_employee.get(employee)
+            attendance = attendance_by_employee.get(employee)
+            work_location = WORK_LOCATION_BY_REASON[request.reason] if request else None
+
+            existing_row = existing_rows.get((employee, ot_date))
+            if existing_row:
+                if attendance and not existing_row.attendance:
+                    existing_row.attendance = attendance.name
+                    if attendance.shift:
+                        existing_row.shift = attendance.shift
+
+                self.fill_missing_ot_row_values(
+                    existing_row,
+                    {
+                        "shift": request.shift if request else None,
+                        "work_location": work_location,
+                        "ot_request_hrs": requested_ot_hours.get(employee),
+                    },
                 )
                 continue
 
-            for request in employee_requests:
-                remote_rows.append(
-                    self.append_remote_ot_row(
-                        employee_detail,
-                        ot_request_hrs,
-                        shift=request.shift,
-                        work_location=WORK_LOCATION_BY_REASON[request.reason],
-                    )
-                )
+            if (
+                not request
+                and attendance
+                and attendance.status in OFFICE_ATTENDANCE_STATUSES
+            ):
+                continue
 
-        self.refresh_ot_rows_from_attendance(remote_rows)
+            row = self.append_remote_ot_row(
+                employee_detail,
+                requested_ot_hours.get(employee),
+                shift=request.shift if request else None,
+                work_location=work_location,
+            )
+            if attendance:
+                row.attendance = attendance.name
+                if attendance.shift:
+                    row.shift = attendance.shift
 
     def get_ot_eligible_employee_details(self, employees):
         return {
@@ -373,6 +452,77 @@ class OTRequest(Document):
                 ],
             )
         }
+
+    def link_remote_ot_checkins_from_other_requests(self, employees):
+        """Link the checkins that another submitted OT Request created for OD/WFH rows without
+        Attendance on the same date, so this request reuses them instead of creating new ones."""
+        source_rows = frappe.get_all(
+            "OT Details",
+            filters=[
+                ["parenttype", "=", self.doctype],
+                ["parent", "!=", self.name or ""],
+                ["docstatus", "=", 1],
+                ["employee", "in", employees],
+                ["attendance_date", "=", self.date],
+                ["work_location", "in", ("OD", "WFH")],
+                ["attendance", "is", "not set"],
+                ["in_checkin", "is", "set"],
+                ["out_checkin", "is", "set"],
+            ],
+            fields=[
+                "employee",
+                "work_location",
+                "weekly_off",
+                "from_time",
+                "to_time",
+                "first_in",
+                "last_out",
+                "allow",
+                "allowed_ot",
+                "in_checkin",
+                "out_checkin",
+            ],
+            order_by="modified desc",
+        )
+        if not source_rows:
+            return
+
+        rows_by_key = self.get_ot_rows_by_employee_and_date()
+        linked_checkins = {
+            checkin
+            for row in self.ot_details
+            for checkin in (row.in_checkin, row.out_checkin)
+            if checkin
+        }
+
+        for source_row in source_rows:
+            if (
+                source_row.in_checkin in linked_checkins
+                or source_row.out_checkin in linked_checkins
+            ):
+                continue
+
+            row = rows_by_key.get((source_row.employee, getdate(self.date)))
+            if not row:
+                continue
+            if row.from_time or row.to_time or row.in_checkin or row.out_checkin:
+                continue
+
+            row.update(
+                {
+                    "work_location": row.work_location or source_row.work_location,
+                    "weekly_off": source_row.weekly_off,
+                    "from_time": source_row.from_time,
+                    "to_time": source_row.to_time,
+                    "first_in": source_row.first_in,
+                    "last_out": source_row.last_out,
+                    "allow": source_row.allow,
+                    "allowed_ot": source_row.allowed_ot,
+                    "in_checkin": source_row.in_checkin,
+                    "out_checkin": source_row.out_checkin,
+                }
+            )
+            linked_checkins.update((source_row.in_checkin, source_row.out_checkin))
 
     def append_remote_ot_row(
         self, employee, ot_request_hrs, shift=None, work_location=None
@@ -407,7 +557,155 @@ class OTRequest(Document):
                         ).format(row.idx)
                     )
 
+        self.set_holiday_ot_for_ot_rows()
         self.validate_ot_time_window(self.ot_details)
+
+    def set_holiday_ot_for_ot_rows(self):
+        """Mark OT Details rows that fall on a holiday as Weekly Off and set their Allowed OT as a full or
+        half day of the shift, based on the Shift Type working hours thresholds."""
+        rows = [row for row in self.ot_details if row.employee]
+        if not rows:
+            return
+
+        holiday_details = self.get_holiday_details_for_ot_rows(rows)
+        holiday_dates = holiday_details["holiday_dates"]
+        default_shift_by_employee = holiday_details["default_shift_by_employee"]
+        shift_type_by_name = holiday_details["shift_type_by_name"]
+
+        errors = []
+        for row in rows:
+            is_holiday = (
+                row.employee,
+                self.get_ot_row_attendance_date(row),
+            ) in holiday_dates
+            row.weekly_off = 1 if is_holiday else 0
+            if not is_holiday or not (row.from_time and row.to_time):
+                continue
+
+            from_time = get_datetime(row.from_time)
+            to_time = get_datetime(row.to_time)
+            if to_time <= from_time:
+                continue
+
+            shift_name = row.shift or default_shift_by_employee.get(row.employee)
+            shift_type = shift_type_by_name.get(shift_name)
+            if not shift_type:
+                errors.append(
+                    _(
+                        "Row {0}: No Shift Type found for Employee {1} to calculate Holiday OT."
+                    ).format(row.idx, row.employee)
+                )
+                continue
+
+            error = self.set_holiday_allowed_ot(row, shift_type, from_time, to_time)
+            if error:
+                errors.append(error)
+
+        if errors:
+            frappe.throw("<br>".join(errors), title=_("Invalid Holiday OT"))
+
+    def set_holiday_allowed_ot(self, row, shift_type, from_time, to_time):
+        shift_duration = get_timedelta(shift_type.end_time) - get_timedelta(
+            shift_type.start_time
+        )
+        if shift_duration <= datetime.timedelta(0):
+            shift_duration += datetime.timedelta(days=1)
+
+        shift_hours = shift_duration.total_seconds() / 3600
+        ot_hours = time_diff_in_hours(to_time, from_time)
+        # Same meaning as attendance marking: below the half day threshold is a half day,
+        # below the absent threshold is absent, so each threshold is the minimum for the level above.
+        full_day_threshold = (
+            flt(shift_type.working_hours_threshold_for_half_day) or shift_hours
+        )
+        half_day_threshold = flt(shift_type.working_hours_threshold_for_absent)
+
+        if ot_hours >= full_day_threshold:
+            row.allowed_ot = str(shift_duration)
+            row.remarks = _("Holiday OT: Full Day")
+            return
+
+        if ot_hours >= half_day_threshold:
+            half_day_seconds = int(shift_duration.total_seconds() // 2)
+            row.allowed_ot = str(datetime.timedelta(seconds=half_day_seconds))
+            row.remarks = _("Holiday OT: Half Day")
+            return
+
+        return _(
+            "Row {0}: Holiday OT time of {1} hours is below the absent threshold of {2} hours for Shift Type {3}."
+        ).format(row.idx, flt(ot_hours, 2), flt(half_day_threshold, 2), shift_type.name)
+
+    def get_holiday_details_for_ot_rows(self, rows):
+        """Return the (employee, date) pairs of the given rows that fall on a holiday, along with the
+        default shift of each employee and the Shift Type details needed for Holiday OT. The holiday list
+        is taken from the Employee, or from the employee's default Shift Type when not set."""
+        employees = list({row.employee for row in rows})
+        employee_details = frappe.get_all(
+            "Employee",
+            filters=[["name", "in", employees]],
+            fields=["name", "holiday_list", "default_shift"],
+        )
+        default_shift_by_employee = {
+            employee.name: employee.default_shift for employee in employee_details
+        }
+
+        shift_names = {row.shift for row in rows if row.shift}
+        shift_names.update(
+            shift for shift in default_shift_by_employee.values() if shift
+        )
+        shift_type_by_name = {}
+        if shift_names:
+            shift_type_by_name = {
+                shift_type.name: shift_type
+                for shift_type in frappe.get_all(
+                    "Shift Type",
+                    filters=[["name", "in", list(shift_names)]],
+                    fields=[
+                        "name",
+                        "holiday_list",
+                        "start_time",
+                        "end_time",
+                        "working_hours_threshold_for_half_day",
+                        "working_hours_threshold_for_absent",
+                    ],
+                )
+            }
+
+        holiday_list_by_employee = {}
+        for employee in employee_details:
+            default_shift = shift_type_by_name.get(employee.default_shift)
+            holiday_list = employee.holiday_list or (
+                default_shift.holiday_list if default_shift else None
+            )
+            if holiday_list:
+                holiday_list_by_employee[employee.name] = holiday_list
+
+        holiday_dates = set()
+        if holiday_list_by_employee:
+            dates = list({self.get_ot_row_attendance_date(row) for row in rows})
+            holidays = frappe.get_all(
+                "Holiday",
+                filters=[
+                    ["parent", "in", list(set(holiday_list_by_employee.values()))],
+                    ["parenttype", "=", "Holiday List"],
+                    ["holiday_date", "in", dates],
+                ],
+                fields=["parent", "holiday_date"],
+            )
+            holiday_dates_by_list = {
+                (holiday.parent, getdate(holiday.holiday_date)) for holiday in holidays
+            }
+            for row in rows:
+                attendance_date = self.get_ot_row_attendance_date(row)
+                holiday_list = holiday_list_by_employee.get(row.employee)
+                if (holiday_list, attendance_date) in holiday_dates_by_list:
+                    holiday_dates.add((row.employee, attendance_date))
+
+        return {
+            "holiday_dates": holiday_dates,
+            "default_shift_by_employee": default_shift_by_employee,
+            "shift_type_by_name": shift_type_by_name,
+        }
 
     def validate_ot_time_window(self, rows):
         """Validate the From Time and To Time of the given OT Details rows and throw all errors together."""
@@ -492,7 +790,18 @@ class OTRequest(Document):
         from_time = get_datetime(row.from_time)
         to_time = get_datetime(row.to_time)
 
-        if shift and to_time > shift.start_datetime and from_time < shift.end_datetime:
+        ot_duration = to_time - from_time
+        if not row.weekly_off and is_remote_ot_row_without_attendance(row):
+            if get_timedelta(row.allowed_ot) > ot_duration:
+                return _(
+                    "Row {0}: Allowed OT cannot be greater than the OT time entered ({1})"
+                ).format(row.idx, str(ot_duration))
+            return
+
+        is_shift_overlap = (
+            shift and to_time > shift.start_datetime and from_time < shift.end_datetime
+        )
+        if is_shift_overlap and not row.weekly_off:
             return _(
                 "Row {0}: OT time must be before the shift starts ({1}) or after it ends ({2})"
             ).format(
@@ -520,7 +829,10 @@ class OTRequest(Document):
                 frappe.format(to_time, "Datetime"),
             )
 
-        ot_duration = to_time - from_time
+        # Holiday OT is a full or half day of the shift, so Allowed OT is not limited by the OT time.
+        if row.weekly_off:
+            return
+
         if row.in_checkin or row.out_checkin:
             # The window is already added to the Attendance, so Attn OT Hrs includes it along with punch OT.
             if get_timedelta(row.allowed_ot) > max(
@@ -529,10 +841,48 @@ class OTRequest(Document):
                 return _(
                     "Row {0}: Allowed OT cannot be greater than Attendance OT Hours."
                 ).format(row.idx)
-        elif get_timedelta(row.allowed_ot) > ot_duration:
+            return
+
+        eligible_ot_end = self.get_eligible_ot_end_datetime(row, shift)
+        if (
+            eligible_ot_end
+            and to_time > shift.end_datetime
+            and from_time < eligible_ot_end
+        ):
             return _(
-                "Row {0}: Allowed OT cannot be greater than the OT time entered ({1})"
-            ).format(row.idx, str(ot_duration))
+                "Row {0}: OT time must not overlap the existing eligible OT from {1} to {2}"
+            ).format(
+                row.idx,
+                frappe.format(shift.end_datetime, "Datetime"),
+                frappe.format(eligible_ot_end, "Datetime"),
+            )
+
+        max_allowed_ot = ot_duration
+        if row.allow:
+            max_allowed_ot += get_timedelta(row.attn_ot_hrs) or datetime.timedelta(0)
+
+        if get_timedelta(row.allowed_ot) > max_allowed_ot:
+            return _(
+                "Row {0}: Allowed OT cannot be greater than the OT time entered plus Attendance OT Hours ({1})"
+            ).format(row.idx, str(max_allowed_ot))
+
+    def get_eligible_ot_end_datetime(self, row, shift):
+        """Return the Last Out datetime of the punch OT after the shift, or None when the row has no
+        eligible OT."""
+        if not (shift and row.last_out and get_timedelta(row.attn_ot_hrs)):
+            return None
+
+        last_out = datetime.datetime.combine(
+            getdate(shift.end_datetime), get_time(row.last_out)
+        )
+        if last_out < shift.end_datetime:
+            last_out += datetime.timedelta(days=1)
+
+        # A Last Out more than 12 hours after the shift end means the employee left before the shift ended.
+        if last_out - shift.end_datetime > datetime.timedelta(hours=12):
+            return None
+
+        return last_out
 
     def get_checkin_times_inside_ot_rows(self, rows):
         """Return the checkin times of each employee between the earliest From Time and the latest To Time
@@ -646,7 +996,12 @@ class OTRequest(Document):
             frappe.throw(_("Only HR can add employees after approval."))
 
     def create_checkins_from_ot_details(self):
-        """Create IN/OUT checkins from the OT Details From/To Time and update the employee's Attendance."""
+        """Create IN/OUT checkins from the OT Details From/To Time.
+
+        Working day rows also update the employee's Attendance. OD/WFH rows of employees without
+        Attendance, and weekly off and holiday rows, only get checkins, since their OT is paid through
+        the OT Log without Attendance.
+        """
         self.flags.absent_ot_row_indexes = set()
         rows = [
             row
@@ -660,71 +1015,52 @@ class OTRequest(Document):
             return
 
         self.validate_ot_time_window(rows)
-        attendance_by_employee_date = self.get_attendance_for_ot_rows(rows)
-        rows = self.skip_absent_ot_rows(rows, attendance_by_employee_date)
-        if not rows:
+        holiday_rows = [row for row in rows if row.weekly_off]
+        working_day_rows = [row for row in rows if not row.weekly_off]
+
+        attendance_by_employee_date = {}
+        rows_without_attendance = []
+        if working_day_rows:
+            attendance_by_employee_date = self.get_attendance_for_ot_rows(
+                working_day_rows
+            )
+            rows_without_attendance = [
+                row
+                for row in working_day_rows
+                if (row.employee, getdate(row.attendance_date))
+                not in attendance_by_employee_date
+            ]
+            working_day_rows = self.skip_absent_ot_rows(
+                [row for row in working_day_rows if row not in rows_without_attendance],
+                attendance_by_employee_date,
+            )
+
+        if not (holiday_rows or working_day_rows or rows_without_attendance):
             return
 
-        existing_checkins = self.get_existing_checkins_for_ot_rows(rows)
+        existing_checkins = self.get_existing_checkins_for_ot_rows(
+            holiday_rows + working_day_rows + rows_without_attendance
+        )
 
         save_point = "ot_details_checkin"
         frappe.db.savepoint(save_point)
 
         try:
-            for row in rows:
-                attendance = attendance_by_employee_date[
-                    (row.employee, getdate(row.attendance_date))
-                ]
-                in_time = get_datetime(row.from_time).replace(microsecond=0)
-                out_time = get_datetime(row.to_time).replace(microsecond=0)
+            for row in holiday_rows:
+                self.create_checkins_only_for_ot_row(row, existing_checkins)
 
-                new_checkin_ids = []
-                checkin_names = {}
-                for log_type, checkin_time in (("IN", in_time), ("OUT", out_time)):
-                    key = (row.employee, checkin_time, log_type)
-                    checkin_name = existing_checkins.get(key)
-                    if not checkin_name:
-                        checkin_name = self._create_employee_checkin(
-                            row.employee, checkin_time, log_type
-                        )
-                        existing_checkins[key] = checkin_name
-                        new_checkin_ids.append(checkin_name)
-                    checkin_names[log_type] = checkin_name
-
-                if new_checkin_ids:
-                    # A reused punch means part of this window is already counted, so add hours only for a new pair.
-                    ot_duration_hours = (
-                        time_diff_in_hours(out_time, in_time)
-                        if len(new_checkin_ids) == 2
-                        else 0
-                    )
-                    self._update_existing_attendance(
-                        attendance,
-                        in_time,
-                        out_time,
-                        new_checkin_ids,
-                        ot_duration_hours,
-                    )
-
-                row.in_checkin = (
-                    checkin_names["IN"]
-                    if checkin_names["IN"] in new_checkin_ids
-                    else None
+            for row in working_day_rows:
+                self.create_checkins_for_working_day_ot_row(
+                    row, existing_checkins, attendance_by_employee_date
                 )
-                row.out_checkin = (
-                    checkin_names["OUT"]
-                    if checkin_names["OUT"] in new_checkin_ids
-                    else None
-                )
-                row.attendance = attendance.name
-                if attendance.in_time:
-                    row.first_in = get_datetime(attendance.in_time).strftime("%H:%M:%S")
-                if attendance.out_time:
-                    row.last_out = get_datetime(attendance.out_time).strftime(
-                        "%H:%M:%S"
-                    )
 
-            self.recalculate_ot_hours_for_ot_rows(rows, attendance_by_employee_date)
+            for row in rows_without_attendance:
+                self.create_checkins_only_for_ot_row(row, existing_checkins)
+
+            if working_day_rows:
+                self.recalculate_ot_hours_for_ot_rows(
+                    working_day_rows, attendance_by_employee_date
+                )
 
         except Exception:
             frappe.db.rollback(save_point=save_point)
@@ -735,6 +1071,71 @@ class OTRequest(Document):
                 reference_name=self.name,
             )
             raise
+
+    def get_or_create_ot_row_checkins(self, row, existing_checkins):
+        """Return the IN/OUT checkin names for the row's OT window and the names that were newly created."""
+        in_time = get_datetime(row.from_time).replace(microsecond=0)
+        out_time = get_datetime(row.to_time).replace(microsecond=0)
+
+        new_checkin_ids = []
+        checkin_names = {}
+        for log_type, checkin_time in (("IN", in_time), ("OUT", out_time)):
+            key = (row.employee, checkin_time, log_type)
+            checkin_name = existing_checkins.get(key)
+            if not checkin_name:
+                checkin_name = self._create_employee_checkin(
+                    row.employee, checkin_time, log_type
+                )
+                existing_checkins[key] = checkin_name
+                new_checkin_ids.append(checkin_name)
+            checkin_names[log_type] = checkin_name
+
+        row.in_checkin = (
+            checkin_names["IN"] if checkin_names["IN"] in new_checkin_ids else None
+        )
+        row.out_checkin = (
+            checkin_names["OUT"] if checkin_names["OUT"] in new_checkin_ids else None
+        )
+        return in_time, out_time, new_checkin_ids
+
+    def create_checkins_only_for_ot_row(self, row, existing_checkins):
+        in_time, out_time, _new_checkin_ids = self.get_or_create_ot_row_checkins(
+            row, existing_checkins
+        )
+        row.attendance = None
+        row.first_in = in_time.strftime("%H:%M:%S")
+        row.last_out = out_time.strftime("%H:%M:%S")
+
+    def create_checkins_for_working_day_ot_row(
+        self, row, existing_checkins, attendance_by_employee_date
+    ):
+        attendance = attendance_by_employee_date[
+            (row.employee, getdate(row.attendance_date))
+        ]
+        in_time, out_time, new_checkin_ids = self.get_or_create_ot_row_checkins(
+            row, existing_checkins
+        )
+
+        if new_checkin_ids:
+            # A reused punch means part of this window is already counted, so add hours only for a new pair.
+            ot_duration_hours = (
+                time_diff_in_hours(out_time, in_time)
+                if len(new_checkin_ids) == 2
+                else 0
+            )
+            self._update_existing_attendance(
+                attendance,
+                in_time,
+                out_time,
+                new_checkin_ids,
+                ot_duration_hours,
+            )
+
+        row.attendance = attendance.name
+        if attendance.in_time:
+            row.first_in = get_datetime(attendance.in_time).strftime("%H:%M:%S")
+        if attendance.out_time:
+            row.last_out = get_datetime(attendance.out_time).strftime("%H:%M:%S")
 
     def get_attendance_for_ot_rows(self, rows):
         employees = list({row.employee for row in rows})
@@ -770,6 +1171,7 @@ class OTRequest(Document):
             for row in rows
             if (row.employee, getdate(row.attendance_date))
             not in attendance_by_employee_date
+            and row.work_location not in ("OD", "WFH")
         ]
         if missing:
             frappe.throw("<br>".join(missing), title=_("Attendance Not Found"))
@@ -854,6 +1256,9 @@ class OTRequest(Document):
         personal_out_logs = self.get_personal_out_logs_for_ot_rows(rows)
 
         for row in rows:
+            if row.work_location in ("WFH", "OD"):
+                continue
+
             attendance_date = getdate(row.attendance_date)
             attendance = attendance_by_employee_date[(row.employee, attendance_date)]
             shift_type = shift_types.get(attendance.shift)
@@ -885,7 +1290,8 @@ class OTRequest(Document):
 
             ot_hours = str(datetime.timedelta(seconds=int(ot_seconds)))
             row.attn_ot_hrs = ot_hours
-            row.allowed_ot = ot_hours
+            if not (row.from_time or row.to_time):
+                row.allowed_ot = ot_hours
 
     def get_personal_out_logs_for_ot_rows(self, rows):
         personal_out_logs = {}
@@ -942,6 +1348,7 @@ class OTRequest(Document):
                     if not row.ot_log
                     and is_ot_row_allowed(row)
                     and row.idx not in absent_row_indexes
+                    and not is_ot_log_created_on_attendance_submit(row)
                 ]
             )
         finally:
@@ -1011,6 +1418,7 @@ class OTRequest(Document):
                     "allow",
                     "allowed_ot",
                     "remarks",
+                    "weekly_off",
                     "first_in",
                     "last_out",
                     "attendance",
@@ -1035,6 +1443,7 @@ class OTRequest(Document):
                     "allow": row.allow,
                     "allowed_ot": row.allowed_ot,
                     "remarks": row.remarks,
+                    "weekly_off": row.weekly_off,
                     "first_in": row.first_in,
                     "last_out": row.last_out,
                     "attendance": row.attendance,
@@ -1049,6 +1458,7 @@ class OTRequest(Document):
             or get_timedelta(ot_log.attn_ot_hrs) != get_timedelta(row.attn_ot_hrs)
             or get_timedelta(ot_log.allowed_ot) != get_timedelta(row.allowed_ot)
             or (ot_log.remarks or "") != (row.remarks or "")
+            or cint(ot_log.weekly_off) != cint(row.weekly_off)
             or get_timedelta(ot_log.first_in) != get_timedelta(row.first_in)
             or get_timedelta(ot_log.last_out) != get_timedelta(row.last_out)
             or (ot_log.attendance or "") != (row.attendance or "")
@@ -1084,11 +1494,9 @@ class OTRequest(Document):
 
             if not existing_log:
                 row.ot_log = self.create_ot_log(row)
-            elif existing_log.ot_request == self.name:
-                row.ot_log = existing_log.name
-                self.update_system_generated_ot_log(existing_log.name, row)
-            elif existing_log.is_system_generated:
-                self.update_system_generated_ot_log(existing_log.name, row)
+            elif existing_log.is_system_generated or existing_log.ot_request:
+                # A log from an earlier OT Request is extended by this one, so it moves to this request.
+                self.update_existing_ot_log(existing_log.name, row)
                 row.ot_log = existing_log.name
             else:
                 skipped_rows.append(row.idx)
@@ -1126,7 +1534,7 @@ class OTRequest(Document):
         ot_log.insert(ignore_permissions=True)
         return ot_log.name
 
-    def update_system_generated_ot_log(self, ot_log_name, row):
+    def update_existing_ot_log(self, ot_log_name, row):
         ot_log = frappe.get_doc("OT Log", ot_log_name)
         ot_log.update(
             {
@@ -1134,6 +1542,7 @@ class OTRequest(Document):
                 "allow": row.allow,
                 "allowed_ot": row.allowed_ot,
                 "remarks": row.remarks,
+                "weekly_off": row.weekly_off,
                 "first_in": row.first_in,
                 "last_out": row.last_out,
                 "attendance": row.attendance,
@@ -1272,12 +1681,29 @@ class OTRequest(Document):
 
     def delete_ot_row_checkins(self, rows):
         """Delete the checkins created from the given OT Details rows and remove their OT duration from the
-        linked Attendance."""
+        linked Attendance. Checkins still linked in another submitted OT Request are only unlinked."""
+        linked_checkins = [
+            name for row in rows for name in (row.in_checkin, row.out_checkin) if name
+        ]
+        if not linked_checkins:
+            return
+
+        checkins_used_by_other_requests = self.get_checkins_linked_in_other_ot_requests(
+            linked_checkins
+        )
         checkin_names = []
         ot_hours_by_attendance = {}
         for row in rows:
             row_checkins = [name for name in (row.in_checkin, row.out_checkin) if name]
             if not row_checkins:
+                continue
+
+            if checkins_used_by_other_requests.intersection(row_checkins):
+                checkin_names.extend(
+                    name
+                    for name in row_checkins
+                    if name not in checkins_used_by_other_requests
+                )
                 continue
 
             checkin_names.extend(row_checkins)
@@ -1293,9 +1719,6 @@ class OTRequest(Document):
                     row.attendance, 0
                 ) + time_diff_in_hours(row.to_time, row.from_time)
 
-        if not checkin_names:
-            return
-
         # Clear the saved links first, otherwise the link check blocks deleting the checkins.
         OTDetails = frappe.qb.DocType("OT Details")
         (
@@ -1307,13 +1730,41 @@ class OTRequest(Document):
             .where(OTDetails.name.isin([row.name for row in rows]))
         ).run()
 
-        existing_checkins = frappe.get_all(
-            "Employee Checkin", filters={"name": ["in", checkin_names]}, pluck="name"
-        )
-        for checkin_name in existing_checkins:
-            frappe.delete_doc("Employee Checkin", checkin_name, ignore_permissions=True)
+        if checkin_names:
+            existing_checkins = frappe.get_all(
+                "Employee Checkin",
+                filters={"name": ["in", checkin_names]},
+                pluck="name",
+            )
+            for checkin_name in existing_checkins:
+                frappe.delete_doc(
+                    "Employee Checkin", checkin_name, ignore_permissions=True
+                )
 
         self.restore_attendance_after_checkin_delete(ot_hours_by_attendance)
+
+    def get_checkins_linked_in_other_ot_requests(self, checkin_names):
+        """Return the checkins that rows of other submitted OT Requests also link to."""
+        shared_rows = frappe.get_all(
+            "OT Details",
+            filters=[
+                ["parenttype", "=", self.doctype],
+                ["parent", "!=", self.name],
+                ["docstatus", "=", 1],
+            ],
+            or_filters=[
+                ["in_checkin", "in", checkin_names],
+                ["out_checkin", "in", checkin_names],
+            ],
+            fields=["in_checkin", "out_checkin"],
+        )
+        requested_checkins = set(checkin_names)
+        return {
+            checkin
+            for row in shared_rows
+            for checkin in (row.in_checkin, row.out_checkin)
+            if checkin in requested_checkins
+        }
 
     def restore_attendance_after_checkin_delete(self, ot_hours_by_attendance):
         """Subtract the removed OT hours from the Attendance working hours and set in/out to the first and
