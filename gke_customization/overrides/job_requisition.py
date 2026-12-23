@@ -33,9 +33,20 @@ class CustomJobRequisition(JobRequisition):
             self.name = frappe.model.naming.make_autoname(series)
 
     def validate(self):
-        if self.is_new():
+        if self.is_new() or self.has_duplicate_check_fields_changed():
             self.validate_duplicates()
         self.set_time_to_fill()
+
+    def has_duplicate_check_fields_changed(self):
+        return any(
+            self.has_value_changed(fieldname)
+            for fieldname in (
+                "designation",
+                "department",
+                "requested_by",
+                "custom_branch",
+            )
+        )
 
     def get_open_duplicate_job_requisition(self):
         return frappe.db.exists(

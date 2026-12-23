@@ -27,6 +27,7 @@ def execute():
             AND (shift_start IS NULL OR shift_actual_start IS NULL)
             AND skip_auto_attendance = 0
             AND offshift = 0
+            AND IFNULL(attendance, '') = ''
         GROUP BY employee
         """,
         as_dict=True,
@@ -48,5 +49,6 @@ def execute():
             AND (shift_start IS NULL OR shift_actual_start IS NULL)
             AND skip_auto_attendance = 0
             AND offshift = 0
+            AND IFNULL(attendance, '') = ''
         """
     )
