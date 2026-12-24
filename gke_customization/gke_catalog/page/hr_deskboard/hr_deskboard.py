@@ -1882,7 +1882,7 @@ PAY_COMPONENTS = {
     # OT Cost (Metabase): 'Variable Pay' component, slips by POSTING DATE (Metabase hardcodes July 2026; current month used)
     "ot": "sd.salary_component = 'Variable Pay'",
     # Incentive Cost (Metabase): 'Product Incentive' component, slips by POSTING DATE (hardcoded July 2026 -> current month)
-    "incentive": "sd.salary_component = 'Product Incentive'",
+    "incentive": "sd.salary_component = 'Product Incentive' and sd.docstatus != 1",
     # Statutory Cost (Metabase): PF, ESIC and Labor Welfare Fund (no Professional Tax), slips by POSTING DATE (hardcoded
     # July 2026 -> current month). Company / Branch / Department filters apply to the EMPLOYEE record, as in Metabase.
     "statutory": "sd.salary_component IN ('Provident Fund', 'Employees State Insurance Corporation', 'Labor Welfare Fund')",
@@ -1940,6 +1940,34 @@ def _pay_part(part, filters):
                 val,
             )[0][0]
         )
+    if part == "ot":
+        return num(
+            frappe.db.sql(
+                f"select COALESCE(SUM(COALESCE(s.extra_working_hours, 0) * COALESCE(s.custom_gross_salary, 0)), 0) as amount "
+                f"from `tabSalary Slip` s where {PAY_MONTHLY_WHERE} {cond}",
+                val,
+            )[0][0]
+        )
+    if part == "incentive":
+        ec, ev = _where(
+            {
+                k: _filters(filters)[0].get(k)
+                for k in ("company", "branch", "department")
+            },
+            "e",
+        )
+        return num(
+            frappe.db.sql(
+                f"select COALESCE(SUM(a.amount), 0) "
+                f"from `tabAdditional Salary` a "
+                f"left join `tabEmployee` e on e.name = a.employee "
+                f"where a.docstatus != 1 "
+                f"and YEAR(a.payroll_date) = YEAR(CURDATE()) "
+                f"and MONTH(a.payroll_date) = MONTH(CURDATE()) "
+                f"and a.salary_component = 'Product Incentive' {ec}",
+                ev,
+            )[0][0]
+        )
     if part in PAY_COMPONENTS:
         join, ccond, cval = _pay_comp_cond(part, filters)
         return num(
@@ -1949,6 +1977,7 @@ def _pay_part(part, filters):
                 cval,
             )[0][0]
         )
+
     if part in ("branch", "department"):
         # Branch / Department Wise Salary Cost (Metabase): gross pay of submitted slips by POSTING DATE, grouped by the
         # slip's branch / department, highest first (hardcoded July 2026 -> current month).
@@ -2051,6 +2080,57 @@ def get_payroll(filters=None, part=None):
 @frappe.whitelist()
 def get_payroll_details(kind, value=None, filters=None):
     cond, val = _pay_cond(filters)
+    if kind == "ot":
+        rows = frappe.db.sql(
+            f"select s.name, s.employee, s.employee_name, s.company, s.branch, s.department, s.start_date, "
+            f"'Overtime' as salary_component, "
+            f"(COALESCE(s.extra_working_hours, 0) * COALESCE(s.custom_gross_salary, 0)) as amount "
+            f"from `tabSalary Slip` s where {PAY_MONTHLY_WHERE} {cond} "
+            f"and COALESCE(s.extra_working_hours, 0) > 0 "
+            f"order by s.start_date desc, s.employee limit 20000",
+            val,
+            as_dict=True,
+        )
+        cols = PAY_SLIP_COLS[:7] + [
+            ("salary_component", "Component", "Data", None),
+            ("amount", "Amount", "Data", None),
+        ]
+        return {"rows": rows, "columns": _cols(cols)}
+
+    if kind == "incentive":
+        ec, ev = _where(
+            {
+                k: _filters(filters)[0].get(k)
+                for k in ("company", "branch", "department")
+            },
+            "e",
+        )
+        rows = frappe.db.sql(
+            f"select a.name, a.employee, a.employee_name, e.company, e.branch, e.department, "
+            f"a.payroll_date as start_date, a.salary_component, a.amount "
+            f"from `tabAdditional Salary` a "
+            f"left join `tabEmployee` e on e.name = a.employee "
+            f"where a.docstatus != 1 "
+            f"and YEAR(a.payroll_date) = YEAR(CURDATE()) "
+            f"and MONTH(a.payroll_date) = MONTH(CURDATE()) "
+            f"and a.salary_component = 'Product Incentive' {ec} "
+            f"order by a.payroll_date desc, a.employee limit 20000",
+            ev,
+            as_dict=True,
+        )
+        cols = [
+            ("name", "Additional Salary", "Link", "Additional Salary"),
+            ("employee", "Employee", "Link", "Employee"),
+            ("employee_name", "Employee Name", "Data", None),
+            ("company", "Company", "Data", None),
+            ("branch", "Branch", "Data", None),
+            ("department", "Department", "Data", None),
+            ("start_date", "Payroll Date", "Date", None),
+            ("salary_component", "Component", "Data", None),
+            ("amount", "Amount", "Data", None),
+        ]
+        return {"rows": rows, "columns": _cols(cols)}
+
     if kind in PAY_COMPONENTS:
         join, ccond, cval = _pay_comp_cond(kind, filters)
         rows = frappe.db.sql(
@@ -2713,6 +2793,7 @@ def get_employee_lifecycle(filters=None):
         "amended_from",
         "naming_series",
         "workflow_state",
+        "validity_status",
     }
 
     for dt_name, default_label in (
@@ -2766,6 +2847,7 @@ def get_employee_lifecycle(filters=None):
                         f.fieldtype in skip_types
                         or f.fieldname in skip_names
                         or f.fieldname in date_fields
+                        or (f.label and f.label.strip().lower() == "validity status")
                     ):
                         continue
                     val = rec.get(f.fieldname)
