@@ -41,30 +41,35 @@ frappe.query_reports["Department Workorder IR"] = {
     }, 
 
     get_datatable_options(options) {
-        const unique_count_fields = ["manufacturing_work_order", "parent_manufacturing_order"];
-
         options.showTotalRow = true;   // Frappe disables this for tree reports
 
+        // Base footer: all detail rows (unchanged by collapse/expand)
         options.hooks = options.hooks || {};
         options.hooks.columnTotal = function (values, column, type) {
-            const fieldname = column.column.fieldname;
+            const fieldname = column.column.fieldname || column.column.id;
+            const rows = (frappe.query_report.data || []).filter((r) => !r.jangad_total);
+            return calc_footer_value(rows, fieldname, column, type);
+        };
+        return options;
+    },
 
-            // use all detail rows, whether the tree is collapsed or not
-            const detail_rows = (frappe.query_report.data || []).filter(
-                (r) => !r.jangad_total
-            );
-            const all_values = detail_rows.map((r) => r[fieldname]);
+    after_datatable_render: function (datatable) {
+        const $wrap = $(datatable.wrapper);
+        let timer = null;
 
-            if (unique_count_fields.includes(fieldname)) {
-                const unique_values = new Set(
-                    all_values.filter((v) => v !== null && v !== undefined && v !== "")
-                );
-                return unique_values.size ? String(unique_values.size) : "";
-            }
-            return frappe.utils.report_column_total(all_values, column, type);
+        const refresh_footer = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => update_footer(datatable), 300);
         };
 
-        return options;
+        $wrap.off(".ftotal")
+            .on("input.ftotal keyup.ftotal change.ftotal", ".dt-filter", refresh_footer)
+            .on("click.ftotal", ".dt-toggle, .dt-row", refresh_footer);
+
+        $(document).off("click.ftotal_btn").on("click.ftotal_btn", ".btn", function () {
+            const t = ($(this).text() || "").trim();
+            if (["Collapse All", "Expand All", "Set Level"].includes(t)) refresh_footer();
+        });
     },
 
     filters: [
@@ -200,7 +205,14 @@ frappe.query_reports["Department Workorder IR"] = {
             fieldtype: "Date",
             reqd: 1,
             default: frappe.datetime.month_end()
-        }
+        },
+        {
+            fieldname: "is_finding_mwo",
+            label: __("Is Finding MWO"),
+            fieldtype: "Select",
+            options: "\nYes\nNo",
+            reqd: 0
+        },
     ],
 };
 
@@ -309,4 +321,63 @@ function apply_status_department_restriction(report) {
 
     from_dept_filter.refresh();
     to_dept_filter.refresh();
+}
+
+// Utility functions for calculating footer values and filtering rows
+const UNIQUE_COUNT_FIELDS = ["manufacturing_work_order", "parent_manufacturing_order"];
+
+function calc_footer_value(rows, fieldname, column, type) {
+    const values = rows.map((r) => r[fieldname]);
+
+    if (UNIQUE_COUNT_FIELDS.includes(fieldname)) {
+        const unique = new Set(values.filter((v) => v !== null && v !== undefined && v !== ""));
+        return unique.size ? String(unique.size) : "";
+    }
+    const total = frappe.utils.report_column_total(values, column, type);
+    const fieldtype = (column.column && column.column.fieldtype) || type;
+
+    if(fieldtype === "Float" && total !=="" && total !== null && !isNaN(parseFloat(total))){
+        return parseFloat(total).toFixed(3);
+    }
+    return total;
+}
+
+function get_inline_filters(datatable) {
+    const filters = {};
+    const columns = datatable.datamanager.columns || [];
+    $(datatable.wrapper).find(".dt-filter").each(function () {
+        const val = ($(this).val() || "").toString().trim().toLowerCase();
+        if (!val) return;
+        const col = columns[parseInt($(this).attr("data-col-index"))];
+        if (col && col.id) filters[col.id] = val;
+    });
+    return filters;
+}
+
+function row_matches(row, filters) {
+    return Object.keys(filters).every((fieldname) => {
+        const cell = String(row[fieldname] ?? "").toLowerCase();
+        const f = filters[fieldname];
+        return f.startsWith("=") ? cell === f.slice(1).trim() : cell.includes(f);
+    });
+}
+
+function update_footer(datatable) {
+    const filters = get_inline_filters(datatable);
+    const rows = (frappe.query_report.data || []).filter(
+        (r) => !r.jangad_total && row_matches(r, filters)
+    );
+
+    const columns = datatable.datamanager.columns || [];
+    $(datatable.wrapper).find(".dt-row-totalRow .dt-cell").each(function () {
+        const idx = parseInt($(this).attr("data-col-index"));
+        const col = columns[idx];
+        if (!col || !col.id) return;
+
+        const report_col = (frappe.query_report.columns || []).find((c) => c.fieldname === col.id);
+        if (!report_col) return;
+
+        const val = calc_footer_value(rows, col.id, { column: report_col }, report_col.fieldtype);
+        $(this).find(".dt-cell__content").text(val === null || val === undefined ? "" : val);
+    });
 }
