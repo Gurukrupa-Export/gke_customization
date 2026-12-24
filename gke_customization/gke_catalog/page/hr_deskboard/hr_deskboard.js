@@ -387,95 +387,31 @@ class HRDeskboard {
 		});
 		this.to_date = add("to_date", "To Date", "Date", null, { value: today });
 		
+		const ALLOWED_COMPANY = "Gurukrupa Export Private Limited";
+		
 		const $comp_col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
 		$comp_col.html(`
 			<label class="control-label" style="font-size:12px;margin-bottom:4px;">${__("Company")}</label>
 			<div class="dropdown hrd-comp-dd" style="position:relative;">
 				<button type="button" class="btn btn-default btn-sm dropdown-toggle" data-toggle="dropdown"
 					style="width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;height:28px;background:var(--control-bg);border:1px solid var(--border-color);">
-					<span class="hrd-comp-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${__("Select Company")}</span>
+					<span class="hrd-comp-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ALLOWED_COMPANY}</span>
 					<span class="caret"></span>
 				</button>
-				<div class="dropdown-menu" style="width:100%;min-width:220px;max-height:260px;overflow-y:auto;padding:6px 10px;" onclick="event.stopPropagation()">
-					<input type="text" class="form-control input-xs hrd-comp-search" placeholder="${__("Search Company...")}" style="margin-bottom:6px;">
-					<div class="hrd-comp-list"></div>
-				</div>
 			</div>
 		`);
 
-		let selected_companies = [];
+		let selected_companies = [ALLOWED_COMPANY];
 		const update_comp_label = () => {
-			const $lbl = $comp_col.find(".hrd-comp-label");
-			if (!selected_companies.length) $lbl.text(__("Select Company"));
-			else if (selected_companies.length === 1) $lbl.text(selected_companies[0]);
-			else $lbl.text(`${selected_companies.length} ${__("Companies")}`);
+			$comp_col.find(".hrd-comp-label").text(ALLOWED_COMPANY);
 		};
-
-		const me = this;
-		frappe.call({
-			method: HRD_METHOD.replace(/\.[^.]+$/, ".get_all_companies"),
-			callback: (r) => {
-				const rows = r.message || [];
-				const $list = $comp_col.find(".hrd-comp-list");
-				$list.empty();
-
-				$list.append(`
-					<div class="checkbox" style="margin:4px 0;border-bottom:1px solid var(--border-color);padding-bottom:4px;">
-						<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;margin:0;">
-							<input type="checkbox" class="hrd-comp-all" style="margin:0;">
-							<span>${__("Select All")}</span>
-						</label>
-					</div>
-				`);
-
-				rows.forEach((name) => {
-					const esc = frappe.utils.escape_html(name);
-					$list.append(`
-						<div class="checkbox hrd-comp-item" data-name="${esc.toLowerCase()}" style="margin:4px 0;">
-							<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;margin:0;">
-								<input type="checkbox" class="hrd-comp-chk" value="${esc}" style="margin:0;">
-								<span>${esc}</span>
-							</label>
-						</div>
-					`);
-				});
-
-				$list.on("change", ".hrd-comp-all", function () {
-					const checked = $(this).is(":checked");
-					$list.find(".hrd-comp-chk").prop("checked", checked);
-					selected_companies = checked ? [...rows] : [];
-					update_comp_label();
-					me.refresh();
-				});
-
-				$list.on("change", ".hrd-comp-chk", () => {
-					selected_companies = $list
-						.find(".hrd-comp-chk:checked")
-						.map((_, el) => $(el).val())
-						.get();
-					$list.find(".hrd-comp-all").prop("checked", selected_companies.length === rows.length);
-					update_comp_label();
-					me.refresh();
-				});
-			},
-		});
-
-		$comp_col.find(".hrd-comp-search").on("input", function () {
-			const q = $(this).val().toLowerCase();
-			$comp_col.find(".hrd-comp-item").each(function () {
-				$(this).toggle($(this).data("name").includes(q));
-			});
-		});
 
 		this.company = {
 			$col: $comp_col,
 			df: { reqd: 0 },
-			get_value: () => (selected_companies.length ? selected_companies : null),
-			set_value: (vals) => {
-				selected_companies = Array.isArray(vals) ? vals : vals ? [vals] : [];
-				$comp_col.find(".hrd-comp-chk").each(function () {
-					$(this).prop("checked", selected_companies.includes($(this).val()));
-				});
+			get_value: () => [ALLOWED_COMPANY],
+			set_value: () => {
+				selected_companies = [ALLOWED_COMPANY];
 				update_comp_label();
 			},
 		};
@@ -601,7 +537,14 @@ class HRDeskboard {
 		const tok = this.begin_loading("manpower_planning");
 		frappe.call({
 			method: HRD_MP_METHOD,
-			args: { filters: { company: f.company, branch: f.branch } },
+			args: {
+				filters: {
+					company: f.company,
+					branch: f.branch,
+					from_date: f.from_date,
+					to_date: f.to_date
+				}
+			},		
 			error: () => this.end_loading("manpower_planning", tok),
 			callback: (r) => {
 				this.end_loading("manpower_planning", tok); // show the pane first so charts get their width
