@@ -1,13 +1,25 @@
 from datetime import date, timedelta
 
 import frappe
-from frappe.utils import add_days, get_first_day, getdate, today
+from frappe import _
+from frappe.desk.form.assign_to import add as add_assignment
+from frappe.model.workflow import get_workflow_name, run_workflow_transition
+from frappe.utils import add_days, cstr, get_first_day, getdate, today
+from frappe.utils.user import get_users_with_role
 
 from gke_customization.gke_hrms.report.pf_challan_report.pf_challan_report import (
     get_account_total_summary,
 )
 
 SANDWICH_RULE_LOOKBACK_DAYS = 15
+
+PROMOTION_TRANSFER_DATE_FIELDS = {
+    "Employee Promotion": "promotion_date",
+    "Employee Transfer": "transfer_date",
+}
+PROMOTION_TRANSFER_SOURCE_STATE = "Approved"
+PROMOTION_TRANSFER_ACTION = "Update"
+PROMOTION_TRANSFER_FAILURE_ROLE = "GK HR Hod"
 
 
 def _log_exc(title):
@@ -440,3 +452,95 @@ def get_employees_by_shift(shift_type: str, date: date | None = None) -> list[st
     result = list(set(active_matching_assignment + fallback_employees))
 
     return result
+
+
+def apply_due_promotions_and_transfers():
+    """Run the workflow action "Update" on approved Employee Promotion and Employee Transfer
+    records whose effective date has arrived. Runs daily from the scheduler."""
+    frappe.set_user("Administrator")
+
+    for doctype, date_field in PROMOTION_TRANSFER_DATE_FIELDS.items():
+        if not get_workflow_name(doctype):
+            continue
+
+        due_records = get_due_promotion_transfer_records(doctype, date_field)
+        if not due_records:
+            continue
+
+        employees = get_promotion_transfer_employees(due_records)
+        for record in due_records:
+            apply_promotion_transfer_record(
+                doctype, record.name, employees.get(record.employee)
+            )
+
+
+def get_due_promotion_transfer_records(doctype, date_field):
+    return frappe.get_all(
+        doctype,
+        filters={
+            "docstatus": 0,
+            "workflow_state": PROMOTION_TRANSFER_SOURCE_STATE,
+            date_field: ["<=", today()],
+        },
+        fields=["name", "employee"],
+        order_by="{0} asc, creation asc".format(date_field),
+    )
+
+
+def get_promotion_transfer_employees(due_records):
+    employees = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", list({record.employee for record in due_records})]},
+        fields=["name", "status", "reports_to"],
+    )
+    return {employee.name: employee for employee in employees}
+
+
+def apply_promotion_transfer_record(doctype, name, employee):
+    try:
+        if not employee:
+            frappe.throw(_("Employee record not found."))
+        if employee.status != "Active":
+            frappe.throw(
+                _("Employee status is {0}, expected Active.").format(employee.status)
+            )
+
+        doc = frappe.get_doc(doctype, name)
+        run_workflow_transition(doc, PROMOTION_TRANSFER_ACTION)
+        doc.add_comment("Comment", _("Submitted automatically on effective date"))
+
+        # Background job: commit each record so one failure does not roll back the others.
+        frappe.db.commit()  # nosemgrep
+    except Exception as error:
+        frappe.db.rollback()
+        frappe.log_error(
+            title=_("Auto apply failed for {0} {1}").format(doctype, name),
+            reference_doctype=doctype,
+            reference_name=name,
+        )
+        notify_promotion_transfer_failure(doctype, name, employee, cstr(error))
+        frappe.db.commit()  # nosemgrep
+
+
+def notify_promotion_transfer_failure(doctype, name, employee, reason):
+    message = _("Automatic update on effective date failed: {0}").format(reason)
+    frappe.get_doc(doctype, name).add_comment("Comment", message)
+
+    users = set(get_users_with_role(PROMOTION_TRANSFER_FAILURE_ROLE))
+    if employee and employee.reports_to:
+        reporting_manager_user = frappe.db.get_value(
+            "Employee", employee.reports_to, "user_id"
+        )
+        if reporting_manager_user:
+            users.add(reporting_manager_user)
+
+    if users:
+        add_assignment(
+            {
+                "assign_to": list(users),
+                "doctype": doctype,
+                "name": name,
+                "description": message,
+                "priority": "High",
+            }
+        )

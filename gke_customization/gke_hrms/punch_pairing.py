@@ -22,12 +22,14 @@ Rules (evaluated in order):
                     (early-morning next-day checkout / night -> day rotation:
                     the night OUT at 06:30 must not become the day shift's IN).
   R2 Close    : open session exists and punch is within max_session_length of the
-                session IN -> OUT, closes the session (works across midnight).
+                session IN, or still inside the open instance's check-out window
+                (actual_end) -> OUT, closes the session (works across midnight).
   R3 Return   : no open session, punch inside a shift's
                 [S, shift_end + allow_check_out_after_shift_end_time] span ->
                 IN (return from personal out / late entry), bound to that
                 instance (matches legacy window containment).
-  R4 Stale    : open session older than max_session_length -> punch starts a NEW
+  R4 Stale    : open session past both max_session_length and the open instance's
+                check-out window -> punch starts a NEW
                 session (IN); the stale session surfaces as a punch_error on
                 attendance instead of creating a 24h+ session silently.
   R5 Orphan   : none of the above -> direction-less punch, offshift=1, routed to
@@ -228,7 +230,10 @@ def get_pairing_result_for_punch(
         inst = open_session.get("instance")
         max_session = inst["max_session"] if inst else DEFAULT_MAX_SESSION_MIN
         elapsed = for_dt - open_session["time"]
-        if elapsed <= timedelta(minutes=max_session):
+        within_checkout_window = bool(
+            inst and inst.get("actual_end") and for_dt <= inst["actual_end"]
+        )
+        if elapsed <= timedelta(minutes=max_session) or within_checkout_window:
             # R2 - close the open session (spans midnight / next day)
             return {"rule": "R2", "log_type": "OUT", "instance": inst, "flag": None}
 
@@ -406,10 +411,12 @@ def punch_needs_update(p, result) -> bool:
     if inst:
         if p.shift != inst["shift_type"]:
             changed = True
-        elif p.shift_start and get_datetime(p.shift_start) != get_datetime(
-            inst["start_datetime"]
-        ):
+        elif not p.shift_start or not p.shift_actual_start:
             changed = True
+        elif get_datetime(p.shift_start) != get_datetime(inst["start_datetime"]):
+            changed = True
+    elif p.shift or p.shift_start:
+        changed = True
     elif result.get("rule") == "R5" and not cint(p.offshift or 0):
         changed = True
     return changed
@@ -510,20 +517,31 @@ def reclassify_employee_checkins(
 
         inst = result.get("instance")
         update = {"punch_rule": result.get("rule")}
-        if result.get("rule") == "R5":
-            update.update({"offshift": 1, "shift": None, "log_type": None})
+        if inst:
+            update.update(
+                {
+                    "shift": inst["shift_type"],
+                    "shift_start": inst["start_datetime"],
+                    "shift_end": inst["end_datetime"],
+                    "shift_actual_start": inst["actual_start"],
+                    "shift_actual_end": inst["actual_end"],
+                }
+            )
         else:
-            update.update({"offshift": 0})
-            if inst:
-                update.update(
-                    {
-                        "shift": inst["shift_type"],
-                        "shift_start": inst["start_datetime"],
-                        "shift_end": inst["end_datetime"],
-                        "shift_actual_start": inst["actual_start"],
-                        "shift_actual_end": inst["actual_end"],
-                    }
-                )
+            update.update(
+                {
+                    "shift": None,
+                    "shift_start": None,
+                    "shift_end": None,
+                    "shift_actual_start": None,
+                    "shift_actual_end": None,
+                }
+            )
+
+        if result.get("rule") == "R5":
+            update.update({"offshift": 1, "log_type": None})
+        else:
+            update["offshift"] = 0
             if result.get("log_type"):
                 update["log_type"] = result["log_type"]
         if update:

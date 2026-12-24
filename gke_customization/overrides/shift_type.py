@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, cint, getdate
 from hrms.hr.doctype.shift_type.shift_type import ShiftType
 
@@ -18,6 +19,7 @@ class CustomShiftType(ShiftType):
     """
 
     def _process(self, logs):
+        logs = self.remove_logs_with_missing_shift_timings(logs)
         original_start = self.process_attendance_after
         start_date = self.get_absent_marking_start_date()
 
@@ -34,6 +36,30 @@ class CustomShiftType(ShiftType):
         # Reached only when super()._process finished without raising, so a failed run
         # never moves the watermark.
         self.update_absent_reconciled_till()
+
+    def remove_logs_with_missing_shift_timings(self, logs):
+        """Drop logs that have a shift but no shift timings.
+
+        HRMS sorts the logs by shift_start, so one such log fails the whole run for
+        every employee of this shift. The skipped logs are logged for review.
+        """
+        valid_logs = []
+        skipped_log_names = []
+        for log in logs:
+            if log.shift and not (log.shift_start and log.shift_actual_start):
+                skipped_log_names.append(log.name)
+            else:
+                valid_logs.append(log)
+
+        if skipped_log_names:
+            frappe.log_error(
+                title=_(
+                    "Checkins skipped for missing shift timings in Shift Type {0}"
+                ).format(self.name),
+                message=", ".join(skipped_log_names),
+            )
+
+        return valid_logs
 
     def flag_punch_errors_for_processed_logs(self, logs):
         """Flag punch errors on the attendances these logs were linked to.

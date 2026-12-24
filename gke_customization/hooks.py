@@ -178,6 +178,9 @@ scheduler_events = {
         "*/10 * * * *": [
             "gke_customization.gke_order_forms.doc_events.kggk_sync.reap_stale_runs"
         ],
+        "20 0 * * *": [
+            "gke_customization.gke_hrms.utils.apply_due_promotions_and_transfers",
+        ],
         "0 3 * * *": [
             "gke_customization.gke_hrms.punch_pairing.enqueue_nightly_punch_reconciliation",
         ],
