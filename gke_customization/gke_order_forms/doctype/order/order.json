@@ -16,6 +16,7 @@
   "branch",
   "salesman_name",
   "repair_order",
+  "ref_company",
   "section_break_oi3uq",
   "customer_code",
   "order_date",
@@ -1766,10 +1767,17 @@
    "label": "Metal Purity",
    "options": "Attribute Value",
    "read_only": 1
+  },
+  {
+   "fieldname": "ref_company",
+   "fieldtype": "Select",
+   "label": "Ref Company",
+   "options": "\nKG\nGK"
   }
  ],
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
+ "link_display_mode": "Search",
  "links": [
   {
    "link_doctype": "Item",
@@ -1784,13 +1792,27 @@
    "link_fieldname": "order"
   }
  ],
- "modified": "2026-12-08 12:00:00.000000",
- "modified_by": "shubham_k@gkexport.com",
+ "modified": "2026-12-26 10:28:52.791013",
+ "modified_by": "Administrator",
  "module": "GKE Order Forms",
  "name": "Order",
- "naming_rule": "Expression",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
- "permissions": [],
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  }
+ ],
  "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
