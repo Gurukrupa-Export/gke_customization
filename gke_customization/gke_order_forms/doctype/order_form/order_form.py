@@ -323,6 +323,7 @@ def make_cad_order(source_name, target_doc=None, parent_doc = None):
 		doc.append("service_type", {"service_type1": entity.service_type1})
 	doc.parcel_place = parent_doc.parcel_place
 	doc.company = parent_doc.company
+	doc.ref_company = parent_doc.ref_company
 	doc.form_remarks = parent_doc.remarks
 	doc.india = parent_doc.india
 	doc.usa = parent_doc.usa
