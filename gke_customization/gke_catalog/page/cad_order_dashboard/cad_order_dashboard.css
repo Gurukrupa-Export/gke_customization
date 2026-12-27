@@ -895,3 +895,14 @@
 	font-size: 12px;
 	color: var(--text-muted);
 }
+
+/* CAD image thumbnail in the order list popup */
+.cad-orders-popup__img {
+	width: 56px;
+	height: 56px;
+	object-fit: contain;
+	border-radius: 4px;
+	border: 1px solid var(--border-color, #d1d8dd);
+	background: #fff;
+	display: block;
+}

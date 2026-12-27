@@ -473,6 +473,17 @@ class CadDashboard {
 			const days = Math.round((h / HOURS_PER_DAY) * 100) / 100;
 			return `${hours} ${__('hrs')}<br>(${days} ${__('days')})`;
 		};
+		// CAD image is shown only for orders that have reached "Sent to QC" or
+		// any later status, i.e. everything except the pre-QC design stages.
+		const PRE_QC_STATES = [
+			'Draft', 'Un-assigned', 'Assigned', 'Assigned - On-Hold',
+			'Designing', 'Designing - On-Hold', 'Design Rework in Progress',
+		];
+		const cad_image_cell = (row) => {
+			if (!row.cad_image || PRE_QC_STATES.includes(row.workflow_state)) return '';
+			const src = esc(row.cad_image);
+			return `<a href="${src}" class="cad-orders-popup__img-link" data-order="${esc(row.name)}" data-src="${src}"><img class="cad-orders-popup__img" loading="lazy" src="${src}"></a>`;
+		};
 		const hours_call = frappe.call({
 			method: 'gke_customization.gke_catalog.report.cad_dashboard_script.cad_dashboard_script.get_order_cad_hours',
 			args: { order_names: shown },
@@ -496,7 +507,7 @@ class CadDashboard {
 			args: {
 				doctype: 'Order',
 				filters: { name: ['in', shown] },
-				fields: ['name', 'order_date', 'workflow_state', 'customer_code', 'branch', 'department'],
+				fields: ['name', 'order_date', 'workflow_state', 'customer_code', 'branch', 'department', 'cad_image'],
 				order_by: 'order_date desc',
 				limit_page_length: LIST_LIMIT,
 			},
@@ -519,6 +530,7 @@ class CadDashboard {
 						(row) => `
 						<tr class="cad-orders-popup__row" data-order="${esc(row.name)}" style="cursor:pointer">
 							<td>${esc(row.name)}</td>
+							<td>${cad_image_cell(row)}</td>
 							<td>${row.order_date ? frappe.datetime.str_to_user(row.order_date) : ''}</td>
 							<td>${esc(row.workflow_state || '')}</td>
 							<td>${esc(row.customer_code || '')}</td>
@@ -536,13 +548,26 @@ class CadDashboard {
 					<div style="max-height:60vh;overflow:auto">
 						<table class="table table-bordered table-hover" style="margin:0">
 							<thead><tr style="white-space:nowrap">
-								<th>${__('Order')}</th><th>${__('Date')}</th><th>${__('Status')}</th>
+								<th>${__('Order')}</th><th>${__('Image')}</th><th>${__('Date')}</th><th>${__('Status')}</th>
 								<th>${__('Customer')}</th><th>${__('Branch')}</th><th>${__('Department')}</th>
 								<th>${__('Designing Time')}</th><th>${__('Order to QC Time')}</th>
 							</tr></thead>
 							<tbody>${body}</tbody>
 						</table>
 					</div>${more}`);
+				dialog.$body.find('.cad-orders-popup__img-link').on('click', (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					const $a = $(e.currentTarget);
+					const img_dialog = new frappe.ui.Dialog({
+						title: $a.attr('data-order'),
+						size: 'large',
+					});
+					img_dialog.$body.html(
+						`<div style="text-align:center"><img src="${$a.attr('data-src')}" style="max-width:100%;max-height:75vh;object-fit:contain"></div>`
+					);
+					img_dialog.show();
+				});
 				dialog.$body.find('.cad-orders-popup__row').on('click', (e) => {
 					dialog.hide();
 					frappe.set_route('Form', 'Order', $(e.currentTarget).attr('data-order'));

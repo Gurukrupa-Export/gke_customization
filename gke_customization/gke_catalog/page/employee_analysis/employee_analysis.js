@@ -277,6 +277,26 @@ frappe.pages['employee_analysis'].on_page_load = function (wrapper) {
                 </div>
             </div>
 
+            <div class="theme-card-panel" style="border: 1px solid #1e2227; border-radius: 16px; padding: 24px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3); width: 100%;">
+                <h4 style="margin-top: 0; margin-bottom: 20px; font-size: 13px; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid #1e2227; padding-bottom: 10px; letter-spacing: 0.03em;">
+                    ${__('Asset Provisioning')}
+                </h4>
+                <div style="overflow-x: auto; width: 100%;">
+                    <table class="table" style="width: 100%; margin: 0; font-size: 13px; border-collapse: collapse;">
+                        <thead>
+                            <tr style="font-weight: 600; text-align: left;">
+                                <th style="padding: 12px 16px; border-bottom: 1px solid #22252a;">Asset Name</th>
+                            </tr>
+                        </thead>
+                        <tbody id="onboarding-activities-tbody">
+                            <tr>
+                                <td colspan="3" style="text-align: center; padding: 20px;">No onboarding activities logged.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
 
         </div> 
        
@@ -452,11 +472,13 @@ function load_employee_data(employee, container) {
                     render_performance_section(performance);
                     render_attendance_and_leave_section(response);
                     render_exit_information_section(response.exit_information || []);
+                    render_onboarding_activities_section(response.onboarding_activities || []);
                 }, 50);
 
             } else {
                 container.css('display', 'none');
                 $("#exit-information-tbody").empty();
+                $("#onboarding-activities-tbody").empty();
             }
         }
     });
@@ -799,5 +821,23 @@ function render_exit_information_section(exit_data) {
             </tr>
         `);
 
+    });
+}
+function render_onboarding_activities_section(onboarding_data) {
+    let tbody = $('#onboarding-activities-tbody').empty();
+
+    if (!onboarding_data || onboarding_data.length === 0) {
+        tbody.append(`<tr><td colspan="3" style="text-align: center; padding: 20px;">No onboarding activities logged.</td></tr>`);
+        return;
+    }
+
+    onboarding_data.forEach(row => {
+        let status_color = row.boarding_status === 'Completed' ? '#22c55e' : '#f59e0b';
+
+        tbody.append(`
+            <tr style="border-bottom: 1px solid #1e2227;">
+                <td style="padding: 12px 16px; font-weight: 500;">${row.activity_name || 'N/A'}</td>
+            </tr>
+        `);
     });
 }

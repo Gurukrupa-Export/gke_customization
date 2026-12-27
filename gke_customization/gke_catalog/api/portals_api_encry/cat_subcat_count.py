@@ -108,7 +108,8 @@ def category_count(user_type, customer=None):
                             AND b2.item = sn0.item_code
                             AND b2.bom_type = 'Finish Goods'
                             AND b2.is_active = 1
-                            AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            # AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            AND b2.metal_type = 'Gold'
                     #mansi 09-12-2026 end
                         WHERE sn0.item_code = ti.item_code
                     )
@@ -155,7 +156,8 @@ def category_count(user_type, customer=None):
                             AND b2.item = sn0.item_code
                             AND b2.bom_type = 'Finish Goods'
                             AND b2.is_active = 1
-                            AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            # AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            AND b2.metal_type = 'Gold'
                     #mansi 09-12-2026 end
                         WHERE sn0.item_code = item.item_code
                     )
@@ -239,7 +241,8 @@ def subcategory_count(categoryName, user_type, customer=None):
                             AND b2.item = sn0.item_code
                             AND b2.bom_type = 'Finish Goods'
                             AND b2.is_active = 1
-                            AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            # AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            AND b2.metal_type = 'Gold'
                     #mansi 09-12-2026 end
                         WHERE sn0.item_code = ti.name
                     )
@@ -272,7 +275,8 @@ def subcategory_count(categoryName, user_type, customer=None):
                             AND b2.item = sn0.item_code
                             AND b2.bom_type = 'Finish Goods'
                             AND b2.is_active = 1
-                            AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            # AND IFNULL(b2.metal_type, '') != '' #mansi 09-12-2026
+                            AND b2.metal_type = 'Gold'
                     #mansi 09-12-2026 end
                         WHERE sn0.item_code = ti.name
                     )

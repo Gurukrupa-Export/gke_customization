@@ -216,12 +216,33 @@ def get_employee_details(employee):
             `tabEmployee Resignation` 
         WHERE 
             employee = %(employee)s 
-            and reporting_manager_approval = 'Approved'
         ORDER BY 
-            date_resignation ASC 
+            date_resignation DESC,
+            creation DESC
         LIMIT 100;
     """
     exit_information = frappe.db.sql(exit_query, {"employee": employee}, as_dict=True)
+    
+    # --- PART 7.5: Employee Onboarding Activities Query ---
+    onboarding_query = """
+        SELECT 
+            EOA.activity_name
+        FROM `tabEmployee` AS E
+        INNER JOIN `tabEmployee Onboarding` AS EO 
+            ON (
+                EO.employee = E.name 
+                OR EO.employee = E.employee
+                OR (IFNULL(EO.employee, '') = '' AND EO.job_applicant = E.job_applicant AND IFNULL(E.job_applicant, '') != '')
+            )
+        INNER JOIN `tabEmployee Boarding Activity` AS EOA 
+            ON EO.name = EOA.parent
+            AND EOA.parenttype = 'Employee Onboarding'
+        WHERE E.employee = %(employee)s
+          AND E.status = 'Active'
+          AND IFNULL(EOA.activity_name, '') != ''
+        ORDER BY EOA.idx ASC
+    """
+    onboarding_activities = frappe.db.sql(onboarding_query, {"employee": employee}, as_dict=True)
     
     # --- PART 8: Unified Combined Return ---
     return {
@@ -232,5 +253,6 @@ def get_employee_details(employee):
         "leave_summary": leave_summary,
         "attendance_trends": attendance_trends,
         "absenteeism_percentage": absenteeism_pct,
-        "exit_information": exit_information
+        "exit_information": exit_information,
+        "onboarding_activities": onboarding_activities
     }

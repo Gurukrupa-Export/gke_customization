@@ -3,6 +3,21 @@
 	Context: tabs, cards (Key KPIs), mp_cards (Manpower Planning), rec_cards (Recruitment), soon_tabs.
 	Styling lives in hr_deskboard.css. Avoid single quotes inside template tags.
 -->
+
+<style>
+	/* Scoped only to HR Head Dashboard KPI grid */
+	.hrd-grid:has([data-hrh="total_monthly_ctc"]) {
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
+	.hrd-grid:has([data-hrh="total_monthly_ctc"]) .hrd-card:nth-child(6) {
+		grid-column: span 2;
+	}
+	.hrd-grid:has([data-hrh="total_monthly_ctc"]) .hrd-value {
+		font-size: clamp(24px, 2.2vw, 44px);
+		white-space: nowrap;
+	}
+</style>
+
 <div class="hrd-tabs">
 	{% for t in tabs %}
 	<div class="hrd-tab" data-tab="{{ t.key }}">{{ t.label }}</div>
@@ -50,7 +65,14 @@
 		<div class="hrd-box"><div class="hrd-box-title">{{ __("Cost Centre Wise Manpower") }}</div><div data-mp-chart="cost_centre"></div></div>
 	</div>
 	<div class="hrd-section">{{ __("Visual") }}</div>
-	<div class="hrd-box"><div class="hrd-box-title">{{ __("Manpower Pyramid") }}</div><div data-mp-pyramid></div></div>
+	<div class="hrd-box">
+		<div class="hrd-box-title" style="display: flex !important; align-items: center !important; width: 100% !important;">
+			<span>{{ __("Manpower Pyramid") }}</span>
+		</div>
+		<div data-mp-pyramid></div>
+	</div>
+</div>
+
 </div>
 
 <!-- Tab 3: Recruitment -->
@@ -180,7 +202,7 @@
 <!-- Tab 7: Payroll Cost -->
 <div class="hrd-pane" data-pane="payroll_cost" style="display:none">
 	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
-	<div class="hrd-mp-cards hrd-mp-cards--3">
+	<div class="hrd-mp-cards hrd-mp-cards--5">
 		{% for c in pay_cards %}
 		<div class="hrd-card" data-pay-card="{{ c.key }}" title="{{ __("Click to view details") }}">
 			<div class="hrd-value" data-pay="{{ c.key }}">–</div>
@@ -238,6 +260,7 @@
 	</div>
 </div>
 
+<!-- Tab 10: Employee Lifecycle -->
 <div class="hrd-pane" data-pane="employee_lifecycle_dashboard" style="display:none">
 	<style>
 		.elc-box {
@@ -328,6 +351,7 @@
 	</div>
 </div>
 
+<!-- Tab 11: Diamond Industry -->
 <div class="hrd-pane" data-pane="diamond_industry_dashboard" style="display:none">
 	<!-- Top Summary Cards Grid -->
 	<div class="hrd-grid">
@@ -491,12 +515,13 @@
 	</div>
 </div>
 
+<!-- Tab 13: HR Analytics -->
 <div class="hrd-pane" data-pane="predictive_analytics" style="display:none">
-	<div class="hrd-cards" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;">
+	<div class="hrd-cards" style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; gap: 14px !important; width: 100% !important;">
 		{% for c in pred_cards %}
-		<div class="hrd-card hrd-click" data-pred-card="{{ c.key }}" style="text-align: center; padding: 26px 16px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff;">
-			<div class="hrd-value" data-pred="{{ c.key }}" style="font-size: 32px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #111827; margin-bottom: 6px;">0</div>
-			<div class="hrd-label" style="font-size: 15px; font-weight: 700; color: #111827;">{{ c.label }}</div>
+		<div class="hrd-card hrd-click" data-pred-card="{{ c.key }}" style="flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; text-align: center; padding: 26px 16px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff;">
+			 <div class="hrd-value" data-pred="{{ c.key }}" style="font-size: 32px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #111827; margin-bottom: 6px;">0</div>
+    		 <div class="hrd-label" style="font-size: 15px; font-weight: 700; color: #111827;">{{ c.label }}</div>
 		</div>
 		{% endfor %}
 	</div>
