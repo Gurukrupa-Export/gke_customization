@@ -6,6 +6,12 @@ from datetime import datetime, timedelta
 
 
 def execute(filters=None):
+    filters = frappe._dict(filters or {})
+
+    for key in ("category", "department"):
+        value = filters.get(key)
+    if isinstance(value, str):
+        filters[key] = [value] if value else []
     columns = get_columns(filters)
     data = get_data(filters)
 
@@ -461,10 +467,12 @@ def get_conditions(filters):
         conditions.append(f"pmo.customer IN ({customers_code})")
 
     if filters.get("category"):
-        conditions.append(f"pmo.item_category = '{filters['category']}'")
+        values = ", ".join(frappe.db.escape(v) for v in filters["category"])
+        conditions.append(f" mwo.item_category IN ({values}) ")
 
     if filters.get("department"):
-        conditions.append(f"mo.department = '{filters['department']}'")
+        values = ", ".join(frappe.db.escape(v) for v in filters["department"])
+        conditions.append(f" mo.department IN ({values}) ")
 
     if filters.get("delivery_date"):
         conditions.append(f"mwo.delivery_date = '{filters['delivery_date']}'")

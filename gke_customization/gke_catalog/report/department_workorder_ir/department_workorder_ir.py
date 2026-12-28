@@ -287,6 +287,12 @@ def get_data(filters):
         conditions.append("DATE(dir.date_time) <= %(to_date)s")
         query_filters["to_date"] = filters.get("to_date")
 
+    if filters.get("is_finding_mwo"):
+        conditions.append("IFNULL(mwo.is_finding_mwo, 0) = %(is_finding_mwo)s")
+        query_filters["is_finding_mwo"] = (
+            1 if filters.get("is_finding_mwo") == "Yes" else 0
+        )
+
     condition_sql = ""
     if conditions:
         condition_sql = " AND " + " AND ".join(conditions)

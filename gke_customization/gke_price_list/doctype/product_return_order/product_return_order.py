@@ -188,7 +188,8 @@ class ProductReturnOrder(Document):
 	def validate(self):
 		if self.is_jewelex_tag:
 			return
-		
+		if self.is_kggk_serial_no:
+			return		
 		if self.workflow_state=='BOM Calculated':
 			if self.bom:
 				bom_doc = frappe.get_doc("BOM", self.bom)
@@ -239,73 +240,3 @@ class ProductReturnOrder(Document):
 			new_bom.insert(ignore_permissions=True)
 			# new_bom.save()
 			self.db_set("new_bom", new_bom.name, update_modified=False)
-	# def on_submit(self):
-	# 	if self.is_jewelex_tag:
-	# 		return
-		
-	# 	if not self.serial_no:
-	# 		serial = frappe.new_doc('Serial No')
-	# 		serial.item_code = self.item_code
-	# 		serial.customer = self.customer
-	# 		serial.company=self.company
-	# 		serial.purchase_document_no = self.name
-	# 		serial.description=self.description
-	# 		self.item_name=self.item_name
-	# 		serial.custom_jwelex_tag_no = self.jewelex_tag
-	# 		serial.custom_bom_no=self.new_bom
-	# 		serial.status = 'Delivered'
-	# 		serial.custom_manufacturer='Labh'
-	# 		serial.custom_gross_wt=self.gross_weight or 0
-	# 		compose_series = self.genrate_serial_no(self.new_bom)
-	# 		sr_no = make_autoname(compose_series)
-	# 		serial.serial_no=sr_no
-	# 		# frappe.throw(f"Serial No = {serial.serial_no}")
-	# 		serial.insert(ignore_permissions=True)
-	# 		# serial.save()
-	# 		self.db_set("serial_no", serial.name, update_modified=False)
-	
-
-
-	# def genrate_serial_no(self, new_bom):
-	# 	new_bom = frappe.get_doc("BOM",new_bom)
-	# 		# series_start = frappe.db.get_value("Manufacturing Setting", doc.company, ["series_start"])
-	# 	series_start = frappe.db.get_value("Manufacturing Setting", {"manufacturer":'Labh'}, ["series_start"])
-	# 	# metal_type, manufacturer, posting_date = frappe.db.get_value(
-	# 	# 	"Manufacturing Work Order",
-	# 	# 	mwo_no,
-	# 	# 	["metal_type", "manufacturer", "posting_date"],
-	# 	# )
-	# 	manufacturer='Labh'
-	# 	metal_type = new_bom.metal_detail[0].metal_type if new_bom.metal_detail else None
-	# 	diamond_grade_data=new_bom.diamond_detail[0].diamond_grade if new_bom.metal_detail else None
-	# 	m_abbr = frappe.db.get_value("Attribute Value", metal_type, "abbreviation")
-	# 	mnf_abbr = frappe.db.get_value("Manufacturer", manufacturer, ["custom_abbreviation"])
-	# 	# diamond_grade = max(diamond_grade_data, key=diamond_grade_data.get) 
-	# 	posting_date = datetime.date.today()
-	# 	dg_abbr = frappe.db.get_value("Attribute Value", diamond_grade_data, ["abbreviation"])
-	# 	date = f"{posting_date.year %100:02d}"
-	# 	date_to_letter = {0: "J", 1: "A", 2: "B", 3: "C", 4: "D", 5: "E", 6: "F", 7: "G", 8: "H", 9: "I"}
-	# 	final_date = date[0] + date_to_letter[int(date[1])]
-	# 	errors = []
-	# 	if not series_start:
-	# 		errors.append(
-	# 			f"Please set value <b>Series Start</b> on Manufacturing Setting for <strong>{self.company}</strong>"
-	# 		)
-	# 	if not mnf_abbr:
-	# 		errors.append(
-	# 			f"Please set value <b>Abbreviation</b> on Manufacturer doctype for <strong>{self.company}</strong>"
-	# 		)
-	# 	if not dg_abbr:
-	# 		errors.append(
-	# 			f"Please set value <b>Abbreviation</b> on Attribute Value doctype respective Diamond Grade:<b>{diamond_grade_data}</b>"
-	# 		)
-	# 	if not m_abbr:
-	# 		errors.append(
-	# 			f"Please set value <b>Abbreviation</b> on Attribute Value doctype respective Metal Type:<b>{metal_type}</b>"
-	# 		)
-	# 	if errors:
-	# 		frappe.throw("<br>".join(errors))
-
-	# 	compose_series = str(series_start + mnf_abbr + m_abbr + dg_abbr + final_date + ".1244")
-	# 	return compose_series
-
