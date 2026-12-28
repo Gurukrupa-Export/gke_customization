@@ -144,8 +144,8 @@ def get_period_summary(company, from_date, to_date):
 
 def get_purchase_invoice_map():
 	"""{batch_no: {Purchase Invoice names}} for submitted Purchase Invoices, matching the
-	batch via the PI item, its serial-and-batch bundle, or the linked Purchase Receipt item
-	(and that item's bundle)."""
+	batch via the PI item or its serial-and-batch bundle; only when the PI item carries neither,
+	fall back to the linked Purchase Receipt item (or that item's bundle)."""
 	inv_map = {}
 	for batch_no, pi in frappe.db.sql(
 		"""
@@ -165,6 +165,7 @@ def get_purchase_invoice_map():
 		INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
 		INNER JOIN `tabPurchase Receipt Item` pri ON pri.name = pii.pr_detail
 		WHERE pi.docstatus = 1 AND IFNULL(pri.batch_no, '') != ''
+			AND IFNULL(pii.batch_no, '') = '' AND IFNULL(pii.serial_and_batch_bundle, '') = ''
 		UNION
 		SELECT sbe.batch_no, pi.name
 		FROM `tabPurchase Invoice Item` pii
@@ -172,6 +173,7 @@ def get_purchase_invoice_map():
 		INNER JOIN `tabPurchase Receipt Item` pri ON pri.name = pii.pr_detail
 		INNER JOIN `tabSerial and Batch Entry` sbe ON sbe.parent = pri.serial_and_batch_bundle
 		WHERE pi.docstatus = 1 AND IFNULL(sbe.batch_no, '') != ''
+			AND IFNULL(pii.batch_no, '') = '' AND IFNULL(pii.serial_and_batch_bundle, '') = ''
 		"""
 	):
 		inv_map.setdefault(batch_no, set()).add(pi)
