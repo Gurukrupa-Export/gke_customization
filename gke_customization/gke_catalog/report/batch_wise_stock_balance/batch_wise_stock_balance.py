@@ -58,7 +58,7 @@ def get_columns(filters):
 				"label": _("Source Document Type"),
 				"fieldname": "reference_doctype",
 				"fieldtype": "Data",
-				"width": 180,	
+				"width": 180,
 			},
 			{
 				"label": _("Source Document Name"),
@@ -73,9 +73,9 @@ def get_columns(filters):
 				"fieldtype": "Date",
 				"width": 120,
 			},
-			{	"label": _("Balance Qty"), 
-    			"fieldname": "balance_qty", 
-       			"fieldtype": "Float", 
+			{	"label": _("Balance Qty"),
+    			"fieldname": "balance_qty",
+       			"fieldtype": "Float",
           		"width": 150
             },
 			{
@@ -156,7 +156,7 @@ def parse_batchwise_data(batchwise_data):
 		# Billed qty that has already left the stock (no warehouse)
 		out_qty = inactive_out.get(d.batch_no)
 		if out_qty and last_index[d.batch_no] == i:
-			result.append(make_row(d, out_qty, "Inactive", warehouse=None))
+			result.append(make_row(d, out_qty, "Out/Return", warehouse=None))
 
 	return result
 
@@ -431,19 +431,25 @@ def get_query_based_on_filters(query, batch, table, filters):
 
 	warehouses_selected = _as_list(getattr(filters, "warehouse", None))
 	if warehouses_selected:
-		query = query.where(table.warehouse.isin(warehouses_selected))
+		# A selected warehouse can be a group: include every leaf warehouse under it
+		warehouses = []
+		for selected in warehouses_selected:
+			lft, rgt = frappe.db.get_value("Warehouse", selected, ["lft", "rgt"]) or (None, None)
+			if lft is None:
+				continue
 
-		warehouses = frappe.get_all(
-			"Warehouse",
-			filters={
-				"lft": (">=", lft),
-				"rgt": ("<=", rgt),
-				"is_group": 0,
-			},
-			pluck="name",
-		)
+			warehouses += frappe.get_all(
+				"Warehouse",
+				filters={
+					"lft": (">=", lft),
+					"rgt": ("<=", rgt),
+					"is_group": 0,
+				},
+				pluck="name",
+			)
 
-		query = query.where(table.warehouse.isin(warehouses))
+		# an empty list would make the IN () clause invalid
+		query = query.where(table.warehouse.isin(warehouses or ["__no_warehouse__"]))
 
 	elif filters.warehouse_type:
 		warehouses = frappe.get_all(
