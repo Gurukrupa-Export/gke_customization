@@ -1,19 +1,23 @@
-from frappe.utils import getdate, nowdate, add_days , today
-from frappe import _
+from datetime import timedelta
+
 import frappe
-from datetime import timedelta , datetime 
+from frappe import _
+from frappe.utils import add_days, getdate, nowdate
+
+from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import (
+    fmt_td_or_value,
+    get_attendance_details_by_date,
+)
 
 
 def validate(doc, method):
     """Validation logic to check the sandwich rule and past leave restriction."""
-    # check_past_month_restriction(doc)
-    # check_sandwich_rule(doc)
     _validate_sandwich_rule(doc)
 
 
 def check_past_month_restriction(doc):
     """Ensure leave is applied only for the current or future months."""
-    current_date = getdate(nowdate())  # Get today's date
+    current_date = getdate(nowdate())
     current_year = current_date.year
     current_month = current_date.month
 
@@ -22,16 +26,22 @@ def check_past_month_restriction(doc):
     leave_month = leave_start_date.month
 
     # Check if the leave start date is in a past month
-    if (leave_year < current_year) or (leave_year == current_year and leave_month < current_month):
-        frappe.throw("You cannot apply for leave in past months. Please select a date in the current or future months.")
+    if (leave_year < current_year) or (
+        leave_year == current_year and leave_month < current_month
+    ):
+        frappe.throw(
+            _(
+                "You cannot apply for leave in past months. Please select a date in the current or future months."
+            )
+        )
+
 
 def check_sandwich_rule(doc):
     if doc.employee and doc.from_date and doc.to_date:
-        holiday_list = frappe.db.get_value('Employee', doc.employee, 'holiday_list')
-        # frappe.throw(f"{holiday_list}")
+        holiday_list = frappe.db.get_value("Employee", doc.employee, "holiday_list")
         if holiday_list:
-            holiday_list_doc = frappe.get_doc('Holiday List', holiday_list)
-            holidays = holiday_list_doc.get('holidays') or []
+            holiday_list_doc = frappe.get_doc("Holiday List", holiday_list)
+            holidays = holiday_list_doc.get("holidays") or []
 
             from_date = getdate(doc.from_date)
             to_date = getdate(doc.to_date)
@@ -40,7 +50,7 @@ def check_sandwich_rule(doc):
             holiday_dates = {
                 getdate(holiday.holiday_date)
                 for holiday in holidays
-            if not holiday.weekly_off
+                if not holiday.weekly_off
             }
             weekly_off_dates = {
                 getdate(holiday.holiday_date)
@@ -49,68 +59,84 @@ def check_sandwich_rule(doc):
             }
 
             leave_dates = {
-                from_date + timedelta(days=i) for i in range((to_date - from_date).days + 1)
+                from_date + timedelta(days=i)
+                for i in range((to_date - from_date).days + 1)
             }
 
             # Identify sandwiched holidays (holidays having leave before & after)
             sandwiched_holidays = {
-                date for date in holiday_dates
-                if (date - timedelta(days=1) in leave_dates and date + timedelta(days=1) in leave_dates)
+                date
+                for date in holiday_dates
+                if (
+                    date - timedelta(days=1) in leave_dates
+                    and date + timedelta(days=1) in leave_dates
+                )
             }
 
             # Calculate total leave days (excluding only weekly offs, including sandwiched holidays)
-            doc.total_leave_days = len([
-                date for date in leave_dates
-                if date not in weekly_off_dates and (date not in holiday_dates or date in sandwiched_holidays)
-            ])
+            doc.total_leave_days = len(
+                [
+                    date
+                    for date in leave_dates
+                    if date not in weekly_off_dates
+                    and (date not in holiday_dates or date in sandwiched_holidays)
+                ]
+            )
 
             # If any holiday is sandwiched, set leave type to LWP
             if sandwiched_holidays:
                 frappe.msgprint(
-                    _("A holiday is sandwiched between your leave period. Leave type has been automatically set to Leave Without Pay (LWP)."),
-                    alert=True
+                    _(
+                        "A holiday is sandwiched between your leave period. Leave type has been automatically set to Leave Without Pay (LWP)."
+                    ),
+                    alert=True,
                 )
                 doc.leave_type = "Leave Without Pay"
 
 
 def on_submit(doc, method):
     """Create attendance records for the leave period."""
-    # create_attendance_records(doc)
     _on_submit(doc, method)
-
-    frappe.db.commit()
     leave_application_update_monthly_inout_log(doc)
+
 
 def create_attendance_records(doc):
     if doc.employee and doc.from_date and doc.to_date:
-        holiday_list = frappe.db.get_value('Employee', doc.employee, 'holiday_list')
+        holiday_list = frappe.db.get_value("Employee", doc.employee, "holiday_list")
 
         if holiday_list:
-            holiday_list_doc = frappe.get_doc('Holiday List', holiday_list)
-            holidays = holiday_list_doc.get('holidays') or []
+            holiday_list_doc = frappe.get_doc("Holiday List", holiday_list)
+            holidays = holiday_list_doc.get("holidays") or []
 
             from_date = getdate(doc.from_date)
             to_date = getdate(doc.to_date)
 
-            holiday_dates = [
-                getdate(holiday.holiday_date)
-                for holiday in holidays
-            ]
-            weekly_off_dates = [
-                getdate(holiday.holiday_date)
-                for holiday in holidays
-            ]
+            holiday_dates = [getdate(holiday.holiday_date) for holiday in holidays]
+            weekly_off_dates = [getdate(holiday.holiday_date) for holiday in holidays]
 
             # Adjust `to_date` to exclude holidays/weekly offs
             while to_date in holiday_dates or to_date in weekly_off_dates:
                 to_date = add_days(to_date, -1)
 
+            existing_attendance = {}
+            for row in frappe.get_all(
+                "Attendance",
+                filters={
+                    "employee": doc.employee,
+                    "attendance_date": ["between", [from_date, to_date]],
+                },
+                fields=["name", "docstatus", "attendance_date"],
+                ignore_permissions=True,
+            ):
+                existing_attendance.setdefault(getdate(row.attendance_date), row)
+
             # Start from `from_date` and loop through all dates until `to_date`
             current_date = from_date
             while current_date <= to_date:
-
                 # Skip holidays unless they fall between from_date and to_date (excluding boundaries)
-                if current_date in holiday_dates and (current_date == from_date or current_date == to_date):
+                if current_date in holiday_dates and (
+                    current_date == from_date or current_date == to_date
+                ):
                     current_date = add_days(current_date, 1)
                     continue
 
@@ -118,125 +144,115 @@ def create_attendance_records(doc):
                 status = "On Leave"
 
                 # Check if an attendance record already exists for the current date
-                attendance = frappe.db.get_value(
-                    'Attendance',
-                    {'employee': doc.employee, 'attendance_date': current_date},
-                    ['name', 'docstatus'],
-                    as_dict=True
-                )
+                attendance = existing_attendance.get(getdate(current_date))
 
                 if attendance:
                     # If attendance exists but is canceled, recreate it
-                    if attendance['docstatus'] == 2:  # Docstatus 2 means "Canceled"
-                        frappe.delete_doc('Attendance', attendance['name'], force=1)
+                    if attendance["docstatus"] == 2:  # Docstatus 2 means "Canceled"
+                        frappe.delete_doc("Attendance", attendance["name"], force=1)
                     else:
                         # If attendance exists and is not canceled, skip
                         current_date = add_days(current_date, 1)
                         continue
 
                 # Create a new attendance record
-                new_attendance = frappe.get_doc({
-                    'doctype': 'Attendance',
-                    'employee': doc.employee,
-                    'attendance_date': current_date,
-                    'status': status,
-                    'leave_application': doc.name
-                })
+                new_attendance = frappe.get_doc(
+                    {
+                        "doctype": "Attendance",
+                        "employee": doc.employee,
+                        "attendance_date": current_date,
+                        "status": status,
+                        "leave_application": doc.name,
+                    }
+                )
                 new_attendance.insert(ignore_permissions=True)
                 new_attendance.submit()
 
                 current_date = add_days(current_date, 1)
 
 
-######################### Update Monthly in-out Log after Submit Attendance Req #################################
-##### 19 Feb 2026 ####
-
-from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import get_attendance_details_by_date, fmt_td_or_value
-
 def leave_application_update_monthly_inout_log(doc, method=None):
     """
     Recalculate Monthly In-Out Log when Leave Application is submitted
     """
     try:
-        # frappe.msgprint(f"Updating Monthly In-Out Log for Leave Application: {doc.name}")
         if not doc.employee or not doc.company:
             return
 
-        # Get attendance of Leave Application
-        attendance_list = frappe.get_all(
+        attendance_dates = frappe.get_all(
             "Attendance",
             filters={
                 "employee": doc.employee,
                 "leave_application": doc.name,
-                "docstatus": 1, 
+                "docstatus": 1,
             },
-            fields=["name"],
+            pluck="attendance_date",
         )
-        
-        if not attendance_list:
-            # frappe.msgprint(f"No attendance found for Leave Application: {doc.name}")
+
+        if not attendance_dates:
             return
-            
-        for att in attendance_list:
-            att_doc = frappe.db.get_value("Attendance", att.name, ["attendance_date", "name", "status"], as_dict=True)
-            attendance_date = att_doc.attendance_date
 
-            mil_name = frappe.db.get_value(
-                "Monthly In-Out Log",
-                {
-                    "employee": doc.employee,
-                    "company": doc.company,
-                    "attendance_date": attendance_date,
-                    "docstatus": ["in", [0, 1]],
-                },
-                "name",
-            )
+        log_by_date = {}
+        for log in frappe.get_all(
+            "Monthly In-Out Log",
+            filters={
+                "employee": doc.employee,
+                "company": doc.company,
+                "attendance_date": ["in", attendance_dates],
+                "docstatus": ["in", [0, 1]],
+            },
+            fields=["name", "attendance_date"],
+            ignore_permissions=True,
+        ):
+            log_by_date.setdefault(getdate(log.attendance_date), log.name)
 
+        for attendance_date in attendance_dates:
+            mil_name = log_by_date.get(getdate(attendance_date))
             if not mil_name:
-                # frappe.msgprint(f"No Monthly In-Out Log found for {attendance_date}")
                 return
 
-            mil = frappe.db.get_value("Monthly In-Out Log", mil_name, ["company", "employee"], as_dict=True)
-
             res = get_attendance_details_by_date(
-                mil.company,
-                mil.employee,
-                attendance_date
+                doc.company, doc.employee, attendance_date
             )
 
             records = res.get("records") or []
             if not records:
-                # frappe.msgprint(f"No records found for {attendance_date}")
                 return
 
             record = records[0]
-            # frappe.msgprint(f"Status : {record.get('status')} <br> Attendance status : {att_doc.status}")
 
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "status", record.get("status"))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "in_time", record.get("in_time"))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "out_time", record.get("out_time"))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "spent_hrs", fmt_td_or_value(record.get("spent_hrs") or record.get("spent_hours")))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "net_wrk_hrs", fmt_td_or_value(record.get("net_wrk_hrs")))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "late", record.get("late", 0) or record.get("late_entry", 0))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "late_hrs", fmt_td_or_value(record.get("late_hrs")))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "early_hrs", fmt_td_or_value(record.get("early_hrs")))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "ot_hrs", fmt_td_or_value(record.get("ot_hours") or record.get("othrs")))
-            frappe.db.set_value("Monthly In-Out Log", mil_name, "p_out_hrs", fmt_td_or_value(record.get("p_out_hrs")))
+            # Written one field at a time, in this order, so a failure on a later
+            # field keeps the earlier fields saved, as before.
+            field_values = [
+                ("status", record.get("status")),
+                ("in_time", record.get("in_time")),
+                ("out_time", record.get("out_time")),
+                (
+                    "spent_hrs",
+                    fmt_td_or_value(
+                        record.get("spent_hrs") or record.get("spent_hours")
+                    ),
+                ),
+                ("net_wrk_hrs", fmt_td_or_value(record.get("net_wrk_hrs"))),
+                ("late", record.get("late", 0) or record.get("late_entry", 0)),
+                ("late_hrs", fmt_td_or_value(record.get("late_hrs"))),
+                ("early_hrs", fmt_td_or_value(record.get("early_hrs"))),
+                (
+                    "ot_hrs",
+                    fmt_td_or_value(record.get("ot_hours") or record.get("othrs")),
+                ),
+                ("p_out_hrs", fmt_td_or_value(record.get("p_out_hrs"))),
+            ]
+            for fieldname, value in field_values:
+                frappe.db.set_value("Monthly In-Out Log", mil_name, fieldname, value)
+    except Exception:
+        frappe.log_error(
+            title="Monthly In-Out Log Update Error - Leave Application",
+            message=frappe.get_traceback(),
+        )
 
-            frappe.db.commit()
-    except Exception as e:
-        # frappe.msgprint(f"Error updating Monthly In-Out Log: {e}")
-        frappe.log_error(message=f"Error updating Monthly In-Out Log: {e}", title="Monthly In-Out Log Update Error - Leave Application")
 
-###########################################################################################################
-
-
-
-################################### New Sandwidch Rule #############################################
-#### Date : 20 Feb 2025
-
-
-def _validate_sandwich_rule(doc, method=''):
+def _validate_sandwich_rule(doc, method=""):
     """
     Purpose:
         Detect sandwich holiday dates before submission
@@ -252,14 +268,14 @@ def _validate_sandwich_rule(doc, method=''):
         return
 
     sandwich_dates = get_sandwich_dates(doc)
-    # frappe.msgprint(f"Sandwidch dates: {sandwich_dates}")
 
     if sandwich_dates:
-        formatted = ", ".join(d.strftime("%d-%m-%Y") for d in sandwich_dates)
+        formatted = ", ".join(d.strftime("%d-%m-%Y") for d in sorted(sandwich_dates))
 
         frappe.msgprint(
-            f"<b>Sandwich Rule Applied</b><br>"
-            f"Following holiday(s) will be counted as Leave:<br>{formatted}"
+            _(
+                "<b>Sandwich Rule Applied</b><br>Following holiday(s) will be counted as Leave:<br>{0}"
+            ).format(formatted)
         )
 
 
@@ -284,13 +300,6 @@ def _on_submit(doc, method):
         return
 
     sandwich_dates = get_sandwich_dates(doc)
-    # if sandwich_dates:
-    #     formatted = ", ".join(d.strftime("%d-%m-%Y") for d in sandwich_dates)
-
-    #     frappe.msgprint(
-    #         f"<b>Sandwich Rule Applied</b><br>"
-    #         f"Following holiday(s) will be counted as Leave:<br>{formatted}"
-    #     )
 
     public_holidays, weekly_offs = get_holiday_dates(doc.employee)
 
@@ -302,7 +311,6 @@ def _on_submit(doc, method):
     current = from_date
 
     while current <= to_date:
-
         if current in public_holidays:
             if current in sandwich_dates:
                 final_leave_dates.append(current)
@@ -316,11 +324,10 @@ def _on_submit(doc, method):
     try:
         _create_attendance_records(doc, final_leave_dates, sandwich_dates)
     except Exception as e:
-        frappe.db.rollback()
-        frappe.log_error(f"Error creating attendance records: {e}")
-        frappe.throw(f"Error creating attendance records: {e}")
-
-
+        frappe.log_error(
+            title="Leave Application Attendance Error", message=frappe.get_traceback()
+        )
+        frappe.throw(_("Error creating attendance records: {0}").format(e))
 
 
 def get_sandwich_dates(doc):
@@ -352,11 +359,11 @@ def get_sandwich_dates(doc):
         - Multi-day leave ranges
 
     Returns:
-        List of holiday dates to be treated as Leave.
+        Set of holiday dates to be treated as Leave.
     """
 
     if doc.leave_type != "Casual Leave":
-        return []
+        return set()
 
     employee = doc.employee
 
@@ -366,34 +373,60 @@ def get_sandwich_dates(doc):
     from_date = getdate(doc.from_date)
     to_date = getdate(doc.to_date)
 
-    holidays_in_range = [
-        d for d in holiday_dates if from_date <= d <= to_date
-    ]
+    holidays_in_range = [d for d in holiday_dates if from_date <= d <= to_date]
 
     if not holidays_in_range:
-        return []
+        return set()
 
-    sandwich_dates = []
+    sandwich_dates = set()
     holiday_blocks = get_continuous_blocks(holidays_in_range)
 
+    boundary_days = set()
     for block in holiday_blocks:
+        for day in (add_days(block[0], -1), add_days(block[-1], 1)):
+            if not (from_date <= day <= to_date):
+                boundary_days.add(day)
 
-        block_start = block[0]
-        block_end = block[-1]
+    boundary_attendance = get_boundary_attendance(employee, boundary_days)
 
-        left_day = add_days(block_start, -1)
-        right_day = add_days(block_end, 1)
+    for block in holiday_blocks:
+        left_day = add_days(block[0], -1)
+        right_day = add_days(block[-1], 1)
 
-        left_status = get_day_status(employee, left_day, doc)
-        right_status = get_day_status(employee, right_day, doc)
+        left_status = get_day_status(employee, left_day, doc, boundary_attendance)
+        right_status = get_day_status(employee, right_day, doc, boundary_attendance)
 
-        if (
-            left_status in ["Casual Leave", "Absent"]
-            and right_status in ["Casual Leave", "Absent"]
-        ):
-            sandwich_dates.extend(block)
+        if left_status in ["Casual Leave", "Absent"] and right_status in [
+            "Casual Leave",
+            "Absent",
+        ]:
+            sandwich_dates.update(block)
 
     return sandwich_dates
+
+
+def get_boundary_attendance(employee, dates):
+    """Return submitted Attendance of the employee for the given dates, keyed by date."""
+    if not dates:
+        return {}
+
+    attendance_list = frappe.get_all(
+        "Attendance",
+        filters={
+            "employee": employee,
+            "attendance_date": ["in", list(dates)],
+            "docstatus": 1,
+        },
+        fields=["attendance_date", "status", "leave_type"],
+        ignore_permissions=True,
+    )
+
+    attendance_by_date = {}
+    for row in attendance_list:
+        attendance_by_date.setdefault(getdate(row.attendance_date), row)
+
+    return attendance_by_date
+
 
 def get_continuous_blocks(dates):
     """
@@ -439,7 +472,8 @@ def get_continuous_blocks(dates):
     blocks.append(current_block)
     return blocks
 
-def get_day_status(employee, date, current_doc):
+
+def get_day_status(employee, date, current_doc, attendance_by_date=None):
     """
     Determine the status of a specific date for an employee.
 
@@ -452,28 +486,30 @@ def get_day_status(employee, date, current_doc):
         - 'Absent'
         - 'Present'
     """
-     # 1️⃣ Check current leave application (important for future leave)
     if current_doc:
-        if (
-            current_doc.employee == employee
-            and getdate(current_doc.from_date) <= date <= getdate(current_doc.to_date)
-        ):
+        if current_doc.employee == employee and getdate(
+            current_doc.from_date
+        ) <= date <= getdate(current_doc.to_date):
             return current_doc.leave_type
 
-    attendance = frappe.db.get_value(
-        "Attendance",
-        {"employee": employee, "attendance_date": date, "docstatus": 1},
-        ["status", "leave_type"],
-        as_dict=True
-    )
+    if attendance_by_date is None:
+        attendance = frappe.db.get_value(
+            "Attendance",
+            {"employee": employee, "attendance_date": date, "docstatus": 1},
+            ["status", "leave_type"],
+            as_dict=True,
+        )
+    else:
+        attendance = attendance_by_date.get(getdate(date))
 
     if attendance and attendance.status == "Absent":
         return "Absent"
-    
+
     if attendance and attendance.status == "On Leave":
         return attendance.leave_type
 
     return "Present"
+
 
 def get_holiday_dates(employee):
     """
@@ -484,9 +520,7 @@ def get_holiday_dates(employee):
             (public_holidays_set, weekly_off_set)
     """
 
-    holiday_list = frappe.db.get_value(
-        "Employee", employee, "holiday_list"
-    )
+    holiday_list = frappe.db.get_value("Employee", employee, "holiday_list")
 
     if not holiday_list:
         return set(), set()
@@ -494,7 +528,7 @@ def get_holiday_dates(employee):
     holidays = frappe.get_all(
         "Holiday",
         filters={"parent": holiday_list},
-        fields=["holiday_date", "weekly_off"]
+        fields=["holiday_date", "weekly_off"],
     )
 
     public_holidays = set()
@@ -509,6 +543,7 @@ def get_holiday_dates(employee):
 
     return public_holidays, weekly_offs
 
+
 def _create_attendance_records(doc, dates, sandwich_dates):
     """
     Create Attendance records for given dates.
@@ -519,50 +554,59 @@ def _create_attendance_records(doc, dates, sandwich_dates):
         - Links attendance to Leave Application
         - Submits attendance automatically
     """
-    sandwich_dates = [str(d) for d in sandwich_dates]
+    dates = [getdate(d) for d in dates]
+    if not dates:
+        return
+
+    sandwich_dates = {getdate(d) for d in sandwich_dates}
+
+    existing_attendance = {}
+    for row in frappe.get_all(
+        "Attendance",
+        filters={
+            "employee": doc.employee,
+            "attendance_date": ["between", [min(dates), max(dates)]],
+        },
+        fields=["name", "docstatus", "attendance_date"],
+        ignore_permissions=True,
+    ):
+        existing_attendance.setdefault(getdate(row.attendance_date), row)
 
     for date in dates:
-        
-        date = getdate(date)
-
-        attendance = frappe.db.get_value(
-            "Attendance",
-            {"employee": doc.employee, "attendance_date": date},
-            ["name", "docstatus"],
-            as_dict=True
-        )
+        attendance = existing_attendance.get(date)
 
         if attendance:
             if attendance.docstatus == 2:
                 frappe.delete_doc("Attendance", attendance.name, force=1)
             else:
                 continue
-        
-        # frappe.msgprint(f"Date {date} ----- {sandwich_dates} <br> is Date in Sandwich Dates: {str(date) in sandwich_dates}")
-        if str(date) in sandwich_dates:
-            # frappe.msgprint(f"Creating attendance record for sandwich date as Leave Without Pay: {date}")
+
+        if date in sandwich_dates:
             attendance_doc = frappe.new_doc("Attendance")
-            attendance_doc.update({
-                "employee": doc.employee,
-                "attendance_date": date,
-                "status": "On Leave",
-                "leave_type": "Leave Without Pay",
-            })
+            attendance_doc.update(
+                {
+                    "employee": doc.employee,
+                    "attendance_date": date,
+                    "status": "On Leave",
+                    "leave_type": "Leave Without Pay",
+                }
+            )
             attendance_doc.insert(ignore_permissions=True)
             attendance_doc.submit()
-            attendance_doc.db_set({"leave_type": "Leave Without Pay", "leave_application": ''})
+            attendance_doc.db_set(
+                {"leave_type": "Leave Without Pay", "leave_application": ""}
+            )
 
         else:
             attendance_doc = frappe.new_doc("Attendance")
-            attendance_doc.update({
-                "employee": doc.employee,
-                "attendance_date": date,
-                "status": "On Leave",
-                "leave_type": doc.leave_type,
-                "leave_application": doc.name
-            })
+            attendance_doc.update(
+                {
+                    "employee": doc.employee,
+                    "attendance_date": date,
+                    "status": "On Leave",
+                    "leave_type": doc.leave_type,
+                    "leave_application": doc.name,
+                }
+            )
             attendance_doc.insert(ignore_permissions=True)
             attendance_doc.submit()
-
-        # frappe.msgprint(f"Created attendance record: {attendance_doc.as_dict()}")
-####################################################################################################
