@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from typing import List, Optional
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, get_first_day, getdate, today
 
 from gke_customization.gke_hrms.report.pf_challan_report.pf_challan_report import (
@@ -35,9 +36,9 @@ def check_sadwitch_rule():
     # Date range calculation
     # --------------------------------------------------
     if not manual:
-        today = date.today()
-        formatted_to_date = today
-        formatted_from_date = today - timedelta(days=SANDWICH_RULE_LOOKBACK_DAYS)
+        current_date = date.today()
+        formatted_to_date = current_date
+        formatted_from_date = current_date - timedelta(days=SANDWICH_RULE_LOOKBACK_DAYS)
 
     # --------------------------------------------------
     # Fetch Absent + On Leave attendances
@@ -238,11 +239,9 @@ def check_sadwitch_rule():
 def check():
     employee_id = "HR-EMP-00921"
 
-    today = date.today()
-    from_date = get_first_day(today)
-    to_date = today
-    # from_date = getdate('2025-03-01')
-    # to_date = getdate('2025-03-31')
+    current_date = date.today()
+    from_date = get_first_day(current_date)
+    to_date = current_date
 
     absent_attendances = frappe.get_all(
         "Attendance",
@@ -252,74 +251,80 @@ def check():
             "employee": employee_id,
             "attendance_date": ["between", [from_date, to_date]],
         },
-        fields=["name", "employee", "attendance_date"],
+        fields=["attendance_date"],
     )
 
     if not absent_attendances:
-        return "No absent or on-leave records found."
+        return _("No absent or on-leave records found.")
 
-    holiday_list = frappe.db.get_value("Employee", employee_id, "holiday_list")
-    if not holiday_list:
-        return "No holiday list set for employee."
+    employee_details = frappe.db.get_value(
+        "Employee", employee_id, ["holiday_list", "company"], as_dict=True
+    )
+    if not employee_details or not employee_details.holiday_list:
+        return _("No holiday list set for employee.")
 
     holidays = frappe.get_all(
         "Holiday",
-        filters={"parent": holiday_list},
+        filters={"parent": employee_details.holiday_list},
         fields=["holiday_date", "weekly_off"],
         order_by="holiday_date asc",
     )
 
-    holiday_dates = {getdate(h["holiday_date"]) for h in holidays}
-    attendance_dates = {getdate(a["attendance_date"]) for a in absent_attendances}
+    weekly_off_by_date = {}
+    for holiday in holidays:
+        weekly_off_by_date[getdate(holiday.holiday_date)] = holiday.weekly_off
 
-    holidays_to_insert = []
+    attendance_dates = {getdate(a.attendance_date) for a in absent_attendances}
 
-    for holiday in holiday_dates:
-        if not (from_date <= holiday <= to_date):
+    sandwiched_holidays = []
+    for holiday_date, is_week_off in weekly_off_by_date.items():
+        if not (from_date <= holiday_date <= to_date) or is_week_off:
             continue
 
-        holiday_doc = next(
-            (h for h in holidays if getdate(h["holiday_date"]) == holiday), None
-        )
-        is_week_off = holiday_doc.get("weekly_off", 0) if holiday_doc else 0
-
-        if is_week_off:
-            continue
-
-        prev_day = add_days(holiday, -1)
-        next_day = add_days(holiday, 1)
-
+        prev_day = add_days(holiday_date, -1)
+        next_day = add_days(holiday_date, 1)
         if prev_day in attendance_dates and next_day in attendance_dates:
-            holidays_to_insert.append({"employee": employee_id, "date": holiday})
+            sandwiched_holidays.append(holiday_date)
 
-    for entry in holidays_to_insert:
-        att_date = entry["date"]
-        existing = frappe.get_all(
+    if not sandwiched_holidays:
+        return _("LOP holiday marking done for {0} from {1} to {2}.").format(
+            employee_id, from_date, to_date
+        )
+
+    existing_attendance_dates = {
+        getdate(d)
+        for d in frappe.get_all(
             "Attendance",
             filters={
                 "employee": employee_id,
-                "attendance_date": att_date,
+                "attendance_date": ["in", sandwiched_holidays],
                 "docstatus": ["!=", 2],
             },
-            fields=["name"],
+            pluck="attendance_date",
         )
+    }
 
-        if not existing:
-            new_doc = frappe.get_doc(
-                {
-                    "doctype": "Attendance",
-                    "employee": employee_id,
-                    "attendance_date": att_date,
-                    "status": "On Leave",
-                    "leave_type": "Leave Without Pay",
-                    "company": frappe.db.get_value("Employee", employee_id, "company"),
-                    "docstatus": 1,
-                }
-            )
-            new_doc.insert(ignore_permissions=True)
+    for holiday_date in sandwiched_holidays:
+        if holiday_date in existing_attendance_dates:
+            continue
+
+        new_doc = frappe.get_doc(
+            {
+                "doctype": "Attendance",
+                "employee": employee_id,
+                "attendance_date": holiday_date,
+                "status": "On Leave",
+                "leave_type": "Leave Without Pay",
+                "company": employee_details.company,
+                "docstatus": 1,
+            }
+        )
+        new_doc.insert(ignore_permissions=True)
 
     frappe.db.commit()
-    return f"LOP holiday marking done for {employee_id} from {from_date} to {to_date}."
+    return _("LOP holiday marking done for {0} from {1} to {2}.").format(
+        employee_id, from_date, to_date
+    )
 
 
 @frappe.whitelist()
