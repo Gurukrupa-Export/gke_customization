@@ -362,7 +362,7 @@ def get_data(filters):
                       AND p.type = 'Receive'
                       AND p.docstatus < 2
                 ) THEN 'Yes'
-                ELSE ''
+                ELSE 'No'
             END AS receive_confirm,
             '' AS jangad_lock_date,
             '' AS jangad_lock_time,
