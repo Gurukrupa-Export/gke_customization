@@ -1,0 +1,253 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "DAL-.YYYY.-.#####",
+ "creation": "2026-12-12 09:38:57.038568",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "employee",
+  "assignment_date",
+  "assignment_type",
+  "duty_status",
+  "record_status",
+  "left_duty_at",
+  "leave_reason",
+  "column_break_jgzw",
+  "branch",
+  "employee_name",
+  "shift",
+  "action",
+  "department",
+  "gender",
+  "section_break_bptc",
+  "previous_building",
+  "previous_floor",
+  "new_building",
+  "new_floor",
+  "event_key",
+  "notification_user",
+  "building",
+  "floor",
+  "column_break_npvn",
+  "reason",
+  "assigned_by",
+  "assignment_timestamp",
+  "event_history"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assignment_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Assignment Date",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "assignment_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Assignment Type",
+   "options": "Regular Duty\nOT Allocation",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_jgzw",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Select",
+   "label": "Shift",
+   "options": "7:30 TO 19:30\n7:45 TO 18:45\n20:00 TO 08:00",
+   "read_only": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "options": "Assigned\nReassigned\nSwitched Places\nLeft Duty\nCancelled"
+  },
+  {
+   "fieldname": "section_break_bptc",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "previous_building",
+   "fieldtype": "Select",
+   "label": "Previous Building",
+   "options": "Amrut\nShubh\nLabh",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_floor",
+   "fieldtype": "Select",
+   "label": "Previous Floor",
+   "options": "1 Floor\n2 Floor\n3 Floor\n4 Floor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_building",
+   "fieldtype": "Select",
+   "label": "New Building",
+   "options": "Amrut\nShubh\nLabh",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_floor",
+   "fieldtype": "Select",
+   "label": "New Floor",
+   "options": "1 Floor\n2 Floor\n3 Floor\n4 Floor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_npvn",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assigned_by",
+   "fieldtype": "Link",
+   "label": "Assigned By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assignment_timestamp",
+   "fieldtype": "Datetime",
+   "label": "Assignment Timestamp",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Notification Event Key",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "notification_user",
+   "fieldtype": "Link",
+   "label": "Notified User",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department"
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gender",
+   "fieldtype": "Data",
+   "label": "Gender"
+  },
+  {
+   "fieldname": "building",
+   "fieldtype": "Select",
+   "label": "Building",
+   "options": "Amrut\nShubh\nLabh"
+  },
+  {
+   "fieldname": "floor",
+   "fieldtype": "Select",
+   "label": "Floor",
+   "options": "1 Floor\n2 Floor\n3 Floor\n4 Floor"
+  },
+  {
+   "fieldname": "duty_status",
+   "fieldtype": "Select",
+   "label": "Duty Status"
+  },
+  {
+   "fieldname": "record_status",
+   "fieldtype": "Select",
+   "label": "Record Status",
+   "options": "Active\nCancelled\nHistorical"
+  },
+  {
+   "fieldname": "left_duty_at",
+   "fieldtype": "Datetime",
+   "label": "Left Duty At"
+  },
+  {
+   "fieldname": "leave_reason",
+   "fieldtype": "Small Text",
+   "label": "Leave Reason"
+  },
+  {
+   "fieldname": "event_history",
+   "fieldtype": "Long Text",
+   "label": "Event History"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-26 22:44:13.271035",
+ "modified_by": "nitin_k@gkexport.com",
+ "module": "Security Management",
+ "name": "Duty Assignment Log",
+ "naming_rule": "Expression",
+ "owner": "nitin_k@gkexport.com",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
