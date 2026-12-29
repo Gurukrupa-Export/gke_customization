@@ -359,6 +359,11 @@ doc_events = {
         "before_validate": "gke_customization.gke_order_forms.doc_events.item.set_numeric_attribute_values",
         "on_update": "gke_customization.gke_order_forms.doc_events.kggk_sync.item_on_update",
     },
+    "Parent Manufacturing Order": {
+        # Runs after the PMO's own before_submit (which resolves the diamond grade): lists every
+        # missing Finding / Diamond item code instead of stopping at the first.
+        "before_submit": "gke_customization.gke_order_forms.pmo_item_requests.validate_pmo_items",
+    },
     "BOM": {
         # "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk",
         "on_update": "gke_customization.gke_order_forms.doc_events.kggk_sync.bom_on_update",

@@ -2,14 +2,34 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.model.workflow import apply_workflow
 
+# Raw material requests leave "Send to Account" for their own step, where the Raw Material
+# Approver approves or rejects them. Set up by patches/item_request_raw_material_workflow.py.
+RAW_MATERIAL_VERIFY_ACTION = "Send for Verification"
+RAW_MATERIAL_VERIFY_STATE = "Pending Verification"
+
+
 class ItemRequest(Document):
+	def validate(self):
+		self.validate_rejection_reason()
+
 	def after_insert(self):
 		if self.select_raw_material and self.workflow_state == "Send to Account":
-			apply_workflow(self, "Approve") 
+			apply_workflow(self, RAW_MATERIAL_VERIFY_ACTION)
+
+	def validate_rejection_reason(self):
+		"""A raw material request rejected from Pending Verification must say why."""
+		if not self.select_raw_material or self.workflow_state != "Rejected":
+			return
+		before = self.get_doc_before_save()
+		if not before or before.workflow_state != RAW_MATERIAL_VERIFY_STATE:
+			return
+		if not (self.rejection_reason or "").strip():
+			frappe.throw(_("Enter a rejection reason before rejecting this request."))
 
 	def before_save(self):
 		if self.workflow_state == 'Approved':
