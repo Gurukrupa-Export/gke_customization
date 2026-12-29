@@ -1,18 +1,16 @@
 import frappe
 from frappe import _
-import hrms
-from frappe.utils import cint, get_datetime
-
-from hrms.hr.doctype.shift_assignment.shift_assignment import get_actual_start_end_datetime_of_shift
+from frappe.utils import get_datetime
+from hrms.hr.doctype.employee_checkin.employee_checkin import EmployeeCheckin
+from hrms.hr.doctype.shift_assignment.shift_assignment import (
+    get_actual_start_end_datetime_of_shift,
+    get_exact_shift,
+)
 from hrms.hr.doctype.shift_type.shift_type import get_employee_shift
-
 from hrms.hr.utils import (
-	get_distance_between_coordinates,
-	set_geolocation_from_coordinates,
-	validate_active_employee,
+    validate_active_employee,
 )
 
-from hrms.hr.doctype.employee_checkin.employee_checkin import EmployeeCheckin
 
 class CustomEmployeeCheckin(EmployeeCheckin):
     def validate(self):
@@ -24,11 +22,17 @@ class CustomEmployeeCheckin(EmployeeCheckin):
 
     @frappe.whitelist()
     def fetch_shift(self):
-        if not (
-            shift_actual_timings := get_actual_start_end_datetime_of_shift(
+        # The biometric sync passes the shift timings it has already looked up for this punch
+        if self.flags.shift_timings:
+            shift_actual_timings = get_exact_shift(
+                self.flags.shift_timings, get_datetime(self.time)
+            )
+        else:
+            shift_actual_timings = get_actual_start_end_datetime_of_shift(
                 self.employee, get_datetime(self.time), True
             )
-        ):
+
+        if not shift_actual_timings:
             self.shift = None
             self.offshift = 1
             return
@@ -40,9 +44,9 @@ class CustomEmployeeCheckin(EmployeeCheckin):
             and not self.skip_auto_attendance
         ):
             frappe.throw(
-                _("Log Type is required for check-ins falling in the shift: {0}.").format(
-                    shift_actual_timings.shift_type.name
-                )
+                _(
+                    "Log Type is required for check-ins falling in the shift: {0}."
+                ).format(shift_actual_timings.shift_type.name)
             )
         assignment = frappe.get_all(
             "Shift Assignment",
@@ -56,8 +60,10 @@ class CustomEmployeeCheckin(EmployeeCheckin):
             pluck="shift_type",
         )
         if assignment:
-            shift_assigment = get_employee_shift(self.employee, get_datetime(self.time), True, "forward")
-            if(shift_actual_timings.shift_type.name != shift_assigment.shift_type.name):
+            shift_assigment = get_employee_shift(
+                self.employee, get_datetime(self.time), True, "forward"
+            )
+            if shift_actual_timings.shift_type.name != shift_assigment.shift_type.name:
                 self.offshift = 0
                 self.shift = shift_assigment.shift_type.name
                 self.shift_actual_start = shift_assigment.actual_start

@@ -3,89 +3,107 @@
 
 import frappe
 from frappe import _
+from frappe.query_builder import CustomFunction, Interval
+from frappe.query_builder.functions import CurDate, Date, Max
+from pypika.terms import ValueWrapper
+
 
 def execute(filters=None):
-	columns = get_columns(filters)
-	data = get_data(filters)
-	return columns, data
+    columns = get_columns(filters)
+    data = get_data(filters)
+    return columns, data
+
 
 def get_data(filters=None):
-	conditions = get_conditions(filters)
+    filters = filters or {}
+    employee = frappe.qb.DocType("Employee")
+    checkin = frappe.qb.DocType("Employee Checkin")
+    time_of = CustomFunction("TIME", ["value"])
 
-	if conditions:
-		data = frappe.db.sql(f"""SELECT 
-			e.employee as employee_id,e.employee_name as employee_name,
-			e.department as department,e.company as company,
-			e.designation as designation,'Absent' AS attendance,
-			MAX(DATE(ec.time)) AS lastCheckinDate,
-			MAX(TIME(ec.time)) AS lastCheckinTime 
-		FROM `tabEmployee` e 
-		LEFT JOIN `tabEmployee Checkin` ec 
-			ON e.employee = ec.employee AND DATE(ec.time) = CURDATE() 
-		{conditions} GROUP BY e.employee, e.employee_name, e.department, e.company
-		Order by e.department asc""", as_dict=1)
-	
-	return data
+    query = (
+        frappe.qb.from_(employee)
+        .left_join(checkin)
+        .on(
+            (employee.employee == checkin.employee)
+            & (checkin.time >= CurDate())
+            & (checkin.time < CurDate() + Interval(days=1))
+        )
+        .select(
+            employee.employee.as_("employee_id"),
+            employee.employee_name,
+            employee.department,
+            employee.company,
+            employee.designation,
+            ValueWrapper("Absent").as_("attendance"),
+            Max(Date(checkin.time)).as_("lastCheckinDate"),
+            Max(time_of(checkin.time)).as_("lastCheckinTime"),
+        )
+        .where(employee.status == "Active")
+        .where(checkin.employee.isnull())
+        .groupby(
+            employee.employee,
+            employee.employee_name,
+            employee.department,
+            employee.company,
+        )
+        .orderby(employee.department)
+        .orderby(employee.employee)
+    )
+
+    if filters.get("company"):
+        query = query.where(employee.company == filters.get("company"))
+
+    return query.run(as_dict=True)
+
 
 def get_columns(filters=None):
-	columns = [
-		{
-			"label": _("Employee ID"),
-			"fieldname": "employee_id",
-			"fieldtype": "Data",
-			"width": 0
-		},
-		{
-			"label": _("Employee Name"),
-			"fieldname": "employee_name",
-			"fieldtype": "Data",
-			"width": 0
-		},
-		{
-			"label": _("Department"),
-			"fieldname": "department",
-			"fieldtype": "Data",
-			"width": 150
-		},
-		{
-			"label": _("Company"),
-			"fieldname": "company",
-			"fieldtype": "Data",
-			"width": 0
-		},
-		{
-			"label": _("Designation"),
-			"fieldname": "designation",
-			"fieldtype": "Data",
-			"width": 0
-		},
-		{
-			"label": _("Attendance"),
-			"fieldname": "attendance",
-			"fieldtype": "Data",
-			"width": 0
-		},
-		{
-			"label": _("Last Checkin Date"),
-			"fieldname": "lastCheckinDate",
-			"fieldtype": "Date",
-			"width": 0
-		},
-		{
-			"label": _("Last Checkin Time"),
-			"fieldname": "lastCheckinTime",
-			"fieldtype": "Data",
-			"width": 0
-		}
-	]
-	return columns
-
-def get_conditions(filters):
-	filter_list = []
- 
-	if filters.get("company"):
-		filter_list.append(f'''e.company = "{filters.get("company")}" ''')
-
-	conditions = "WHERE e.status = 'Active' AND ec.employee IS NULL AND " + " AND ".join(filter_list) 
-	if conditions!='WHERE ':
-		return conditions
+    return [
+        {
+            "label": _("Employee ID"),
+            "fieldname": "employee_id",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+        {
+            "label": _("Employee Name"),
+            "fieldname": "employee_name",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+        {
+            "label": _("Department"),
+            "fieldname": "department",
+            "fieldtype": "Data",
+            "width": 150,
+        },
+        {
+            "label": _("Company"),
+            "fieldname": "company",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+        {
+            "label": _("Designation"),
+            "fieldname": "designation",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+        {
+            "label": _("Attendance"),
+            "fieldname": "attendance",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+        {
+            "label": _("Last Checkin Date"),
+            "fieldname": "lastCheckinDate",
+            "fieldtype": "Date",
+            "width": 0,
+        },
+        {
+            "label": _("Last Checkin Time"),
+            "fieldname": "lastCheckinTime",
+            "fieldtype": "Data",
+            "width": 0,
+        },
+    ]

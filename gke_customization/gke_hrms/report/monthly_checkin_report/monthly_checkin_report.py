@@ -2,8 +2,11 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.utils import getdate, add_days, get_datetime, add_to_date, get_time
-from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import get_attendance_details_by_date
+from frappe.utils import add_days, add_to_date, get_datetime, get_time, getdate
+
+from gke_customization.gke_hrms.doctype.monthly_in_out_log.monthly_in_out_log import (
+    get_attendance_details_by_date,
+)
 
 # Roles that can see any employee / whole department (use exact role names)
 PRIVILEGED_ROLES = {"System Manager", "GK HR"}
@@ -57,6 +60,7 @@ def get_date_range(filters):
 
     return date_list
 
+
 def get_employee_list(employee, department=None):
     """
     Return a list of Employee IDs that report to the given employee, including the employee itself.
@@ -79,9 +83,12 @@ def get_employee_list(employee, department=None):
     # frappe.throw(str(employees))
 
     # selected employee first, no duplicates
-    employee_ids = [employee] + [emp["name"] for emp in employees if emp["name"] != employee]
+    employee_ids = [employee] + [
+        emp["name"] for emp in employees if emp["name"] != employee
+    ]
 
     return employee_ids
+
 
 def get_employee_holiday_and_weekoff(employee, company, from_date, to_date):
     hl_name = frappe.db.get_value("Employee", employee, "holiday_list")
@@ -103,7 +110,7 @@ def get_employee_holiday_and_weekoff(employee, company, from_date, to_date):
         "Holiday",
         {"parent": hl_name, "holiday_date": ["between", [from_date, to_date]]},
         ["holiday_date", "weekly_off"],
-        ignore_permissions=1
+        ignore_permissions=1,
     )
 
     wo = [row.holiday_date for row in holidays if row.weekly_off]
@@ -111,102 +118,199 @@ def get_employee_holiday_and_weekoff(employee, company, from_date, to_date):
 
     return holiday_dates, wo
 
-def get_employee_shift(employee, date):
-    # shift assignment for specific date
-    shift_type = frappe.db.get_value(
-        "Shift Assignment",
-        {
-            "employee": employee,
-            "start_date": ["<=", date],
-            "status": "Active",
-            "docstatus": 1
-        },
-        "shift_type",
-        order_by="start_date desc"
+
+def get_employee_map(employee_list):
+    employees = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", employee_list]},
+        fields=["name", "employee_name", "old_punch_id", "department", "default_shift"],
+        ignore_permissions=True,
     )
-
-    if not shift_type:
-        shift_type = frappe.db.get_value("Employee", employee, "default_shift")
-
-    if not shift_type:
-        return None, None, None
-
-    start_time, end_time = frappe.db.get_value("Shift Type", shift_type, ["start_time", "end_time"])
-
-    return start_time, end_time, shift_type
+    return {d.name: d for d in employees}
 
 
-def get_employee_checkins(employee, date):
-    start_time, end_time, shift_type = get_employee_shift(employee, date)
+def get_shift_map(employee_map, date_range):
+    """Return {(employee, date): (start_time, end_time, shift_type)}."""
+    if not employee_map or not date_range:
+        return {}
 
-    attendance = frappe.db.exists("Attendance", {"employee": employee, "attendance_date": date, "docstatus": 1})
-    attendance_data = {}
-    if attendance:
-        attendance_data = frappe.db.get_value("Attendance", {"employee": employee, "attendance_date": date, "docstatus": 1}, ["name", "in_time", "out_time", "custom_is_employee_attendance_tool"], as_dict=1)
+    assignments = frappe.get_all(
+        "Shift Assignment",
+        filters={
+            "employee": ["in", list(employee_map)],
+            "start_date": ["<=", max(date_range)],
+            "status": "Active",
+            "docstatus": 1,
+        },
+        fields=["employee", "start_date", "shift_type"],
+        order_by="start_date desc",
+        ignore_permissions=True,
+    )
+    assignment_map = {}
+    for row in assignments:
+        assignment_map.setdefault(row.employee, []).append(row)
 
-    if attendance_data and attendance_data.get("in_time") and attendance_data.get("out_time"):
-        start_dt = get_datetime(attendance_data.in_time)
-        end_dt = get_datetime(attendance_data.out_time)
-    # fallback if shift not found
-    elif not start_time or not end_time:
+    shift_types = {
+        d.name: (d.start_time, d.end_time)
+        for d in frappe.get_all(
+            "Shift Type",
+            fields=["name", "start_time", "end_time"],
+            ignore_permissions=True,
+        )
+    }
+
+    shift_map = {}
+    for emp, details in employee_map.items():
+        for date in date_range:
+            shift_type = (
+                next(
+                    (
+                        d.shift_type
+                        for d in assignment_map.get(emp, [])
+                        if d.start_date <= getdate(date)
+                    ),
+                    None,
+                )
+                or details.default_shift
+            )
+
+            if shift_type:
+                start_time, end_time = shift_types.get(shift_type, (None, None))
+                shift_map[(emp, date)] = (start_time, end_time, shift_type)
+
+    return shift_map
+
+
+def get_attendance_map(employee_list, date_range):
+    if not date_range:
+        return {}
+
+    attendance_list = frappe.get_all(
+        "Attendance",
+        filters={
+            "employee": ["in", employee_list],
+            "attendance_date": ["between", [min(date_range), max(date_range)]],
+            "docstatus": 1,
+        },
+        fields=[
+            "employee",
+            "attendance_date",
+            "in_time",
+            "out_time",
+            "custom_is_employee_attendance_tool",
+        ],
+        order_by="creation desc",
+        ignore_permissions=True,
+    )
+    attendance_map = {}
+    for row in attendance_list:
+        attendance_map.setdefault((row.employee, row.attendance_date), row)
+
+    return attendance_map
+
+
+def get_checkin_window(date, shift, attendance):
+    """Time range used for check-ins that are not matched by shift_actual_start."""
+    if attendance and attendance.in_time and attendance.out_time:
+        return get_datetime(attendance.in_time), get_datetime(attendance.out_time)
+
+    start_time, end_time = shift[0], shift[1]
+    if not start_time or not end_time:
         start_dt = get_datetime(str(date) + " 00:00:00")
-        end_dt = add_to_date(start_dt, days=1)
-    else:
-        start_dt = get_datetime(f"{date} {start_time}")
-        end_dt = get_datetime(f"{date} {end_time}")
+        return start_dt, add_to_date(start_dt, days=1)
 
-        # night shift handling
-        if get_time(end_time) < get_time(start_time):
-            end_dt = add_to_date(end_dt, days=1)
+    start_dt = get_datetime(f"{date} {start_time}")
+    end_dt = get_datetime(f"{date} {end_time}")
 
-        # add buffer (important)
-        start_dt = add_to_date(start_dt, minutes=-90)  # -1.5 hrs buffer
-        end_dt = add_to_date(end_dt, minutes=90)       # +1.5 hrs buffer
+    if get_time(end_time) < get_time(start_time):
+        end_dt = add_to_date(end_dt, days=1)
 
-    checkins = frappe.get_all(
+    return add_to_date(start_dt, minutes=-90), add_to_date(end_dt, minutes=90)
+
+
+def get_checkin_map(employee_list, date_range, shift_map, attendance_map):
+    """Return {(employee, date): check-ins sorted by time}."""
+    if not employee_list or not date_range:
+        return {}
+
+    shift_checkins = frappe.get_all(
         "Employee Checkin",
         filters={
-            "employee": employee,
-            "shift_actual_start": ["between", [f"{date} 00:00:00", f"{date} 23:59:59"]]
+            "employee": ["in", employee_list],
+            "shift_actual_start": [
+                "between",
+                [f"{min(date_range)} 00:00:00", f"{max(date_range)} 23:59:59"],
+            ],
         },
-        fields=["time", "log_type"],
-        order_by="time asc"
+        fields=["employee", "time", "log_type", "shift_actual_start"],
+        order_by="time asc",
     )
+    checkin_map = {}
+    for row in shift_checkins:
+        checkin_map.setdefault(
+            (row.employee, getdate(row.shift_actual_start)), []
+        ).append(row)
 
-    # fallback focheckinsr checkins without shift data
-    if not checkins:
-        checkins = frappe.get_all(
-            "Employee Checkin",
-            filters={
-                "employee": employee,
-                "time": ["between", [start_dt, end_dt]]
-            },
-            fields=["time", "log_type"],
-            order_by="time asc"
+    windows = {
+        (emp, date): get_checkin_window(
+            date,
+            shift_map.get((emp, date), (None, None, None)),
+            attendance_map.get((emp, getdate(date))),
         )
-    
+        for emp in employee_list
+        for date in date_range
+        if (emp, getdate(date)) not in checkin_map
+    }
+    if not windows:
+        return checkin_map
+
+    fallback_employees = list({emp for emp, date in windows})
+    time_checkins = frappe.get_all(
+        "Employee Checkin",
+        filters={
+            "employee": ["in", fallback_employees],
+            "time": [
+                "between",
+                [
+                    min(w[0] for w in windows.values()),
+                    max(w[1] for w in windows.values()),
+                ],
+            ],
+        },
+        fields=["employee", "time", "log_type"],
+        order_by="time asc",
+    )
+    employee_checkins = {}
+    for row in time_checkins:
+        employee_checkins.setdefault(row.employee, []).append(row)
+
+    for (emp, date), (start_dt, end_dt) in windows.items():
+        checkin_map[(emp, getdate(date))] = [
+            d for d in employee_checkins.get(emp, []) if start_dt <= d.time <= end_dt
+        ]
+
+    return checkin_map
+
+
+def get_in_out_times(checkins, attendance):
     in_times = []
     out_times = []
 
-    # for row in checkins:
-    #     if row.log_type == "IN":
-    #         in_times.append(row.time.strftime("%H:%M:%S"))
-    #     elif row.log_type == "OUT":
-    #         out_times.append(row.time.strftime("%H:%M:%S"))
+    for index, checkin in enumerate(checkins):
+        times = in_times if index % 2 == 0 else out_times
+        times.append(checkin.time.strftime("%H:%M:%S"))
 
-    for i, row in enumerate(checkins):
-        if i % 2 == 0:
-            in_times.append(row.time.strftime("%H:%M:%S"))
-        else:
-            out_times.append(row.time.strftime("%H:%M:%S"))
+    error_status = "ERR" if len(checkins) % 2 else ""
 
-    error_status = ""
-    if len(checkins) % 2 != 0:
-        error_status = "ERR"
-
-    if (not in_times or not out_times) and attendance_data and attendance_data.get("custom_is_employee_attendance_tool") and attendance_data.get("in_time") and attendance_data.get("out_time"):
-        in_times.append(attendance_data.in_time.strftime("%H:%M:%S"))
-        out_times.append(attendance_data.out_time.strftime("%H:%M:%S"))
+    if (
+        (not in_times or not out_times)
+        and attendance
+        and attendance.custom_is_employee_attendance_tool
+        and attendance.in_time
+        and attendance.out_time
+    ):
+        in_times.append(attendance.in_time.strftime("%H:%M:%S"))
+        out_times.append(attendance.out_time.strftime("%H:%M:%S"))
 
     return in_times, out_times, error_status
 
@@ -231,7 +335,7 @@ def get_holiday_weekoff_map(employee_list, company, from_date, to_date):
         "Employee",
         filters={"name": ["in", employee_list]},
         fields=["name", "holiday_list", "default_shift"],
-        ignore_permissions=1
+        ignore_permissions=1,
     )
 
     emp_map = {e.name: e for e in employees}
@@ -245,14 +349,16 @@ def get_holiday_weekoff_map(employee_list, company, from_date, to_date):
             "Shift Type",
             filters={"name": ["in", shift_types]},
             fields=["name", "holiday_list"],
-            ignore_permissions=1
+            ignore_permissions=1,
         )
         shift_map = {s.name: s.holiday_list for s in shifts}
 
     # 3) Company fallback holiday list
     company_holiday_list = None
     if company:
-        company_holiday_list = frappe.db.get_value("Company", company, "default_holiday_list")
+        company_holiday_list = frappe.db.get_value(
+            "Company", company, "default_holiday_list"
+        )
 
     # 4) Resolve holiday list per employee
     emp_holiday_list = {}
@@ -282,11 +388,11 @@ def get_holiday_weekoff_map(employee_list, company, from_date, to_date):
         "Holiday",
         filters={
             "parent": ["in", holiday_lists],
-            "holiday_date": ["between", [from_date, to_date]]
+            "holiday_date": ["between", [from_date, to_date]],
         },
         fields=["parent", "holiday_date", "weekly_off"],
         order_by="holiday_date asc",
-        ignore_permissions=1
+        ignore_permissions=1,
     )
 
     # 7) Group by holiday list
@@ -376,18 +482,63 @@ def get_data(filters):
 
 def get_columns():
     columns = [
-        {"label": "Employee", "fieldname": "employee", "fieldtype": "Data", "width": 150},
-        {"label": "Employee Name", "fieldname": "employee_name", "fieldtype": "Data", "width": 200},
-        {"label": "Punch ID", "fieldname": "punch_id", "fieldtype": "Data", "width": 100},
-        {"label": "Department", "fieldname": "department", "fieldtype": "Data", "width": 150},
+        {
+            "label": "Employee",
+            "fieldname": "employee",
+            "fieldtype": "Data",
+            "width": 150,
+        },
+        {
+            "label": "Employee Name",
+            "fieldname": "employee_name",
+            "fieldtype": "Data",
+            "width": 200,
+        },
+        {
+            "label": "Punch ID",
+            "fieldname": "punch_id",
+            "fieldtype": "Data",
+            "width": 100,
+        },
+        {
+            "label": "Department",
+            "fieldname": "department",
+            "fieldtype": "Data",
+            "width": 150,
+        },
         {"label": "Date", "fieldname": "login_date", "fieldtype": "Date", "width": 120},
-        {"label": "Shift", "fieldname": "shift_type", "fieldtype": "Data", "width": 120},
-        {"label": "Attendance Status", "fieldname": "attendance_status", "fieldtype": "Data", "width": 150},
+        {
+            "label": "Shift",
+            "fieldname": "shift_type",
+            "fieldtype": "Data",
+            "width": 120,
+        },
+        {
+            "label": "Attendance Status",
+            "fieldname": "attendance_status",
+            "fieldtype": "Data",
+            "width": 150,
+        },
         {"label": "In Time", "fieldname": "in_time", "fieldtype": "Data", "width": 100},
-        {"label": "Out Time", "fieldname": "out_time", "fieldtype": "Data", "width": 100},
+        {
+            "label": "Out Time",
+            "fieldname": "out_time",
+            "fieldtype": "Data",
+            "width": 100,
+        },
         {"label": "Late", "fieldname": "late", "fieldtype": "Data", "width": 100},
-        {"label": "Late Hrs", "fieldname": "late_hrs", "fieldtype": "Time", "width": 100},
-        {"label": "Early Hrs", "fieldname": "early_hrs", "fieldtype": "Time", "width": 100},
+        {
+            "label": "Late Hrs",
+            "fieldname": "late_hrs",
+            "fieldtype": "Time",
+            "width": 100,
+        },
+        {
+            "label": "Early Hrs",
+            "fieldname": "early_hrs",
+            "fieldtype": "Time",
+            "width": 100,
+        },
         {"label": "OT Hrs", "fieldname": "ot_hours", "fieldtype": "Time", "width": 100},
     ]
     return columns
@@ -395,19 +546,21 @@ def get_columns():
 
 def process_data(attendance_details, date_range, holiday_map):
     report_data = []
+    employee_list = list(attendance_details)
+    employee_map = get_employee_map(employee_list)
+    shift_map = get_shift_map(employee_map, date_range)
+    attendance_map = get_attendance_map(employee_list, date_range)
+    checkin_map = get_checkin_map(employee_list, date_range, shift_map, attendance_map)
 
     for emp, emp_dates in attendance_details.items():
         emp_holidays = holiday_map.get(emp, {}).get("holidays", [])
         emp_weekoffs = holiday_map.get(emp, {}).get("weekoffs", [])
-
-        # fetched once per employee (not per date)
-        employee_details = frappe.db.get_value("Employee", emp, ["employee_name", "old_punch_id", "department", "default_shift"], as_dict=1) or frappe._dict()
+        employee_details = employee_map.get(emp) or frappe._dict()
 
         for date in date_range:
             record = emp_dates.get(date, {}) or {}
 
             attendance_status = record.get("status")
-            # frappe.msgprint(f"Attendance status for {emp} on {date}: {attendance_status}")
 
             if not attendance_status:
                 if date in emp_holidays:
@@ -417,26 +570,33 @@ def process_data(attendance_details, date_range, holiday_map):
                 else:
                     attendance_status = "XX"
 
-            if not attendance_status in ['Absent', 'On Leave',]:
-                all_in_times, all_out_times, error_status = get_employee_checkins(emp, date)
+            if attendance_status not in [
+                "Absent",
+                "On Leave",
+            ]:
+                all_in_times, all_out_times, error_status = get_in_out_times(
+                    checkin_map.get((emp, getdate(date)), []),
+                    attendance_map.get((emp, getdate(date))),
+                )
                 attendance_status = error_status if error_status else attendance_status
             else:
                 all_in_times, all_out_times = [], []
 
-            start_time, end_time, assigned_shift_type = get_employee_shift(emp, date)
+            assigned_shift_type = shift_map.get((emp, date), (None, None, None))[2]
 
             row = {
                 "employee": record.get("employee") or emp,
-                "employee_name": record.get("employee_name") or employee_details.get("employee_name"),
-                "punch_id": record.get("punch_id") or employee_details.get("old_punch_id"),
-                "department": record.get("department") or employee_details.get("department"),
+                "employee_name": record.get("employee_name")
+                or employee_details.get("employee_name"),
+                "punch_id": record.get("punch_id")
+                or employee_details.get("old_punch_id"),
+                "department": record.get("department")
+                or employee_details.get("department"),
                 "login_date": record.get("login_date") or date,
                 "shift_type": record.get("shift_type") or assigned_shift_type or "",
                 "attendance_status": attendance_status,
                 "in_time": ", ".join(all_in_times) or "",
-                # "in_time": record.get("in_time") or "",
                 "out_time": ", ".join(all_out_times) or "",
-                # "out_time": record.get("out_time") or "",
                 "late": record.get("late") or "",
                 "late_hrs": record.get("late_hrs"),
                 "early_hrs": record.get("early_hrs"),
