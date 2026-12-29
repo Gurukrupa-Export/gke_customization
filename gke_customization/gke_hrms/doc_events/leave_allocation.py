@@ -458,18 +458,15 @@ def compOff_leave_allocation():
     leave_type = frappe.db.get_value(
         "Leave Type", {"is_compensatory": 1}, ["name", "applicable_after"], as_dict=True
     )
-    emp_leave_grade = frappe.db.get_all(
+    if not leave_type:
+        return
+
+    allowed_grades = frappe.get_all(
         "Leave Employee Grade",
         filters={"parent": leave_type.name},
-        fields=["employee_grade"],
+        pluck="employee_grade",
     )
 
-    allowed_grades = [e.employee_grade for e in emp_leave_grade]
-
-    # today = to_date #frappe.utils.today()
-    # yesterday =  from_date #frappe.utils.add_days(today, -1)
-
-    # if to_date and from_date
     today = frappe.utils.today()
     yesterday = frappe.utils.add_days(today, -1)
 
@@ -483,29 +480,21 @@ def compOff_leave_allocation():
         as_dict=1,
     )
 
-    ab = []
-    for emp in emp_checkin:
-        employee_id = emp.get("employee")
-        checkin_date = emp.get("date")
+    weekoff_checkins = get_weekoff_checkins_of_allowed_grades(
+        emp_checkin, allowed_grades, yesterday, today
+    )
+    if not weekoff_checkins:
+        return
 
-        if not employee_id or not checkin_date:
-            continue
+    leave_policy_assignments = get_latest_leave_policy_assignments(
+        {row.employee for row in weekoff_checkins}
+    )
 
-        weekoff_date = is_holiday_or_weekoff(checkin_date, employee_id)
-        if not weekoff_date:
-            continue
-        ab.append(weekoff_date)
+    for emp in weekoff_checkins:
+        employee_id = emp.employee
+        weekoff_date = emp.date
 
-        emp_grade = frappe.db.get_value("Employee", employee_id, "grade")
-        if emp_grade not in allowed_grades:
-            continue
-
-        leave_policy_ass = frappe.db.get_value(
-            "Leave Policy Assignment",
-            {"employee": employee_id, "docstatus": 1},
-            ["name", "effective_from", "effective_to", "leave_policy"],
-            as_dict=True,
-        )
+        leave_policy_ass = leave_policy_assignments.get(employee_id)
         if not leave_policy_ass:
             continue
 
@@ -519,17 +508,15 @@ def compOff_leave_allocation():
                 "leave_type": leave_type.name,
                 "leave_policy_assignment": leave_policy_ass.name,
                 "docstatus": 1,
-                # "from_date": leave_policy_ass.effective_from,
                 "from_date": ["between", ["2025-05-01", leave_policy_ass.effective_to]],
-                # "to_date": leave_policy_ass.effective_to
                 "to_date": ["between", ["2025-05-01", leave_policy_ass.effective_to]],
             },
+            pluck="name",
+            limit=1,
         )
 
-        # frappe.throw(f"{weekoff_date},  {to_date} == {allocation} --- {employee_id} {leave_policy_ass.effective_from} {leave_policy_ass.effective_to}")
         if allocation:
-            # Already exists - update and create ledger
-            alloc_doc = frappe.get_doc("Leave Allocation", allocation)
+            alloc_doc = frappe.get_doc("Leave Allocation", allocation[0])
 
             # Avoid duplicate ledger entry on same weekoff_date
             existing_entry = frappe.db.exists(
@@ -553,7 +540,6 @@ def compOff_leave_allocation():
             create_additional_leave_ledger_entry(alloc_doc, 1, weekoff_date)
 
         else:
-            # Create new allocation
             alloc_doc = frappe.new_doc("Leave Allocation")
             alloc_doc.employee = employee_id
             alloc_doc.leave_type = leave_type.name
@@ -565,18 +551,64 @@ def compOff_leave_allocation():
             alloc_doc.docstatus = 1
             alloc_doc.insert(ignore_permissions=True)
             alloc_doc.submit()
-            # create_additional_leave_ledger_entry(alloc_doc, 1, posting_date=weekoff_date)
 
 
-def is_holiday_or_weekoff(date, employee):
-    holiday_list = frappe.db.get_value("Employee", employee, "holiday_list")
+def get_weekoff_checkins_of_allowed_grades(
+    emp_checkin, allowed_grades, from_date, to_date
+):
+    """Return the employee/date checkin rows that fall on the employee's weekly off and whose grade is allowed."""
+    employee_ids = {row.employee for row in emp_checkin if row.employee and row.date}
+    if not employee_ids or not allowed_grades:
+        return []
 
-    if not holiday_list:
-        return None
-
-    holiday_date = frappe.db.exists(
-        "Holiday",
-        {"parent": holiday_list, "weekly_off": 1, "holiday_date": getdate(date)},
+    employees = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", list(employee_ids)], "grade": ["in", allowed_grades]},
+        fields=["name", "holiday_list"],
     )
+    holiday_list_by_employee = {
+        emp.name: emp.holiday_list for emp in employees if emp.holiday_list
+    }
+    if not holiday_list_by_employee:
+        return []
 
-    return getdate(date) if holiday_date else None
+    weekly_offs = frappe.get_all(
+        "Holiday",
+        filters={
+            "parent": ["in", list(set(holiday_list_by_employee.values()))],
+            "weekly_off": 1,
+            "holiday_date": ["between", [from_date, to_date]],
+        },
+        fields=["parent", "holiday_date"],
+    )
+    weekly_off_keys = {
+        (holiday.parent, getdate(holiday.holiday_date)) for holiday in weekly_offs
+    }
+
+    weekoff_checkins = []
+    for row in emp_checkin:
+        holiday_list = holiday_list_by_employee.get(row.employee)
+        if (
+            holiday_list
+            and row.date
+            and (holiday_list, getdate(row.date)) in weekly_off_keys
+        ):
+            weekoff_checkins.append(
+                frappe._dict(employee=row.employee, date=getdate(row.date))
+            )
+
+    return weekoff_checkins
+
+
+def get_latest_leave_policy_assignments(employee_ids):
+    """Return the latest submitted Leave Policy Assignment for each employee."""
+    assignments = frappe.get_all(
+        "Leave Policy Assignment",
+        filters={"employee": ["in", list(employee_ids)], "docstatus": 1},
+        fields=["name", "employee", "effective_from", "effective_to", "leave_policy"],
+        order_by="creation desc",
+    )
+    latest_assignment_by_employee = {}
+    for assignment in assignments:
+        latest_assignment_by_employee.setdefault(assignment.employee, assignment)
+    return latest_assignment_by_employee
