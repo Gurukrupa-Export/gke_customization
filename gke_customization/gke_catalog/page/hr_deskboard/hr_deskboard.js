@@ -155,7 +155,6 @@ const HRD_DIA_CARDS = [
 	{ key: "apprentice_strength", label: __("Apprentice Strength") },
 	{ key: "offrole_strength", label: __("Off-Role Strength") },
 	{ key: "part_time_strength", label: __("Part-Time Strength") },
-	{ key: "trainee_strength", label: __("Trainee Strength") },
 	{ key: "male_strength", label: __("Male Strength") },
 	{ key: "female_strength", label: __("Female Strength") },
 ];
@@ -170,7 +169,7 @@ const HRD_PRED_CARDS = [
 	{ key: "likely_to_resign", label: __("Likely To Resign Employees") },
 	{ key: "retirement_forecast", label: __("Retirement Forecast") },
 	{ key: "recruitment_forecast", label: __("Recruitment Forecast") },
-	{ key: "salary_budget_forecast", label: __("Salary Budget Forecast") },
+	{ key: "salary_budget_forecast", label: __("Salary Budget Forecast"), sublabel: __("Monthly Average")},
 	{ key: "attrition_forecast", label: __("Attrition Forecast") },
 ];
 
@@ -233,10 +232,33 @@ class HRDeskboard {
 			const grade = $(e.currentTarget).attr("data-grade");
 			this.show_mp_details("grade", grade, `${__("Grade")}: ${grade}`);
 		});
-		this.page.main.on("click", "[data-att-card]", (e) => {
-			const k = $(e.currentTarget).data("att-card");
-			this.show_att_details(k, null, $(e.currentTarget).find(".hrd-label").text());
+		// this.page.main.on("click", "[data-att-card]", (e) => {
+		// 	const k = $(e.currentTarget).data("att-card");
+		// 	this.show_att_details(k, null, $(e.currentTarget).find(".hrd-label").text());
+		// });
+		// 1. Click on count number -> Opens popup modal
+		this.page.main.on("click", "[data-att-card] .hrd-value", (e) => {
+			e.stopPropagation();
+			const $card = $(e.currentTarget).closest("[data-att-card]");
+			const kind = $card.attr("data-att-card");
+			if (!["all", "critical", "involuntary", "voluntary"].includes(kind)) return;
+
+			this.show_att_details(kind, null, $card.find(".hrd-label").text());
 		});
+
+		// 2. Click on card body -> Shows & filters Branch, Department, and Reports
+		this.page.main.on("click", "[data-att-card]", (e) => {
+			const kind = $(e.currentTarget).attr("data-att-card");
+			if (!["all", "critical", "involuntary", "voluntary"].includes(kind)) return;
+
+			this.selected_att_type = this.selected_att_type === kind ? "" : kind;
+			this.page.main.find("[data-att-card]").removeClass("is-active");
+			if (this.selected_att_type) {
+				this.page.main.find(`[data-att-card="${kind}"]`).addClass("is-active");
+			}
+			this.refresh_attrition();
+		});
+
 		this.page.main.on("click", "[data-att-reason]", (e) => {
 			const v = $(e.currentTarget).attr("data-att-reason");
 			this.show_att_details("reason", v, `${__("Reason")}: ${v}`);
@@ -245,6 +267,11 @@ class HRDeskboard {
 			const $r = $(e.currentTarget);
 			this.show_att_details($r.attr("data-att-kind"), $r.attr("data-att-val"), $r.attr("data-att-val"));
 		});
+		this.page.main.on("click", "[data-att-tenure-val]", (e) => {
+			const v = $(e.currentTarget).attr("data-att-tenure-val");
+			this.show_att_details("tenure", v, `${__("Tenure of resignation")}: ${v}`);
+		});
+		
 		this.page.main.on("click", "[data-pay-card]", (e) => {
 			const k = $(e.currentTarget).data("pay-card");
 			this.pay_details(k, null, $(e.currentTarget).find(".hrd-label").text());
@@ -386,10 +413,11 @@ class HRDeskboard {
 			value: frappe.datetime.year_start(),
 		});
 		this.to_date = add("to_date", "To Date", "Date", null, { value: today });
-		
-		const ALLOWED_COMPANY = "Gurukrupa Export Private Limited";
-		
+
 		const $comp_col = $('<div class="col-sm-2 col-xs-6"></div>').appendTo($row);
+
+		// only showing Gurukrupa Export Private Limited company filter
+		const ALLOWED_COMPANY = "Gurukrupa Export Private Limited";
 		$comp_col.html(`
 			<label class="control-label" style="font-size:12px;margin-bottom:4px;">${__("Company")}</label>
 			<div class="dropdown hrd-comp-dd" style="position:relative;">
@@ -415,7 +443,6 @@ class HRDeskboard {
 				update_comp_label();
 			},
 		};
-		
 
 		this.branch = add("branch", "Branch", "Link", "Branch");
 		this.department = add("department", "Department", "Link", "Department");
@@ -462,14 +489,15 @@ class HRDeskboard {
 		const att = key === "attrition_retention"; // Company, Branch, Department
 		const adc = key === "attendance_discipline"; // Date range, Company, Department
 		const lv = key === "leave_management"; // Company, Department
-		const pay = key === "payroll_cost" || key === "hr_compliance" || key === "branch_hr"; // Company, Branch, Department
+		const hr = key === "hr_compliance";
+		const pay = key === "payroll_cost" || key === "branch_hr"; // Company, Branch, Department
 		const elc = key === "employee_lifecycle_dashboard";
 		const dia = key === "diamond_industry_dashboard";
 		const hrh = key === "hr_head_dashboard";
 		const pred = key === "predictive_analytics"; 
 		if (this.from_date) {
-			this.from_date.$col.toggle(!rec && !att && !lv && !pay && !elc && !dia && !pred);
-			this.to_date.$col.toggle(!rec && !att && !lv && !pay && !elc && !dia && !pred);
+			this.from_date.$col.toggle(!hr && !elc && !pred);
+			this.to_date.$col.toggle(!hr && !elc && !pred);
 			this.month.$col.toggle(key === "hr_compliance");
 			this.company.$col.toggle(!elc);
 			this.company.df.reqd = !elc ? 1 : 0;
@@ -544,7 +572,7 @@ class HRDeskboard {
 					from_date: f.from_date,
 					to_date: f.to_date
 				}
-			},		
+			},			
 			error: () => this.end_loading("manpower_planning", tok),
 			callback: (r) => {
 				this.end_loading("manpower_planning", tok); // show the pane first so charts get their width
@@ -707,7 +735,7 @@ class HRDeskboard {
 		const tok = this.begin_loading("recruitment");
 		frappe.call({
 			method: HRD_REC_METHOD,
-			args: { filters: { company: f.company, department: f.department } },
+			args: { filters: { company: f.company, department: f.department, from_date: f.from_date, to_date: f.to_date } },
 			error: () => this.end_loading("recruitment", tok),
 			callback: (r) => {
 				this.end_loading("recruitment", tok);
@@ -761,73 +789,276 @@ class HRDeskboard {
 			callback: (r) => {
 				const { columns = [], rows = [] } = r.message || {};
 				const esc = frappe.utils.escape_html;
-				const cell = (col, v) => {
+
+				const format_raw = (col, v) => {
 					if (v === null || v === undefined || v === "") return "";
 					if (col.fieldtype === "Date") return frappe.datetime.str_to_user(v);
-					if (col.fieldtype === "Link")
-						return `<a href="/app/${frappe.router.slug(col.options)}/${encodeURIComponent(v)}" target="_blank">${esc(v)}</a>`;
-					return esc(String(v));
+					return String(v);
 				};
+
+				const cell = (col, v) => {
+					const raw = format_raw(col, v);
+					if (!raw) return "";
+					if (col.fieldtype === "Link") {
+						return `<a href="/app/${frappe.router.slug(col.options)}/${encodeURIComponent(v)}" target="_blank">${esc(raw)}</a>`;
+					}
+					return esc(raw);
+				};
+
+				const colMap = Object.fromEntries(columns.map((c) => [c.fieldname, c]));
+				const getSubCol = (col) => colMap[`${col.fieldname}_name`] || null;
+
+				const uniqueItems = columns.map((c) => {
+					const subCol = getSubCol(c);
+					const map = new Map();
+					rows.forEach((row) => {
+						const val = format_raw(c, row[c.fieldname]);
+						if (!map.has(val)) {
+							map.set(val, subCol ? format_raw(subCol, row[subCol.fieldname]) : "");
+						}
+					});
+					return Array.from(map.entries())
+						.map(([val, sub]) => ({ val, sub }))
+						.sort((a, b) => a.val.localeCompare(b.val, undefined, { numeric: true }));
+				});
+
+				const styles = `
+					<style>
+						.hrd-ms-wrap { position: relative; min-width: 135px; }
+						.hrd-ms-box {
+							display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+							min-height: 28px; padding: 2px 8px;
+							background: var(--control-bg, #f4f5f6);
+							border: 1px solid var(--border-color, #d1d8dd);
+							border-radius: 6px; cursor: text; transition: all 0.15s ease;
+						}
+						.hrd-ms-box:focus-within {
+							background: var(--card-bg, #fff);
+							border-color: var(--gray-500, #8d99a6);
+							box-shadow: 0 0 0 2px rgba(36, 144, 239, 0.15);
+						}
+						.hrd-ms-input {
+							border: none !important; outline: none !important; box-shadow: none !important;
+							background: transparent !important; padding: 2px 0 !important;
+							font-size: 12px; flex: 1; min-width: 60px; color: var(--text-color);
+						}
+						.hrd-ms-chip {
+							display: inline-flex; align-items: center; gap: 4px;
+							background: var(--card-bg, #fff); border: 1px solid var(--border-color, #d1d8dd);
+							border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 600;
+							color: var(--text-color); max-width: 110px;
+						}
+						.hrd-ms-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+						.hrd-ms-chip i { cursor: pointer; opacity: 0.6; font-style: normal; }
+						.hrd-ms-chip i:hover { opacity: 1; }
+						.hrd-ms-menu {
+							display: none; position: absolute; top: calc(100% + 4px); left: 0;
+							min-width: 240px; max-height: 260px; overflow-y: auto;
+							background: var(--card-bg, #fff);
+							border: 1px solid var(--border-color, #e2e6ea);
+							border-radius: 8px; padding: 6px;
+							box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); z-index: 1050;
+						}
+						.hrd-ms-menu.open { display: block; }
+						.hrd-ms-opt {
+							display: flex; align-items: flex-start; gap: 8px;
+							padding: 7px 10px; border-radius: 6px; cursor: pointer;
+							transition: background 0.1s ease; margin-bottom: 2px;
+						}
+						.hrd-ms-opt:hover, .hrd-ms-opt.is-selected {
+							background: var(--control-bg, #f3f4f6);
+						}
+						.hrd-ms-opt input[type="checkbox"] {
+							margin-top: 3px; cursor: pointer; accent-color: var(--primary, #2490ef);
+						}
+						.hrd-ms-opt-text { display: flex; flex-direction: column; line-height: 1.3; }
+						.hrd-ms-opt-main { font-size: 12.5px; font-weight: 700; color: var(--text-color, #1f272e); }
+						.hrd-ms-opt-sub { font-size: 11.5px; font-weight: 400; color: var(--text-muted, #687178); margin-top: 2px; }
+					</style>
+				`;
+
 				const html = rows.length
-					? `<div style="max-height:60vh;overflow:auto">
+					? `${styles}
+					<div style="max-height:60vh;overflow:auto">
 						<table class="table table-bordered table-sm" style="margin:0">
-							<thead><tr class="hrd-head"><th>#</th>${columns
-						.map((c) => `<th>${__(c.label)}</th>`)
-						.join("")}</tr>
-							<tr class="hrd-filter-row"><th></th>${columns
-						.map(
-							(c, i) =>
-								`<th><input type="text" class="form-control input-xs hrd-col-search" data-col="${i}" placeholder="${__("Search")}"></th>`
-						)
-						.join("")}</tr></thead>
-							<tbody>${rows
-						.map(
-							(row, i) =>
-								`<tr><td>${i + 1}</td>${columns
-									.map((c) => `<td>${cell(c, row[c.fieldname])}</td>`)
-									.join("")}</tr>`
-						)
-						.join("")}</tbody>
-						</table></div>`
+							<thead>
+								<tr class="hrd-head">
+									<th>#</th>
+									${columns.map((c) => `<th>${__(c.label)}</th>`).join("")}
+								</tr>
+								<tr class="hrd-filter-row">
+									<th></th>
+									${columns
+										.map(
+											(c, i) => `
+										<th>
+											<div class="hrd-ms-wrap" data-col="${i}">
+												<div class="hrd-ms-box">
+													<input type="text" class="hrd-ms-input" placeholder="${esc(__(c.label))}">
+												</div>
+												<div class="hrd-ms-menu">
+													${uniqueItems[i]
+														.map(
+															(item) => `
+														<div class="hrd-ms-opt" data-val="${esc(item.val)}" data-search="${esc((item.val + " " + item.sub).toLowerCase())}">
+															<input type="checkbox" class="hrd-ms-chk" value="${esc(item.val)}">
+															<div class="hrd-ms-opt-text">
+																<span class="hrd-ms-opt-main">${item.val ? esc(item.val) : `<em class="text-muted">(${__("Blank")})</em>`}</span>
+																${item.sub ? `<span class="hrd-ms-opt-sub">${esc(item.sub)}</span>` : ""}
+															</div>
+														</div>`
+														)
+														.join("")}
+												</div>
+											</div>
+										</th>`
+										)
+										.join("")}
+								</tr>
+							</thead>
+							<tbody>
+								${rows
+									.map(
+										(row, i) => `
+									<tr>
+										<td>${i + 1}</td>
+										${columns
+											.map((c) => {
+												const raw = format_raw(c, row[c.fieldname]);
+												return `<td data-raw="${esc(raw)}">${cell(c, row[c.fieldname])}</td>`;
+											})
+											.join("")}
+									</tr>`
+									)
+									.join("")}
+							</tbody>
+						</table>
+					</div>`
 					: `<div class="text-muted text-center" style="padding:40px">${__("No records found")}</div>`;
+
 				const d = new frappe.ui.Dialog({
 					title: `${card.label} (${rows.length})`,
 					size: "extra-large",
 					fields: [{ fieldtype: "HTML", fieldname: "body", options: html }],
 				});
 				d.show();
+
 				const $body = d.$wrapper;
 				const $title = $body.find(".modal-title");
+
+				$body.find(".modal-body").css("overflow", "visible");
 				$body.find("thead th").css({
 					position: "sticky",
 					background: "var(--card-bg)",
-					zIndex: 2,
+					zIndex: 3,
 				});
 				$body.find(".hrd-head th").css("top", 0);
 				$body.find(".hrd-filter-row th").css({
 					top: $body.find(".hrd-head").outerHeight() + "px",
 					padding: "4px",
+					zIndex: 4,
 				});
-				$body.find(".hrd-col-search").css("min-width", "90px");
-				const apply = () => {
-					const qs = [];
-					$body.find(".hrd-col-search").each(function () {
-						const v = this.value.trim().toLowerCase();
-						if (v) qs.push([parseInt($(this).data("col")) + 1, v]);
+
+				// Open dropdown on input focus/click
+				$body.on("click focusin", ".hrd-ms-box, .hrd-ms-input", function (e) {
+					e.stopPropagation();
+					const $wrap = $(this).closest(".hrd-ms-wrap");
+					$body.find(".hrd-ms-menu").not($wrap.find(".hrd-ms-menu")).removeClass("open");
+					$wrap.find(".hrd-ms-menu").addClass("open");
+					$wrap.find(".hrd-ms-input").focus();
+				});
+
+				// Close dropdowns when clicking outside
+				$body.on("click", function (e) {
+					if (!$(e.target).closest(".hrd-ms-wrap").length) {
+						$body.find(".hrd-ms-menu").removeClass("open");
+					}
+				});
+
+				// Filter dropdown options as user types
+				$body.on("input", ".hrd-ms-input", function () {
+					const q = $(this).val().toLowerCase().trim();
+					const $menu = $(this).closest(".hrd-ms-wrap").find(".hrd-ms-menu");
+					$menu.addClass("open");
+					$menu.find(".hrd-ms-opt").each(function () {
+						$(this).toggle($(this).attr("data-search").includes(q));
 					});
+				});
+
+				// Sync chips & filter table rows
+				const apply = () => {
+					const activeFilters = [];
+					$body.find(".hrd-ms-wrap").each(function () {
+						const $wrap = $(this);
+						const colIdx = parseInt($wrap.attr("data-col")) + 1;
+						const $box = $wrap.find(".hrd-ms-box");
+						const $input = $wrap.find(".hrd-ms-input");
+
+						const selected = $wrap
+							.find(".hrd-ms-chk:checked")
+							.map((_, el) => $(el).val())
+							.get();
+
+						$box.find(".hrd-ms-chip").remove();
+						selected.forEach((val) => {
+							const label = val || `(${__("Blank")})`;
+							$(`<span class="hrd-ms-chip" data-val="${esc(val)}"><span>${esc(label)}</span><i>&times;</i></span>`).insertBefore($input);
+						});
+						$input.attr("placeholder", selected.length ? "" : __(columns[colIdx - 1].label));
+
+						if (selected.length) {
+							activeFilters.push([colIdx, new Set(selected)]);
+						}
+					});
+
 					let shown = 0;
 					$body.find("tbody tr").each(function () {
 						const $td = $(this).children();
-						const match = qs.every(([i, v]) => $td.eq(i).text().toLowerCase().includes(v));
+						const match = activeFilters.every(([idx, allowedSet]) =>
+							allowedSet.has($td.eq(idx).attr("data-raw"))
+						);
 						$(this).toggle(match);
 						if (match) shown++;
 					});
-					$title.text(`${card.label} (${shown}${qs.length ? " / " + rows.length : ""})`);
+
+					$title.text(`${card.label} (${shown}${activeFilters.length ? " / " + rows.length : ""})`);
 				};
-				$body.find(".hrd-col-search").on("input", apply);
+
+				// Clicking anywhere on an option row toggles its checkbox & clears typed search text
+				$body.on("click", ".hrd-ms-opt", function (e) {
+					e.stopPropagation();
+					const $chk = $(this).find(".hrd-ms-chk");
+					if (!$(e.target).is(".hrd-ms-chk")) {
+						$chk.prop("checked", !$chk.is(":checked"));
+					}
+					$(this).toggleClass("is-selected", $chk.is(":checked"));
+
+					const $wrap = $(this).closest(".hrd-ms-wrap");
+					$wrap.find(".hrd-ms-input").val("");
+					$wrap.find(".hrd-ms-opt").show();
+					$wrap.find(".hrd-ms-menu").removeClass("open");
+
+					apply();
+				});
+
+				// Clicking 'x' on a selected chip removes it
+				$body.on("click", ".hrd-ms-chip i", function (e) {
+					e.stopPropagation();
+					const val = $(this).closest(".hrd-ms-chip").attr("data-val");
+					const $wrap = $(this).closest(".hrd-ms-wrap");
+					$wrap
+						.find(".hrd-ms-chk")
+						.filter((_, el) => $(el).val() === val)
+						.prop("checked", false)
+						.closest(".hrd-ms-opt")
+						.removeClass("is-selected");
+					apply();
+				});
 			},
 		});
 	}
+
+
 
 	// Loader: while a tab loads, its pane shows only a spinner; the report appears once all data has arrived
 	begin_loading(key) {
@@ -843,7 +1074,13 @@ class HRDeskboard {
 
 	pay_filters() {
 		const f = this.get_filters();
-		return { company: f.company, branch: f.branch, department: f.department };
+		return {
+			company: f.company,
+			branch: f.branch,
+			department: f.department,
+			from_date: f.from_date,
+			to_date: f.to_date,
+		};
 	}
 
 	pay_details(kind, value, title) {
@@ -946,7 +1183,13 @@ class HRDeskboard {
 
 	lv_filters() {
 		const f = this.get_filters();
-		return { company: f.company, department: f.department, employee:f.employee };
+		return {
+			company: f.company,
+			department: f.department,
+			employee: f.employee,
+			from_date: f.from_date,
+			to_date: f.to_date,
+		};
 	}
 
 	refresh_leave() {
@@ -1049,7 +1292,14 @@ class HRDeskboard {
 
 	att_filters() {
 		const f = this.get_filters();
-		return { company: f.company, branch: f.branch, department: f.department };
+		return {
+			company: f.company,
+			branch: f.branch,
+			department: f.department,
+			from_date: f.from_date,
+			to_date: f.to_date,
+			att_type: this.selected_att_type || "",
+		};
 	}
 
 	show_att_details(kind, value, title) {
@@ -1118,6 +1368,27 @@ class HRDeskboard {
 	// 		},
 	// 	});
 	// }
+	render_att_tenure(rows) {
+		const esc = frappe.utils.escape_html;
+		const grandTotal = rows.reduce((sum, r) => sum + (r.count || 0), 0);
+	
+		this.page.main.find("[data-att-tenure]").html(
+			rows.map((r) => `
+				<tr class="hrd-click" data-att-tenure-val="${esc(r.label)}">
+					<td>${esc(r.label)}</td>
+					<td class="hrd-r">${format_number(r.count || 0, null, 0)}</td>
+				</tr>
+			`).join("")
+		);
+	
+		this.page.main.find("[data-att-tenure-total]").html(`
+			<tr style="font-weight: 700; background: var(--control-bg, #f4f5f6);">
+				<td>${__("Grand Total")}</td>
+				<td class="hrd-r">${format_number(grandTotal, null, 0)}</td>
+			</tr>
+		`);
+	}
+	
 	refresh_attrition() {
 		const tok = this.begin_loading("attrition_retention");
 		frappe.call({
@@ -1127,22 +1398,30 @@ class HRDeskboard {
 			callback: (r) => {
 				this.end_loading("attrition_retention", tok);
 				const d = r.message || {};
-
-				// Render integer KPI cards
-				["critical", "involuntary", "voluntary"].forEach((k) =>
+	
+				["all", "critical", "involuntary", "voluntary"].forEach((k) =>
 					this.page.main.find(`[data-att="${k}"]`).text(format_number(d[k] || 0, null, 0))
 				);
-
-				// Render Monthly Attrition % (supports both data-att="monthly_attrition_pct" and legacy "monthly_attrition")
+	
 				const pctText = `${flt(d.monthly_attrition_pct || 0, 2)}%`;
 				this.page.main.find(`[data-att="monthly_attrition_pct"]`).text(pctText);
 				this.page.main.find(`[data-att="monthly_attrition"]`).text(pctText);
-
-				this.render_att_donut("branch", d.branch || []);
-				this.render_att_donut("department", d.department || []);
-				this.att_reasons = d.reasons || [];
-				this.att_pg = 0;
-				this.render_att_reasons();
+	
+				const yearlyPctText = `${flt(d.yearly_attrition_pct || 0, 2)}%`;
+				this.page.main.find(`[data-att="yearly_attrition"]`).text(yearlyPctText);
+	
+				const $sec = this.page.main.find("[data-att-details-section]");
+				if (this.selected_att_type) {
+					$sec.show();
+					this.render_att_donut("branch", d.branch || []);
+					this.render_att_donut("department", d.department || []);
+					this.att_reasons = d.reasons || [];
+					this.att_pg = 0;
+					this.render_att_reasons();
+					this.render_att_tenure(d.tenure || []);
+				} else {
+					$sec.hide();
+				}
 			},
 		});
 	}
@@ -1203,8 +1482,6 @@ class HRDeskboard {
 
 	const tok = this.begin_loading("diamond_industry_dashboard");
 	const filters = this.get_filters();
-	delete filters.from_date;
-	delete filters.to_date;
 	frappe.call({
 		method: HRD_DIA_METHOD,
 		args: { filters },
@@ -1257,7 +1534,7 @@ class HRDeskboard {
 			this.page.main.find('[data-dia-table="level_wise"]').html(levelRows);
 		},
 	});
-}
+	}
 
 	refresh_hr_head() {
 		const tok = this.begin_loading("hr_head_dashboard");

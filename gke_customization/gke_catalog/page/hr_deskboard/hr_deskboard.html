@@ -33,6 +33,7 @@
 		<div class="hrd-card" data-key="{{ c.key }}" title="{{ __("Click to view details") }}">
 			<div class="hrd-value" data-key="{{ c.key }}">–</div>
 			<div class="hrd-label">{{ c.label }}</div>
+
 		</div>
 		{% endfor %}
 	</div>
@@ -117,30 +118,51 @@
 <!-- Tab 4: Attrition & Retention -->
 <div class="hrd-pane" data-pane="attrition_retention" style="display:none">
 	<div class="hrd-section hrd-section--first">{{ __("KPIs") }}</div>
-	<div class="hrd-mp-cards">
+	<div class="hrd-mp-cards hrd-mp-cards--5">
 		<div class="hrd-card" data-att-card="monthly_attrition"><div class="hrd-value" data-att="monthly_attrition">–</div><div class="hrd-label">{{ __("Monthly Attrition") }}</div></div>
+		<div class="hrd-card" data-att-card="yearly_attrition"><div class="hrd-value" data-att="yearly_attrition">–</div><div class="hrd-label">{{ __("Yearly Attrition") }}</div></div>
 		<div class="hrd-card" data-att-card="critical"><div class="hrd-value" data-att="critical">–</div><div class="hrd-label">{{ __("Critical Position Attrition") }}</div></div>
 		<div class="hrd-card" data-att-card="involuntary"><div class="hrd-value" data-att="involuntary">–</div><div class="hrd-label">{{ __("Involuntary Attrition") }}</div></div>
 		<div class="hrd-card" data-att-card="voluntary"><div class="hrd-value" data-att="voluntary">–</div><div class="hrd-label">{{ __("Voluntary Attrition") }}</div></div>
+		<div class="hrd-card" data-att-card="all"><div class="hrd-value" data-att="all">–</div><div class="hrd-label">{{ __("All Attrition") }}</div></div>
 	</div>
-	<div class="hrd-two">
-		<div class="hrd-box"><div class="hrd-box-title">{{ __("Branch Attrition") }}</div>
-			<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="branch"></table><div class="hrd-donut-chart" data-att-chart="branch"></div></div></div>
-		<div class="hrd-box"><div class="hrd-box-title">{{ __("Department Attrition") }}</div>
-			<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="department"></table><div class="hrd-donut-chart" data-att-chart="department"></div></div></div>
-	</div>
-	<div class="hrd-section">{{ __("Reports") }}</div>
-	<div class="hrd-box">
-		<div class="hrd-box-title">{{ __("Reports Attrition details") }}</div>
-		<table class="table table-sm hrd-table">
-			<thead><tr><th>{{ __("Reason") }}</th><th class="hrd-r">{{ __("Monthly Count") }}</th></tr></thead>
-			<tbody data-att-reasons></tbody>
-		</table>
-		<div class="hrd-pager"><span data-att-pageinfo></span>
-			<button class="btn btn-xs btn-default" data-att-prev>&lsaquo;</button>
-			<button class="btn btn-xs btn-default" data-att-next>&rsaquo;</button></div>
+
+	<!-- Hidden by default on page load; shown when Critical, Involuntary, or Voluntary card body is clicked -->
+	<div data-att-details-section style="display:none">
+		<div class="hrd-two">
+			<div class="hrd-box"><div class="hrd-box-title">{{ __("Branch Attrition") }}</div>
+				<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="branch"></table><div class="hrd-donut-chart" data-att-chart="branch"></div></div></div>
+			<div class="hrd-box"><div class="hrd-box-title">{{ __("Department Attrition") }}</div>
+				<div class="hrd-donut-wrap hrd-donut-wrap--fixed"><table class="hrd-legend" data-att-legend="department"></table><div class="hrd-donut-chart" data-att-chart="department"></div></div></div>
+		</div>
+		<div class="hrd-section">{{ __("Reports") }}</div>
+		<div class="hrd-box">
+			<div class="hrd-box-title">{{ __("Reports Attrition details") }}</div>
+			<table class="table table-sm hrd-table">
+				<thead><tr><th>{{ __("Reason") }}</th><th class="hrd-r">{{ __("Monthly Count") }}</th></tr></thead>
+				<tbody data-att-reasons></tbody>
+			</table>
+			<div class="hrd-pager"><span data-att-pageinfo></span>
+				<button class="btn btn-xs btn-default" data-att-prev>&lsaquo;</button>
+				<button class="btn btn-xs btn-default" data-att-next>&rsaquo;</button></div>
+		</div>
+		<div class="hrd-box">
+			<div class="hrd-box-title">{{ __("Tenure of resignation") }}</div>
+			<table class="table table-sm hrd-table">
+				<thead>
+					<tr>
+						<th>{{ __("A.O.E") }}</th>
+						<th class="hrd-r">{{ __("Total") }}</th>
+					</tr>
+				</thead>
+				<tbody data-att-tenure></tbody>
+				<tfoot data-att-tenure-total></tfoot>
+			</table>
+		</div>
+	
 	</div>
 </div>
+
 
 <!-- Tab 5: Attendance & Discipline -->
 <div class="hrd-pane" data-pane="attendance_discipline" style="display:none">
@@ -522,8 +544,11 @@
 		<div class="hrd-card hrd-click" data-pred-card="{{ c.key }}" style="flex: 1 1 0 !important; width: auto !important; min-width: 0 !important; text-align: center; padding: 26px 16px; border-radius: 8px; border: 1px solid #e5e7eb; background: #ffffff;">
 			 <div class="hrd-value" data-pred="{{ c.key }}" style="font-size: 32px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #111827; margin-bottom: 6px;">0</div>
     		 <div class="hrd-label" style="font-size: 15px; font-weight: 700; color: #111827;">{{ c.label }}</div>
-		</div>
-		{% endfor %}
+			 {% if c.sublabel %}
+			<div class="hrd-sublabel" style="font-size: 14px; font-weight: 700; color: #111827; margin-top: 4px;">{{ c.sublabel }}</div>
+			{% endif %}
+			</div>
+			{% endfor %}
 	</div>
 
 	<!-- <div class="row" style="margin-top: 16px;">

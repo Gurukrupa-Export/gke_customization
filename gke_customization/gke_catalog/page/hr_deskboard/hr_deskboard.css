@@ -26,6 +26,16 @@
 .hrd-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 10px;
 	padding: 28px 12px; text-align: center; box-shadow: var(--shadow-sm); cursor: pointer;
 	transition: box-shadow .15s, transform .15s; }
+.hrd-card.is-active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-light, rgba(36, 144, 239, 0.25)); }
+[data-att-card="monthly_attrition"],
+[data-att-card="yearly_attrition"] {
+	cursor: default;
+}
+[data-att-card="monthly_attrition"]:hover,
+[data-att-card="yearly_attrition"]:hover {
+	transform: none;
+	box-shadow: var(--shadow-sm);
+}
 .hrd-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
 .hrd-value { font-size: 48px; font-weight: 700; line-height: 1.1; color: var(--heading-color); }
 /* 2. ADD this new line right below .hrd-value so the 6th card spans 2 columns: */
@@ -75,6 +85,43 @@
 .hrd-na-icon { font-size: 34px; color: var(--text-muted); }
 .hrd-na-text { font-size: 13px; color: var(--text-muted); font-weight: 600; }
 .hrd-pager { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; color: var(--text-muted); }
+/* Make the count number look like a clickable badge on hover */
+[data-att-card="all"] .hrd-value,          /* <-- 1. ADD THIS LINE */
+[data-att-card="critical"] .hrd-value,
+[data-att-card="involuntary"] .hrd-value,
+[data-att-card="voluntary"] .hrd-value {
+	display: inline-block;
+	padding: 2px 16px;
+	border: 2px solid transparent;
+	border-radius: 8px;
+	transition: border-color .15s, background-color .15s;
+}
+
+[data-att-card="all"] .hrd-value:hover,    /* <-- 2. ADD THIS LINE */
+[data-att-card="critical"] .hrd-value:hover,
+[data-att-card="involuntary"] .hrd-value:hover,
+[data-att-card="voluntary"] .hrd-value:hover {
+	border-color: var(--primary);
+	background: var(--primary-light, rgba(36, 144, 239, 0.08));
+}
+
+/* Highlight active selected card body (no changes needed below) */
+.hrd-card.is-active {
+	border-color: var(--primary);
+	box-shadow: 0 0 0 2px var(--primary-light, rgba(36, 144, 239, 0.25));
+}
+
+/* Non-clickable Monthly & Yearly cards (no changes needed) */
+[data-att-card="monthly_attrition"],
+[data-att-card="yearly_attrition"] {
+	cursor: default;
+}
+[data-att-card="monthly_attrition"]:hover,
+[data-att-card="yearly_attrition"]:hover {
+	transform: none;
+	box-shadow: var(--shadow-sm);
+}
+
 
 /* ---------- responsive ---------- */
 @media (max-width: 992px) {
@@ -113,3 +160,25 @@
 .hrd-card--chart { cursor: default; padding: 14px 12px; text-align: left; min-height: 160px; }
 .hrd-card--chart:hover { transform: none; box-shadow: var(--shadow-sm); }
 .hrd-card--chart .hrd-vbars { min-height: 0; }
+
+.hrd-ms-box {
+	display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+	min-height: 28px; padding: 3px 8px;
+	background: var(--control-bg, #f4f5f6);
+	border: 1px solid var(--border-color, #d1d8dd);
+	border-radius: 6px; cursor: text; transition: all 0.15s ease;
+}
+.hrd-ms-input {
+	border: none !important; outline: none !important; box-shadow: none !important;
+	background: transparent !important; padding: 0 !important; margin: 0 !important;
+	height: 20px; line-height: 20px;
+	font-size: 12px; flex: 1 1 24px; min-width: 24px; width: 24px;
+	color: var(--text-color);
+}
+/* Collapse the input to 0x0 when chips exist and you aren't typing, eliminating the empty bottom row */
+.hrd-ms-chip ~ .hrd-ms-input:not(:focus) {
+	flex: 0 0 0px; min-width: 0; width: 0; height: 0; overflow: hidden;
+}
+.hrd-ms-input:placeholder-shown {
+	min-width: 60px;
+}
