@@ -157,7 +157,8 @@ def find_open_request(doc):
 	``doc`` is an Item Request, or a dict with select_raw_material and the item's fields.
 	The same item: same raw material type and the same value in every field that makes the
 	item (an empty optional field matches only an empty one; for a Diamond, the size chosen
-	in Select Diamond Size). The database compares ignoring letter case and trailing spaces.
+	in Select Diamond Size), and the same new or customer value asked for, if any. The
+	database compares ignoring letter case and trailing spaces.
 	"""
 	filters = {
 		"select_raw_material": doc.get("select_raw_material"),
@@ -173,6 +174,16 @@ def find_open_request(doc):
 			filters["select_diamond_size"] = ("!=", SIEVE_SIZE_RANGE)
 	for _attribute, field, value, _mandatory in get_request_attributes(doc):
 		filters[field] = value if value else ("is", "not set")
+	# A request asking for a new or customer value is for that value: two requests asking
+	# for different new values are different items.
+	for box, (typed_field, _attribute) in NEW_VALUE_BOXES[
+		doc.get("select_raw_material")
+	].items():
+		if doc.get(box):
+			filters[box] = 1
+			filters[typed_field] = (doc.get(typed_field) or "").strip()
+		else:
+			filters[box] = 0
 
 	found = frappe.get_all(
 		"Item Request",
