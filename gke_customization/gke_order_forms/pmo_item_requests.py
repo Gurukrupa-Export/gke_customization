@@ -27,8 +27,7 @@ import json
 import frappe
 from erpnext.controllers.item_variant import get_variant
 from frappe import _
-from frappe.utils import escape_html, flt, strip_html
-
+from frappe.utils import escape_html, flt, get_absolute_url, strip_html
 from jewellery_erpnext.jewellery_erpnext.doctype.parent_manufacturing_order.doc_events.filters_query import (
     resolve_diamond_grade,
 )
@@ -36,6 +35,11 @@ from jewellery_erpnext.jewellery_erpnext.doctype.parent_manufacturing_order.pare
     _BOM_TABLE_FIELDS,
     _get_item_variant_info,
     _get_variant_attribute_value,
+)
+
+from gke_customization.gke_order_forms.raw_material_item import (
+    ATTRIBUTE_FIELDS,
+    find_open_request,
 )
 
 FINDING_TABLE = "BOM Finding Detail"
@@ -50,30 +54,17 @@ TABLE_INFO = {
 DIAMOND_GRADE = "Diamond Grade"
 
 # Weight-per-piece columns read with the BOM rows (not in _BOM_TABLE_FIELDS).
-EXTRA_ROW_FIELDS = {FINDING_TABLE: ["quantity", "qty"], DIAMOND_TABLE: ["weight_per_pcs"]}
+EXTRA_ROW_FIELDS = {
+    FINDING_TABLE: ["quantity", "qty"],
+    DIAMOND_TABLE: ["weight_per_pcs"],
+}
 
-# Template attribute -> Item Request field, per raw material type: the fields the Raw
-# Material Web Form fills.
+# Template attribute -> Item Request field for the types a PMO raises.
 REQUEST_FIELDS = {
-    "Finding": {
-        "Metal Type": "metal_type",
-        "Metal Touch": "metal_touch",
-        "Metal Purity": "metal_purity",
-        "Metal Colour": "metal_colour",
-        "Finding Category": "finding_category",
-        "Finding Sub-Category": "finding_subcategory",
-        "Finding Size": "finding_size",
-    },
-    "Diamond": {
-        "Diamond Type": "diamond_type",
-        "Stone Shape": "diamond_stone_shape",
-        "Diamond Grade": "diamond_grade",
-        "Diamond Sieve Size": "diamond_sieve_size",
-        "Diamond Sieve Size Range": "diamond_sieve_size_range",
-    },
+    raw_material: ATTRIBUTE_FIELDS[raw_material]
+    for raw_material in ("Finding", "Diamond")
 }
 WEIGHT_FIELD = {"Finding": "finding_weight", "Diamond": "diamond_weight"}
-REJECTED = "Rejected"
 
 
 def get_missing_items(pmo):
@@ -142,7 +133,9 @@ def get_missing_items(pmo):
                     if attribute in miss["args"]
                 ],
                 "missing_attributes": [
-                    attribute for attribute in miss["order"] if attribute in miss["missing"]
+                    attribute
+                    for attribute in miss["order"]
+                    if attribute in miss["missing"]
                 ],
                 "rows": [row.idx],
                 "can_request": bool(miss["args"]),
@@ -154,8 +147,12 @@ def get_missing_items(pmo):
 
 def get_bom_rows(tracking_bom, bom_table):
     columns = dict.fromkeys(_BOM_TABLE_FIELDS[bom_table] + EXTRA_ROW_FIELDS[bom_table])
-    fields = ["name", "idx"] + [field for field in columns if frappe.db.has_column(bom_table, field)]
-    return frappe.get_all(bom_table, {"parent": tracking_bom}, fields, order_by="idx asc")
+    fields = ["name", "idx"] + [
+        field for field in columns if frappe.db.has_column(bom_table, field)
+    ]
+    return frappe.get_all(
+        bom_table, {"parent": tracking_bom}, fields, order_by="idx asc"
+    )
 
 
 def get_row_weight(bom_table, row):
@@ -244,7 +241,12 @@ def lookup_row(row, pmo_diamond_grade, item_info, lookups):
             args[DIAMOND_GRADE] = diamond_grade
             missing.discard(DIAMOND_GRADE)
 
-    result = {"template": item_template, "args": args, "missing": missing, "order": order}
+    result = {
+        "template": item_template,
+        "args": args,
+        "missing": missing,
+        "order": order,
+    }
     if not args:
         return result
 
@@ -269,9 +271,12 @@ def get_template_attributes(template):
     return cache[template]
 
 
-# Marks the message so the Create Item Request button can find the PMO it is about, in the
-# PMO form and in the bulk Workflow Status message.
-MESSAGE_MARKER_CLASS = "pmo-missing-items"
+# The PMO name in the message links to the PMO with this query parameter: "request" when
+# at least one item can be requested, else "none". The Create Item Request button
+# (public/js/pmo_item_request.js) finds the PMOs by it, in the PMO form and in the bulk
+# Workflow Status message. A link is used because msgprint strips every other attribute
+# (frappe.utils.html_utils.clean_html keeps only href on <a>).
+MESSAGE_MARKER_PARAM = "missing_items"
 
 
 class MissingItemCodesError(frappe.ValidationError):
@@ -283,7 +288,7 @@ def validate_pmo_items(doc, method=None):
     anything. Does nothing when nothing is missing."""
     items = get_missing_items(doc)
     if items:
-        add_existing_requests(doc.name, items)
+        add_existing_requests(items)
         frappe.throw(
             build_missing_items_message(doc.name, items),
             MissingItemCodesError,
@@ -301,32 +306,38 @@ def build_missing_items_message(pmo_name, items):
             else _("rows {0}").format(", ".join(str(row) for row in rows))
         )
         if item["can_request"]:
-            detail = ", ".join(escape_html(attribute["value"]) for attribute in item["attributes"])
+            detail = ", ".join(
+                escape_html(attribute["value"]) for attribute in item["attributes"]
+            )
         else:
-            detail = _("cannot be requested: the row has no attributes. Fill the row in the BOM.")
+            detail = _(
+                "cannot be requested: the row has no attributes. Fill the row in the BOM."
+            )
         request = item.get("request")
         if request:
             detail += " &mdash; " + _("Item Request {0}: {1}").format(
                 escape_html(request["name"]), _(request["workflow_state"])
             )
         lines.append(
-            "<li><b>{0}</b> ({1}): {2}</li>".format(_(item["raw_material"]), row_text, detail)
+            "<li><b>{0}</b> ({1}): {2}</li>".format(
+                _(item["raw_material"]), row_text, detail
+            )
         )
 
+    can_request = any(item["can_request"] for item in items)
+    pmo_link = '<a href="{0}?{1}={2}">{3}</a>'.format(
+        get_absolute_url("Parent Manufacturing Order", pmo_name),
+        MESSAGE_MARKER_PARAM,
+        "request" if can_request else "none",
+        escape_html(pmo_name),
+    )
     count = len(items)
     heading = (
-        _("{0}: 1 item code not found.").format(escape_html(pmo_name))
+        _("{0}: 1 item code not found.").format(pmo_link)
         if count == 1
-        else _("{0}: {1} item codes not found.").format(escape_html(pmo_name), count)
+        else _("{0}: {1} item codes not found.").format(pmo_link, count)
     )
-    return (
-        '<div class="{marker}" data-pmo="{pmo}">'
-        "<p><b>{heading}</b> {blocked}</p>"
-        "<ul>{lines}</ul>"
-        "</div>"
-    ).format(
-        marker=MESSAGE_MARKER_CLASS,
-        pmo=escape_html(pmo_name),
+    return ("<div><p><b>{heading}</b> {blocked}</p><ul>{lines}</ul></div>").format(
         heading=heading,
         blocked=_("Submit is blocked until they are created."),
         lines="".join(lines),
@@ -350,45 +361,38 @@ def get_request_values(item):
         field = field_map.get(attribute["attribute"])
         if not field:
             frappe.throw(
-                _("The Item Request has no field for the attribute {0}.").format(attribute["attribute"])
+                _("The Item Request has no field for the attribute {0}.").format(
+                    attribute["attribute"]
+                )
             )
         values[field] = attribute["value"]
 
     if item["raw_material"] == "Diamond":
         values["select_diamond_size"] = (
             "Diamond Sieve Size Range"
-            if values.get("diamond_sieve_size_range") and not values.get("diamond_sieve_size")
+            if values.get("diamond_sieve_size_range")
+            and not values.get("diamond_sieve_size")
             else "Diamond Sieve Size"
         )
     return values
 
 
-def find_request(pmo_name, item, open_only=False):
-    """The latest Item Request raised from this PMO for this item (same table and values)."""
-    filters = {
-        "pmo": pmo_name,
-        "bom_table": item["bom_table_label"],
-        "select_raw_material": item["raw_material"],
-        "docstatus": ("!=", 2),
-    }
-    for field, value in get_request_values(item).items():
-        if field != "select_diamond_size":
-            filters[field] = value
-    if open_only:
-        filters["workflow_state"] = ("!=", REJECTED)
-    found = frappe.get_all(
-        "Item Request", filters, ["name", "workflow_state"], order_by="creation desc", limit=1
+def find_request(item):
+    """The open (not Rejected) Item Request for this item, from any PMO or the web form."""
+    return find_open_request(
+        frappe._dict(
+            select_raw_material=item["raw_material"], **get_request_values(item)
+        )
     )
-    return found[0] if found else None
 
 
-def add_existing_requests(pmo_name, items):
-    """Set item["request"] to the latest request for each item, for the message."""
+def add_existing_requests(items):
+    """Set item["request"] to the open request for each item, for the message."""
     for item in items:
         if not item["can_request"]:
             continue
         try:
-            item["request"] = find_request(pmo_name, item)
+            item["request"] = find_request(item)
         except frappe.ValidationError:
             # An attribute with no request field: nothing could have been requested.
             frappe.clear_last_message()
@@ -408,7 +412,8 @@ def create_item_requests(pmos):
     """Raise one Item Request per missing item of each PMO (a name or a list of names).
 
     Missing items are worked out again here, never taken from the browser. An item that
-    already has a request from the same PMO in any state but Rejected is skipped. Each
+    already has a request (from any PMO or the web form) in any state but Rejected is
+    skipped. Each
     request is saved on its own, so one failure does not stop the others. Returns, per PMO,
     the requests created and the items skipped or failed.
     """
@@ -430,25 +435,40 @@ def create_item_requests(pmos):
             entry = describe(item)
             if not item["can_request"]:
                 outcome["failed"].append(
-                    {**entry, "reason": _("The row has no attributes. Fill the row in the BOM.")}
+                    {
+                        **entry,
+                        "reason": _(
+                            "The row has no attributes. Fill the row in the BOM."
+                        ),
+                    }
                 )
                 continue
             try:
                 frappe.db.savepoint("pmo_item_request")
-                existing = find_request(pmo_name, item, open_only=True)
+                existing = find_request(item)
                 if existing:
                     outcome["skipped"].append(
-                        {**entry, "request": existing.name, "workflow_state": existing.workflow_state}
+                        {
+                            **entry,
+                            "request": existing.name,
+                            "workflow_state": existing.workflow_state,
+                        }
                     )
                     continue
                 request = insert_item_request(doc, item)
                 outcome["created"].append(
-                    {**entry, "request": request.name, "workflow_state": request.workflow_state}
+                    {
+                        **entry,
+                        "request": request.name,
+                        "workflow_state": request.workflow_state,
+                    }
                 )
             except Exception as e:
                 frappe.db.rollback(save_point="pmo_item_request")
                 frappe.clear_last_message()
-                outcome["failed"].append({**entry, "reason": strip_html(str(e)) or repr(e)})
+                outcome["failed"].append(
+                    {**entry, "reason": strip_html(str(e)) or repr(e)}
+                )
     return result
 
 
@@ -468,5 +488,5 @@ def insert_item_request(pmo, item):
             **values,
         }
     )
-    request.insert()  # after_insert moves it to Pending Verification
+    request.insert()  # stops in Send to Account
     return request

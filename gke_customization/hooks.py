@@ -294,7 +294,10 @@ app_include_js = "gke_customization.gke_catalog.api.reposne.get_submited_data"
 
 app_include_js = "gke_customization.gke_catalog.api.price_list.diamond_price_list"
 
-app_include_js = ["/assets/gke_customization/cancel_reason.js"]
+app_include_js = [
+    "/assets/gke_customization/cancel_reason.js",
+    "/assets/gke_customization/js/pmo_item_request.js",
+]
 
 doc_events = {
     "SolitaireCalculator": {
