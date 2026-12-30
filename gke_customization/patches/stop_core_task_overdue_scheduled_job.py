@@ -5,8 +5,8 @@ import frappe
 
 
 def execute():
-    """Stop the core daily overdue task job. gke_customization queues the same core
-    method on the long queue with a longer timeout instead."""
+    """Stop the core daily overdue task job. gke_customization runs its own version
+    on the long queue, which does not stop at the first failing task."""
     scheduled_job = frappe.qb.DocType("Scheduled Job Type")
     (
         frappe.qb.update(scheduled_job)
