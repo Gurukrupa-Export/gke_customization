@@ -315,16 +315,10 @@ def export_txt(filters=None):
 
 			if basic_ear < 25000:
 				epf_contribution = round((basic_ear or 0) * 0.12)
-				if age >= 58:
-					eps_contribution = 0
-				else:
-					eps_contribution = round((basic_ear or 0) * 0.0833)
-			else:	
+				eps_contribution = 0 if age >= 58 else (basic_ear * 833 + 5000) // 10000
+			else:
 				epf_contribution = round(row.get("pf_amount") or 0)
-				if age >= 58:
-					eps_contribution = 0
-				else:
-					eps_contribution = round(25000 * 0.0833)
+				eps_contribution = 0 if age >= 58 else (25000 * 833 + 5000) // 10000
 
 			contribution = (epf_contribution - eps_contribution) or 0
 

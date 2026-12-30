@@ -69,9 +69,7 @@ def get_pf_data(filters=None):
 		FROM (
 			SELECT
 				t.*,
-				IF(t.eps_wage * t.eps_rate - FLOOR(t.eps_wage * t.eps_rate) = 0.5,
-				2 * ROUND(t.eps_wage * t.eps_rate / 2, 0),
-				ROUND(t.eps_wage * t.eps_rate, 0)) AS eps_con
+				ROUND(CAST(t.eps_wage * t.eps_rate AS DECIMAL(12,4)), 0) AS eps_con
 			FROM (
 				SELECT
 					ss.employee,
