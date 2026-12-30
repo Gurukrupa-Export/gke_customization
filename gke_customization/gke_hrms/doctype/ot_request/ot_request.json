@@ -14,10 +14,15 @@
   "branch",
   "gender",
   "date",
+  "ot_type",
+  "work_location",
   "ot_hours",
   "reason_for_ot",
   "overtime_details_section",
   "order_request",
+  "actual_ot_details_section",
+  "allow",
+  "ot_details",
   "hr_approver",
   "amended_from"
  ],
@@ -94,7 +99,8 @@
    "fieldname": "order_request",
    "fieldtype": "Table",
    "label": "Overtime Request Details",
-   "options": "Overtime Request Details"
+   "options": "Overtime Request Details",
+   "allow_on_submit": 1
   },
   {
    "fieldname": "department_head",
@@ -114,12 +120,44 @@
    "fieldtype": "Select",
    "label": "Gender",
    "options": "\nMale\nFemale"
+  },
+  {
+   "fieldname": "ot_type",
+   "fieldtype": "Select",
+   "label": "OT Type",
+   "options": "\nMorning OT\nNight OT"
+  },
+  {
+   "fieldname": "work_location",
+   "fieldtype": "Select",
+   "label": "Work Location",
+   "options": "\nOffice\nOD/WFH\nBoth"
+  },
+  {
+   "depends_on": "eval:doc.docstatus==1",
+   "fieldname": "actual_ot_details_section",
+   "fieldtype": "Section Break",
+   "label": "Actual OT Details"
+  },
+  {
+   "allow_on_submit": 1,
+   "default": "0",
+   "fieldname": "allow",
+   "fieldtype": "Check",
+   "label": "Allow"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "ot_details",
+   "fieldtype": "Table",
+   "label": "Actual OT Details",
+   "options": "OT Details"
   }
  ],
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2025-09-04 09:56:46.143711",
+ "modified": "2026-12-08 10:00:00.000000",
  "modified_by": "bhavika_patel@gkexport.com",
  "module": "GKE HRMS",
  "name": "OT Request",

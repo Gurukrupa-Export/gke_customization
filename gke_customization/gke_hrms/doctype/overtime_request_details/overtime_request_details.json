@@ -12,13 +12,9 @@
   "column_break_omku",
   "ot_hours",
   "reason_for_ot",
-  "enable_ot_duration",
   "section_break_lnkm",
   "column_break_mfnd",
-  "food_eligibility",
-  "column_break_sijx",
-  "work_start_date",
-  "work_end_date"
+  "food_eligibility"
  ],
  "fields": [
   {
@@ -70,32 +66,8 @@
    "options": "Designation"
   },
   {
-   "depends_on": "eval: doc.enable_ot_duration",
-   "fieldname": "work_start_date",
-   "fieldtype": "Datetime",
-   "label": "Work Start Date",
-   "mandatory_depends_on": "eval: doc.enable_ot_duration"
-  },
-  {
-   "depends_on": "eval: doc.enable_ot_duration",
-   "fieldname": "work_end_date",
-   "fieldtype": "Datetime",
-   "label": "Work End Date",
-   "mandatory_depends_on": "eval: doc.enable_ot_duration"
-  },
-  {
    "fieldname": "column_break_mfnd",
    "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "column_break_sijx",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "fieldname": "enable_ot_duration",
-   "fieldtype": "Check",
-   "label": "Enable OT Duration"
   }
  ],
  "index_web_pages_for_search": 1,
