@@ -25,9 +25,11 @@ import frappe
 from erpnext.controllers.item_variant import get_variant
 from frappe.model.workflow import apply_workflow
 
+from gke_customization.gke_order_forms import pmo_item_requests
 from gke_customization.gke_order_forms.doctype.item_request.item_request import (
     set_rejection_reason,
 )
+from gke_customization.patches import move_item_request_pmo_to_ref_fields as move_pmo_patch
 from gke_customization.gke_order_forms.raw_material_item import (
     ATTRIBUTE_FIELDS,
     check_for_approval,
@@ -150,6 +152,61 @@ class TestItemRequest(unittest.TestCase):
         doc = self.make(fields)
         self.assertEqual(doc.workflow_state, "Send to Account")
         return self.act(doc, "Approve")
+
+    def make_from_web_form(self, web_form, fields):
+        """Insert as Frappe's web form ``accept`` does: flag set, form name in the request."""
+        frappe.flags.in_web_form = True
+        frappe.local.form_dict = frappe._dict(web_form=web_form)
+        self.addCleanup(setattr, frappe.flags, "in_web_form", False)
+        self.addCleanup(setattr, frappe.local, "form_dict", frappe._dict())
+        return self.make(fields)
+
+    # where requests come from
+
+    def test_raw_material_web_form_sets_ref(self):
+        doc = self.make_from_web_form("raw-material-request", self.diamond)
+        self.assertEqual(doc.ref_doctype_name, "Raw Material Request")
+        self.assertFalse(doc.ref_doctype_record)
+
+    def test_other_web_form_sets_no_ref(self):
+        doc = self.make_from_web_form("asset-item-request", self.diamond)
+        self.assertFalse(doc.ref_doctype_name)
+        self.assertFalse(doc.ref_doctype_record)
+
+    def test_desk_request_sets_no_ref(self):
+        doc = self.make(self.diamond)
+        self.assertFalse(doc.ref_doctype_name)
+        self.assertFalse(doc.ref_doctype_record)
+
+    def test_pmo_request_sets_ref(self):
+        pmo = frappe._dict(name="PMO-TEST-REF-0001", company=self.company)
+        request_values = {
+            k: v for k, v in self.diamond.items() if k != "select_raw_material"
+        }
+        missing = {"raw_material": "Diamond", "bom_table_label": "Diamond Detail", "rows": [1, 3]}
+        with patch.object(pmo_item_requests, "get_request_values", return_value=request_values):
+            doc = pmo_item_requests.insert_item_request(pmo, missing)
+        self.assertEqual(doc.ref_doctype_name, "Parent Manufacturing Order")
+        self.assertEqual(doc.ref_doctype_record, "PMO-TEST-REF-0001")
+        self.assertEqual(doc.bom_table, "Diamond Detail")
+        self.assertEqual(doc.bom_rows, "1, 3")
+
+    def test_patch_moves_pmo_into_ref_fields(self):
+        if not frappe.db.has_column("Item Request", "pmo"):
+            self.skipTest("This site never had the pmo column.")
+        old = self.make(self.diamond)
+        frappe.db.sql(
+            "update `tabItem Request` set pmo = %s where name = %s",
+            ("PMO-TEST-REF-0002", old.name),
+        )
+        move_pmo_patch.execute()
+        move_pmo_patch.execute()  # a second run changes nothing
+        self.assertEqual(
+            frappe.db.get_value(
+                "Item Request", old.name, ["ref_doctype_name", "ref_doctype_record"]
+            ),
+            ("Parent Manufacturing Order", "PMO-TEST-REF-0002"),
+        )
 
     # where requests start
 

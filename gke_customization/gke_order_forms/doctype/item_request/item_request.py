@@ -24,8 +24,25 @@ RAW_MATERIAL_ACTION = "Approve"
 APPROVER_STATES = ("Send For Approval", "On Hold")
 RAW_MATERIAL_APPROVER_ROLE = "Raw Material Approver"
 
+# Where a request came from, in Request Source. A PMO request carries the PMO as its record
+# (pmo_item_requests.insert_item_request). A web form submission has no record of its own,
+# so its Ref Doctype Record stays blank.
+PMO_REF_NAME = "Parent Manufacturing Order"
+WEB_FORM_REF_NAMES = {"raw-material-request": "Raw Material Request"}
+
 
 class ItemRequest(Document):
+	def before_insert(self):
+		self.set_web_form_ref()
+
+	def set_web_form_ref(self):
+		if not frappe.flags.in_web_form:
+			return
+		ref_name = WEB_FORM_REF_NAMES.get((frappe.form_dict or {}).get("web_form"))
+		if ref_name:
+			self.ref_doctype_name = ref_name
+			self.ref_doctype_record = None
+
 	def validate(self):
 		self.validate_duplicate()
 		self.validate_rejection_reason()
