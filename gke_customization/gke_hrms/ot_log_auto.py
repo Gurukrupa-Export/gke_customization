@@ -4,8 +4,9 @@ OT is computed through the OT Allowance Entry rules (`get_ot_details`) so the
 30 minute minimum, Personal Out Log deduction and weekly-off checkins stay in
 one place. Logs created here are flagged `is_system_generated` and are kept in
 sync whenever the day is synced again. OT Logs created by HR are not changed by
-the sync, but every OT Log of the day is cancelled when its Attendance is
-cancelled.
+the sync, but they are cancelled along with the system ones when the Attendance
+is cancelled. OT Logs created from an OT Request are kept and linked to the new
+Attendance of the day, since their hours are already approved.
 """
 
 from datetime import timedelta
@@ -170,7 +171,10 @@ def sync_ot_logs_safely(company, attendance_date, employee):
 
 
 def create_ot_log_on_submit(doc, method=None):
-    """Attendance on_submit: create the OT Log in the same transaction."""
+    """Attendance on_submit: link the OT Request logs of the day to this
+    attendance, then create the OT Log in the same transaction."""
+    link_ot_request_logs_safely(doc)
+
     if not doc.out_time:
         return
     if not frappe.db.get_value(
@@ -182,20 +186,79 @@ def create_ot_log_on_submit(doc, method=None):
 
 
 def cancel_auto_ot_logs(doc, method=None):
-    """Attendance on_cancel: cancel every active OT Log of the day, system
+    """Attendance on_cancel: cancel the active OT Logs of the day, system
     generated or manual, so a re-marked attendance gets a fresh log from its
-    own on_submit."""
-    ot_logs = frappe.get_all(
+    own on_submit. OT Request logs are kept and only unlinked."""
+    ot_request_logs = []
+    for ot_log in get_active_ot_logs(doc.employee, doc.attendance_date):
+        if ot_log.ot_request:
+            ot_request_logs.append(ot_log.name)
+        else:
+            cancel_ot_log(ot_log.name)
+
+    # a submitted OT Request row that still links the attendance blocks its cancel
+    update_ot_request_logs(ot_request_logs, {"attendance": None})
+
+
+def link_ot_request_logs_safely(attendance):
+    """Link the kept OT Request logs of the day to the attendance. The approved
+    hours are not changed. A failure is logged and does not block the submit."""
+    frappe.db.savepoint("link_ot_request_log")
+    try:
+        ot_request_logs = [
+            ot_log.name
+            for ot_log in get_active_ot_logs(
+                attendance.employee, attendance.attendance_date
+            )
+            if ot_log.ot_request
+        ]
+        update_ot_request_logs(
+            ot_request_logs,
+            {
+                "attendance": attendance.name,
+                "first_in": get_time_of_day(attendance.in_time),
+                "last_out": get_time_of_day(attendance.out_time),
+            },
+        )
+    except Exception:
+        frappe.db.rollback(save_point="link_ot_request_log")
+        frappe.log_error(
+            title=_("OT Request log link failed for {0} on {1}").format(
+                attendance.employee, attendance.attendance_date
+            )
+        )
+
+
+def get_active_ot_logs(employee, attendance_date):
+    return frappe.get_all(
         "OT Log",
         filters={
-            "employee": doc.employee,
-            "attendance_date": doc.attendance_date,
+            "employee": employee,
+            "attendance_date": attendance_date,
             "is_cancelled": 0,
         },
-        pluck="name",
+        fields=["name", "ot_request"],
     )
-    for ot_log in ot_logs:
-        cancel_ot_log(ot_log)
+
+
+def update_ot_request_logs(ot_logs, values):
+    """Set the values on the OT Logs and on the OT Request rows they came from,
+    since a later save of the OT Request copies its rows back to the logs."""
+    if not ot_logs:
+        return
+
+    frappe.db.set_value("OT Log", {"name": ["in", ot_logs]}, values)
+    frappe.db.set_value(
+        "OT Details",
+        {"ot_log": ["in", ot_logs], "parenttype": "OT Request"},
+        values,
+    )
+
+
+def get_time_of_day(datetime_value):
+    if not datetime_value:
+        return None
+    return get_datetime(datetime_value).strftime("%H:%M:%S")
 
 
 def _get_day_attendance(employee, attendance_date):

@@ -11,6 +11,10 @@ import requests
 from pypika import Order
 from frappe.query_builder import DocType
 from frappe.model.document import Document
+from jewellery_erpnext.jewellery_erpnext.customization.utils.demo_customer import (
+	is_demo_customer,
+	zero_sales_document,
+)
 from urllib.parse import quote
 from gke_customization.gke_price_list.kggk_push import push_after_commit, remote_error_text
 from frappe.utils import flt
@@ -697,6 +701,12 @@ class ProductReturnOrderForm(Document):
 
 		validate_e_invoice_items(self)
 
+		if is_demo_customer(self.customer):
+			# Hallmarking, certification and the Hybrid making charge above are re-read from the
+			# BOM; a piece made before the customer was flagged still carries them. A demo return is 0.
+			zero_sales_document(self, "credit_note_invoice_item")
+			self.total_amount = 0
+
 		self.calculate_taxes_and_totals()
 		self.set_total_in_words()
 		# for row in self.items:
@@ -1264,12 +1274,8 @@ class ProductReturnOrderForm(Document):
 			elif item_row.jewelex_tag and not item_row.is_sale:
 				jewelex_data = self.get_data_from_jwelex(item_row.jewelex_tag,jewelex_company,0)
 			elif item_row.serial_no:
-				bom_name = frappe.db.get_value("Serial No", item_row.serial_no, "custom_bom_no")
-				if not bom_name:
-					frappe.throw(f"BOM not found against Serial No {frappe.bold(item_row.serial_no)}")
-				# bom = frappe.get_doc("BOM", bom_name)
-			# else:
-				bom = frappe.get_doc("BOM", item_row.bom)
+				if item_row.bom:
+					bom = frappe.get_doc("BOM", item_row.bom)
 
 			product_order = frappe.new_doc("Product Return Order")
 			product_order.customer = self.customer
@@ -1294,13 +1300,15 @@ class ProductReturnOrderForm(Document):
 			product_order.custom_handling_charges = self.custom_handling_charges
 			product_order.handling_charges = self.handling_charges
 			product_order.diamond_rate_type=self.diamond_rate_type
+			product_order.product_return_form_item = item_row.name
+
 
 			product_order.index =index
 			index += 1
 
 			product_order.item_code = item_row.item_code
 			product_order.item_name = item_row.item_name
-			is_kggk_serial_no = bool(item_row.kggk_serial_no)
+			product_order.is_kggk_serial_no = bool(item_row.kggk_serial_no)
 			product_order.is_jewelex_tag = item_row.is_jewelex_tag
 			product_order.jewelex_tag = item_row.jewelex_tag
 			# product_order.bom = bom.name if bom else item_row.bom
@@ -1399,7 +1407,7 @@ class ProductReturnOrderForm(Document):
 				product_order.total_diamond_pcs = sum(
 					(d.get("Pcs") or 0) for d in materials.get("diamond_details", [])
 				)
-			else:
+			elif bom:
 				product_order.total_finding_pcs = bom.finding_pcs
 				product_order.total_finding_pcs = 1
 				product_order.total_gemstone_pcs = bom.total_gemstone_pcs
@@ -1412,6 +1420,8 @@ class ProductReturnOrderForm(Document):
 			if item_row.tag_no:
 				continue
 			if item_row.kggk_serial_no:
+				continue
+			if item_row.custom_is_other_company_manufacture:
 				continue
 
 			if not item_row.is_jewelex_tag and not item_row.jewelex_tag:
@@ -1431,7 +1441,7 @@ class ProductReturnOrderForm(Document):
 					frappe.throw(f"Ware house not found for item {frappe.bold(item_row.item_code)}")
 
 				serial_no_doc = frappe.get_doc("Serial No", item_row.get("serial_no"))
-				bom_doc = frappe.get_doc("BOM", item_row.get("bom"))
+				bom_doc = frappe.get_doc("BOM", item_row.get("bom")) if item_row.get("bom") else None
 
 				if not serial_no_doc:
 					frappe.throw(f"Serial No not found for item {frappe.bold(item_row.item_code)}")
@@ -5178,9 +5188,11 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"item_group": row.item_group,
 			"is_jewelex_tag": row.is_jewelex_tag,
 			"item_name": row.item_name,
+			"custom_is_other_company_manufacture":row.custom_is_other_company_manufacture,
 			# "bom": row.bom,
 			"is_sale": row.is_sale,
 			"jewelex_tag": row.jewelex_tag,
+			"kggk_serial_no" :  row.kggk_serial_no,
 			"net_weight": row.net_weight,
 			"sales_invoice_item":row.kggk_sales_invoice_item,
 			"sales_invoice":row.kggk_sales_invoice,
@@ -5190,7 +5202,7 @@ def sync_product_return_form_to_remote(doc, method=None):
 			"metal_touch": row.metal_touch,
 			"metal_purity": row.metal_purity,
 			"metal_colour": row.metal_colour,
-			"setting_type": "Nova Glow",
+			"setting_type": row.setting_type,
 			"item_category": row.item_category,
 			"item_subcategory": row.item_subcategory,
 			"gold_rate": row.gold_rate,

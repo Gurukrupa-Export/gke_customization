@@ -8,9 +8,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import CustomFunction, DocType
-from frappe.query_builder.functions import Date, Timestamp
+from frappe.query_builder.functions import Date, Sum, Timestamp
 from frappe.utils import (
-    add_to_date,
     get_datetime,
     get_datetime_str,
     get_time,
@@ -65,9 +64,7 @@ class OTAllowanceEntry(Document):
     def make_ot_logs(self):
         logged_days = self.get_days_with_active_ot_log()
         for log in self.ot_details:
-            if not log.allow_excess_ot and get_timedelta(
-                log.allowed_ot
-            ) > get_timedelta(log.attn_ot_hrs):
+            if get_timedelta(log.allowed_ot) > get_timedelta(log.attn_ot_hrs):
                 frappe.throw(_("Allowed OT cannot be greater than Attendance OT Hours"))
 
             if (
@@ -317,13 +314,15 @@ class OTAllowanceEntry(Document):
         return attendance_employee_names, employee_names
 
     def get_ot_request_hrs_map(self, data):
-        """Batch version of get_ot_request_hrs, keyed by (employee, work start date)."""
+        """Return the total OT hours of submitted OT Requests, keyed by (employee, request date)."""
         employees = list({row["employee"] for row in data if row.get("employee")})
         if not employees:
             return {}
 
         OTRequest = frappe.qb.DocType("OT Request")
         OTRequestDetail = frappe.qb.DocType("Overtime Request Details")
+        TimeToSeconds = CustomFunction("TIME_TO_SEC", ["time"])
+        SecondsToTime = CustomFunction("SEC_TO_TIME", ["seconds"])
 
         rows = (
             frappe.qb.from_(OTRequestDetail)
@@ -331,29 +330,22 @@ class OTAllowanceEntry(Document):
             .on(OTRequestDetail.parent == OTRequest.name)
             .select(
                 OTRequestDetail.employee_id,
-                OTRequestDetail.work_start_date,
-                OTRequestDetail.ot_hours,
+                OTRequest.date,
+                SecondsToTime(Sum(TimeToSeconds(OTRequestDetail.ot_hours))).as_(
+                    "ot_hours"
+                ),
             )
             .where(
                 (OTRequest.docstatus == 1)
-                & (OTRequest.workflow_state == "Create Checkin")
-                & (OTRequestDetail.enable_ot_duration == 1)
+                & (OTRequest.date >= getdate(self.from_date))
+                & (OTRequest.date <= getdate(self.to_date))
                 & (OTRequestDetail.employee_id.isin(employees))
-                & (OTRequestDetail.work_start_date >= getdate(self.from_date))
-                & (
-                    OTRequestDetail.work_start_date
-                    < add_to_date(getdate(self.to_date), days=1)
-                )
             )
+            .groupby(OTRequestDetail.employee_id, OTRequest.date)
             .run(as_dict=True)
         )
 
-        ot_request_hours = {}
-        for row in rows:
-            ot_request_hours.setdefault(
-                (row.employee_id, getdate(row.work_start_date)), row.ot_hours
-            )
-        return ot_request_hours
+        return {(row.employee_id, getdate(row.date)): row.ot_hours for row in rows}
 
     def get_attendance_checkin_times(self, rows):
         attendance_names = list(
@@ -379,45 +371,6 @@ class OTAllowanceEntry(Document):
                 "Shift Type", shift, ["start_time", "end_time"]
             )
         return shift_times[shift]
-
-    def get_ot_request_hrs(self, employee, attendance_date):
-        """Fetch ot_hours from Overtime Request Details child table of a submitted OT Request.
-
-        Conditions:
-        - Parent OT Request: workflow_state = 'Create Checkin', docstatus = 1 (submitted)
-        - Child Overtime Request Details: enable_ot_duration = 1
-        - Child: employee_id matches the given employee
-        - Child: DATE(work_start_date) matches attendance_date
-        """
-        if not employee or not attendance_date:
-            return None
-
-        OTRequest = frappe.qb.DocType("OT Request")
-        OTRequestDetail = frappe.qb.DocType("Overtime Request Details")
-        DateFunc = CustomFunction("DATE", ["dt"])
-
-        result = (
-            frappe.qb.from_(OTRequestDetail)
-            .inner_join(OTRequest)
-            .on(OTRequestDetail.parent == OTRequest.name)
-            .select(OTRequestDetail.ot_hours)
-            .where(
-                (OTRequest.docstatus == 1)
-                & (OTRequest.workflow_state == "Create Checkin")
-                & (OTRequestDetail.enable_ot_duration == 1)
-                & (OTRequestDetail.employee_id == employee)
-                & (
-                    DateFunc(OTRequestDetail.work_start_date)
-                    == getdate(attendance_date)
-                )
-            )
-            .limit(1)
-            .run(as_dict=True)
-        )
-
-        if result:
-            return result[0].get("ot_hours")
-        return None
 
     def get_weekoffs_ot(self, from_log=False):
         holidays = self.get_emp_list()

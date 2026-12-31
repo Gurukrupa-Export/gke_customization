@@ -67,6 +67,13 @@
   "raw_image",
   "column_break_jy5p",
   "box_no",
+  "request_source_section",
+  "ref_doctype_name",
+  "bom_table",
+  "column_break_rqsrc",
+  "ref_doctype_record",
+  "bom_rows",
+  "rejection_reason",
   "metal_section",
   "metal_type",
   "metal_touch",
@@ -634,6 +641,52 @@
    "label": "Box No"
   },
   {
+   "depends_on": "eval: doc.select_raw_material",
+   "fieldname": "request_source_section",
+   "fieldtype": "Section Break",
+   "label": "Request Source"
+  },
+  {
+   "fieldname": "bom_table",
+   "fieldtype": "Data",
+   "label": "BOM Table",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ref_doctype_name",
+   "fieldtype": "Data",
+   "label": "Ref Doctype Name",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_rqsrc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "bom_rows",
+   "fieldtype": "Data",
+   "label": "BOM Rows",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ref_doctype_record",
+   "fieldtype": "Data",
+   "label": "Ref Doctype Record",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval: doc.rejection_reason",
+   "fieldname": "rejection_reason",
+   "fieldtype": "Small Text",
+   "label": "Rejection Reason",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "default": "0",
    "fieldname": "is_new_finding_category",
    "fieldtype": "Check",
@@ -814,7 +867,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-01 16:47:13.245300",
+ "modified": "2026-12-31 15:00:00.000000",
  "modified_by": "bhavika_patel@gkexport.com",
  "module": "GKE Order Forms",
  "name": "Item Request",

@@ -237,7 +237,7 @@ frappe.ui.form.on("Product Return Form Item", {
 			return;
 		}
 
-		if (child.serial_no) {
+		if (child.serial_no && !child.custom_is_other_company_manufacture) {
 			// console.log('hii');
 			frappe.call({
 				method: "gke_customization.gke_price_list.doctype.product_return_order_form.product_return_order_form.get_sales_bom_nd_invoice",

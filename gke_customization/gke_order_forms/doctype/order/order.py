@@ -1466,6 +1466,9 @@ def create_item_template_from_order(source_name, target_doc=None):
 def create_variant_of_template_from_order(item_template,source_name, target_doc=None):
 	def post_process(source, target):
 		target.order_form_type = 'Order'
+		# Like create_only_variant_from_order. Server Script "GK Item 2" ticks it only for
+		# items without an order_form_type, so an Order variant must set it itself.
+		target.has_serial_no = 1
 		target.item_group = frappe.db.get_value('Order',source_name,'subcategory') + " - V"
 		target.custom_cad_order_id = source_name
 		target.custom_cad_order_form_id = frappe.db.get_value('Order',source_name,'cad_order_form')
@@ -1515,7 +1518,6 @@ def create_variant_of_template_from_order(item_template,source_name, target_doc=
 					"india_states":"india_states",
 					"usa":"usa",
 					"usa_states":"usa_states",
-					"has_serial_no":1
 				} 
 			}
 		},target_doc, post_process

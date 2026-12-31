@@ -319,7 +319,8 @@ class ProductReturnOrder(Document):
             new_bom.total_diamond_weight_in_gms = self.total_diamond_weight_in_gram
             new_bom.bom_type = "Finish Goods"
             new_bom.item = self.item_code
-            new_bom.setting_type = "Nova Glow"
+            new_bom.setting_type = self.setting_type or "Nova Glow"
+            new_bom.item_category = self.item_category
             new_bom.custom_kggk_source_name = self.name
             new_bom.gross_weight = self.gross_weight
             new_bom.metal_touch = self.metal_touch
@@ -397,7 +398,7 @@ class ProductReturnOrder(Document):
             serial.status = "Delivered"
             serial.custom_manufacturer = "Labh"
             serial.custom_sales_type = "Repair"
-            serial.custom_order_type = "Repair"
+            serial.custom_order_type = self.return_type
             serial.custom_gross_wt = self.gross_weight or 0
             compose_series = self.genrate_serial_no(self.new_bom)
             kggk = self.get_kggk_serial_target()
@@ -1508,6 +1509,7 @@ def sync_product_return_order_to_gk(doc):
             "name": doc.name,
             "index": doc.index,
             "customer": "GJCU0009",
+            "is_kggk_serial_no": doc.is_kggk_serial_no,
             "customer_name": "Gurukrupa Export Private Limited - Factory",
             "item_code": doc.item_code,
             # "new_bom": doc.new_bom,

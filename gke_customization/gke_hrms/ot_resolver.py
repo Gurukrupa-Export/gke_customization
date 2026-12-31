@@ -838,9 +838,6 @@ def adjust_punch_grant_full_day(
 
     old_attendance = att.name
 
-    # no savepoint here on purpose: attendance.submit() fires the
-    # create_monthly_in_out_log hook, which commits; a commit destroys the
-    # savepoint, so a mid-flow failure could not be rolled back anyway.
     # Every guard above runs before the first mutation.
     frappe.get_doc("Attendance", old_attendance).cancel()
 

@@ -420,7 +420,7 @@ class GoldRates(Document):
 				field_name = None  
 
 			if field_name and len(self.table_djrm) > 6:
-				self.table_djrm[6].set(field_name, gold_value*10 )
+				self.table_djrm[6].set(field_name, gold_value*10)
     
     
     
