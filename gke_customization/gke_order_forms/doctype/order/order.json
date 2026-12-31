@@ -57,6 +57,7 @@
   "section_break_9",
   "tag_no",
   "design_id",
+  "old_stylebio",
   "jewelex_design_id",
   "customer_order_form",
   "section_break_6l07",
@@ -1766,6 +1767,13 @@
    "label": "Metal Purity",
    "options": "Attribute Value",
    "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.design_type=='Mod - Old Stylebio & Tag No'",
+   "fetch_if_empty": 1,
+   "fieldname": "old_stylebio",
+   "fieldtype": "Data",
+   "label": "Old StyleBio"
   }
  ],
  "index_web_pages_for_search": 1,
