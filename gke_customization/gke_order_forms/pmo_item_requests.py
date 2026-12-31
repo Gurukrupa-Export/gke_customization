@@ -37,6 +37,9 @@ from jewellery_erpnext.jewellery_erpnext.doctype.parent_manufacturing_order.pare
     _get_variant_attribute_value,
 )
 
+from gke_customization.gke_order_forms.doctype.item_request.item_request import (
+    PMO_REF_NAME,
+)
 from gke_customization.gke_order_forms.raw_material_item import (
     ATTRIBUTE_FIELDS,
     find_open_request,
@@ -482,7 +485,8 @@ def insert_item_request(pmo, item):
             "select_raw_material": item["raw_material"],
             "user_id": frappe.session.user,
             "company": pmo.company,
-            "pmo": pmo.name,
+            "ref_doctype_name": PMO_REF_NAME,
+            "ref_doctype_record": pmo.name,
             "bom_table": item["bom_table_label"],
             "bom_rows": ", ".join(str(row) for row in item["rows"]),
             **values,

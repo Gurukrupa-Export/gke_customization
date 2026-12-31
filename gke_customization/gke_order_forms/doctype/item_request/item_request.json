@@ -68,9 +68,10 @@
   "column_break_jy5p",
   "box_no",
   "request_source_section",
-  "pmo",
+  "ref_doctype_name",
   "bom_table",
   "column_break_rqsrc",
+  "ref_doctype_record",
   "bom_rows",
   "rejection_reason",
   "metal_section",
@@ -646,17 +647,16 @@
    "label": "Request Source"
   },
   {
-   "fieldname": "pmo",
-   "fieldtype": "Link",
-   "label": "Parent Manufacturing Order",
-   "no_copy": 1,
-   "options": "Parent Manufacturing Order",
-   "read_only": 1
-  },
-  {
    "fieldname": "bom_table",
    "fieldtype": "Data",
    "label": "BOM Table",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ref_doctype_name",
+   "fieldtype": "Data",
+   "label": "Ref Doctype Name",
    "no_copy": 1,
    "read_only": 1
   },
@@ -668,6 +668,13 @@
    "fieldname": "bom_rows",
    "fieldtype": "Data",
    "label": "BOM Rows",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ref_doctype_record",
+   "fieldtype": "Data",
+   "label": "Ref Doctype Record",
    "no_copy": 1,
    "read_only": 1
   },
@@ -860,7 +867,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-31 15:00:00.000000",
  "modified_by": "bhavika_patel@gkexport.com",
  "module": "GKE Order Forms",
  "name": "Item Request",
