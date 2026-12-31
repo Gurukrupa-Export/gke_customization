@@ -1,12 +1,17 @@
 # Copyright (c) 2026, Gurukrupa Export
 # License: GNU General Public License v3. See license.txt
 
+import random
+import time
+
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, getdate
 from hrms.hr.doctype.shift_type.shift_type import ShiftType
+from rq.timeouts import JobTimeoutException
 
 DEFAULT_OVERLAP_DAYS = 7
+MAX_ATTEMPTS = 3
 FULL_ABSENT_RECONCILIATION_JOB_ID = "gke_full_absent_reconciliation"
 
 
@@ -17,6 +22,49 @@ class CustomShiftType(ShiftType):
     Checkin for every employee on every run. Here the hourly run starts from the date absent
     marking last completed, minus an overlap. The nightly run covers the full range.
     """
+
+    @frappe.whitelist(methods=["POST"])
+    def process_auto_attendance(
+        self, is_manually_triggered: int | bool = False
+    ) -> None | str:
+        """Retry on deadlocks and keep one failed shift from stopping the others.
+
+        Applies only to background jobs. The scheduled job of HRMS calls this for each shift
+        without any error handling, so an uncaught error skips all the remaining shifts.
+        """
+        if is_manually_triggered or frappe.in_test or not frappe.job:
+            return super().process_auto_attendance(is_manually_triggered)
+
+        try:
+            self.process_auto_attendance_with_deadlock_retry()
+        except JobTimeoutException:
+            raise
+        except Exception:
+            # The nightly run logs its own failures.
+            if self.flags.get("full_absent_reconciliation"):
+                raise
+
+            frappe.db.rollback()
+            frappe.log_error(
+                title="Auto Attendance Failed",
+                reference_doctype=self.doctype,
+                reference_name=self.name,
+            )
+            frappe.db.commit()
+
+    def process_auto_attendance_with_deadlock_retry(self):
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                super().process_auto_attendance()
+                # Keep this shift's progress if a later shift is rolled back.
+                frappe.db.commit()
+                return
+            except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+                frappe.db.rollback()
+                if attempt == MAX_ATTEMPTS:
+                    raise
+                time.sleep(random.uniform(1, 3) * attempt)
+                self.reload()
 
     def _process(self, logs):
         logs = self.remove_logs_with_missing_shift_timings(logs)
