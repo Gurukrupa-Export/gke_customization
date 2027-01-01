@@ -1,6 +1,25 @@
 // Copyright (c) 2025, Your Company and contributors
 // For license information, please see license.txt
 
+const DEFAULT_MANUFACTURER = "Labh";
+
+function set_default_manufacturer() {
+    const company = frappe.query_report.get_filter_value('company');
+    if (!company) return Promise.resolve();
+
+    // Labh sirf tab set hoga jab wo selected company ka ho
+    return frappe.db.get_value("Manufacturer", { name: DEFAULT_MANUFACTURER, company: company }, "name")
+        .then((r) => {
+            // is beech company badal gayi ho to kuch mat karo
+            if (company !== frappe.query_report.get_filter_value('company')) return;
+            if (!r.message || !r.message.name) return;
+
+            // department clear na ho jaye
+            frappe.query_report._bss_skip_clear = true;
+            setTimeout(() => { frappe.query_report._bss_skip_clear = false; }, 1000);
+            return frappe.query_report.set_filter_value('manufacturer', DEFAULT_MANUFACTURER);
+        });
+}
 
 frappe.query_reports["Branch Stock Summary"] = {
     "filters": [
@@ -13,7 +32,7 @@ frappe.query_reports["Branch Stock Summary"] = {
             "reqd": 1,
             "on_change": function() {
                 clear_filters_quietly(['branch', 'manufacturer', 'department']);
-                frappe.query_report.refresh();
+                set_default_manufacturer().then(() => frappe.query_report.refresh());
             }
         },
         {
@@ -28,6 +47,7 @@ frappe.query_reports["Branch Stock Summary"] = {
             "label": __("Branch"),
             "fieldtype": "Link",
             "options": "Branch",
+            "hidden": 1,
             "get_query": function() {
                 return { filters: { company: frappe.query_report.get_filter_value('company') } };
             },
@@ -52,10 +72,38 @@ frappe.query_reports["Branch Stock Summary"] = {
         {
             "fieldname": "raw_material_type",
             "label": __("Raw Material Type"),
-            "fieldtype": "Select",
-            "options": ["", "Metal", "Diamond", "Gemstone", "Finding", "Alloy", "Other"].join('\n'),
-            "default": "Metal",
-            "reqd": 1
+            "fieldtype": "MultiSelectList",
+            "get_data": function (txt) {
+                return ["All", "Metal", "Diamond", "Gemstone", "Finding", "Alloy", "Other"]
+                    .filter(v => !txt || v.toLowerCase().includes(txt.toLowerCase()))
+                    .map(v => ({ value: v, label: __(v), description: "" }));
+            },
+            "default": ["Metal"],
+            "reqd": 1,
+            "on_change": function () {
+                // "All" excludes every other type: picking All drops the others,
+                // picking another type while All is selected drops All.
+                let field = frappe.query_report.get_filter('raw_material_type');
+                let value = field.get_value() || [];
+                let previous = field._bss_prev || [];
+                if (value.includes("All") && value.length > 1) {
+                    value = previous.includes("All") ? value.filter(v => v !== "All") : ["All"];
+                    field._bss_prev = value;
+                    field.set_value(value);
+                    return;
+                }
+                field._bss_prev = value;
+                frappe.query_report.refresh();
+            }
+        },
+        {
+            "fieldname": "show_fg",
+            "label": __("Show FG Columns"),
+            "fieldtype": "Check",
+            "default": 0,
+            "on_change": function() {
+                frappe.query_report.refresh();
+            }
         },
         {
             "fieldname": "department",
@@ -121,7 +169,7 @@ frappe.query_reports["Branch Stock Summary"] = {
                 let field = report.get_filter(filter.fieldname);
                 if (field && field.df) {
                     if (field.df.fieldtype === "MultiSelectList") {
-                        field.set_value([]);
+                        field.set_value(field.df.default || []);
                     } else if (field.df.default) {
                         field.set_value(field.df.default);
                     } else {
@@ -133,7 +181,7 @@ frappe.query_reports["Branch Stock Summary"] = {
                 frappe.query_report.set_filter_value('department', frappe.query_report._bss_user_department);
             }
             setTimeout(() => { frappe.query_report._bss_skip_clear = false; }, 1000);
-            report.run();
+            set_default_manufacturer().then(() => report.run());
         });
 
 
@@ -149,7 +197,7 @@ frappe.query_reports["Branch Stock Summary"] = {
                 return;
             }
             let values = {};
-            ['branch', 'manufacturer'].forEach(function (fieldname) {
+            ['branch'].forEach(function (fieldname) {
                 if (emp[fieldname]) values[fieldname] = emp[fieldname];
             });
             if (Object.keys(values).length) {
@@ -160,7 +208,7 @@ frappe.query_reports["Branch Stock Summary"] = {
             }
         });
 
-
+        set_default_manufacturer();
         // FIXED: Attach button event handlers
         attach_view_button_handlers();
     },
@@ -202,9 +250,10 @@ function attach_view_button_handlers() {
         let key = $button.attr('data-key');
         let stock_key = $button.attr('data-stock-key');
         let label = $button.attr('data-label');
+        let rm_type = $button.attr('data-rm-type') || '';
 
         if (group && key && stock_key) {
-            show_stock_details(group, key, stock_key, label);
+            show_stock_details(group, key, stock_key, label, rm_type);
         } else {
             console.error('Missing button data:', {group, key, stock_key});
             frappe.msgprint({
@@ -240,10 +289,12 @@ function show_report_summary() {
         });
         return;
     }
-    if (!current_filters.raw_material_type) {
+    let types = current_filters.raw_material_type || [];
+    if (typeof types === 'string') types = [types];
+    if (types.length !== 1 || types[0] === 'All') {
         frappe.msgprint({
-            title: __('Missing Filter'),
-            message: __('Raw Material Type filter is required to view the summary'),
+            title: __('Select One Raw Material Type'),
+            message: __('The summary works for one Raw Material Type at a time. Select a single type (not All).'),
             indicator: 'red'
         });
         return;
@@ -367,7 +418,7 @@ function build_summary_html(s, filters) {
 }
 
 
-function show_stock_details(group, key, stock_key, label) {
+function show_stock_details(group, key, stock_key, label, rm_type) {
     let current_filters = frappe.query_report.get_filter_values();
 
     frappe.call({
@@ -378,6 +429,7 @@ function show_stock_details(group, key, stock_key, label) {
             group: group,
             key: key,
             stock_key: stock_key,
+            rm_type: rm_type || '',
             filters: JSON.stringify(current_filters)
         },
         callback: function(r) {
@@ -390,7 +442,7 @@ function show_stock_details(group, key, stock_key, label) {
                         {
                             fieldtype: "HTML",
                             fieldname: "details_html",
-                            options: build_stock_details_table(r.message, label, current_filters.raw_material_type)
+                            options: build_stock_details_table(r.message, label, rm_type || [].concat(current_filters.raw_material_type || []).join(', '))
                         }
                     ],
                     primary_action_label: __('Export to Excel'),
