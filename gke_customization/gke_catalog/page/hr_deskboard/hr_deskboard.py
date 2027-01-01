@@ -5,7 +5,14 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_last_day, getdate, nowdate, add_months
+from frappe.utils import (
+    get_last_day,
+    getdate,
+    nowdate,
+    add_months,
+    get_first_day,
+    today,
+)
 
 
 def _filters(filters):
@@ -35,11 +42,21 @@ def _where(
             else:
                 cond.append(f"{table_alias}.{col} = %({key})s")
                 val[key] = v
+
+    # Always make from_date / to_date available as query parameters if present
+    if filters.get("from_date"):
+        val["from_date"] = filters["from_date"]
+    if filters.get("to_date"):
+        val["to_date"] = filters["to_date"]
+
     return (" AND " + " AND ".join(cond)) if cond else "", val
 
 
 # Open Positions (Metabase): Job Openings with status Open posted in the current month
-OPEN_POSITIONS_WHERE = "jo.status = 'Open' AND MONTH(jo.posted_on) <= MONTH(CURDATE()) AND YEAR(jo.posted_on) <= YEAR(CURDATE())"
+# OPEN_POSITIONS_WHERE = "jo.status = 'Open' AND MONTH(jo.posted_on) <= MONTH(CURDATE()) AND YEAR(jo.posted_on) <= YEAR(CURDATE())"
+OPEN_POSITIONS_WHERE = (
+    "jo.status = 'Open' AND jo.posted_on BETWEEN %(from_date)s AND %(to_date)s"
+)
 
 # Termination: reason "Termination" and date_resignation within From/To Date (no docstatus filter)
 TERMINATION_WHERE = (
@@ -686,27 +703,30 @@ def get_manpower_details(kind, value=None, filters=None):
 # ---------------------------------------------------------------------------
 
 REC_FILLED_WHERE = (
-    "jr.status = 'Filled' "
-    "AND MONTH(jr.completed_on) <= MONTH(CURDATE()) "
-    "AND YEAR(jr.completed_on) <= YEAR(CURDATE())"
+    "jr.status = 'Filled' AND jr.completed_on BETWEEN %(from_date)s AND %(to_date)s"
+    # "AND MONTH(jr.completed_on) <= MONTH(CURDATE()) "
+    # "AND YEAR(jr.completed_on) <= YEAR(CURDATE())"
 )
 
 
 JOINING_RATIO_WHERE = (
     # last calendar month; written without % so it works with or without query parameters
-    "o.offer_date >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY), INTERVAL 1 MONTH) "
-    "AND o.offer_date < DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY)"
+    # "o.offer_date >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY), INTERVAL 1 MONTH) "
+    # "AND o.offer_date < DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY)"
+    "o.offer_date BETWEEN %(from_date)s AND %(to_date)s"
 )
 
 # Recruitment Dashboard Report (Metabase): CVs (Job Applicants) created last calendar month, by source
 CVS_LAST_MONTH_WHERE = (
-    "ja.creation >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY), INTERVAL 1 MONTH) "
-    "AND ja.creation < DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY)"
+    # "ja.creation >= DATE_SUB(DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY), INTERVAL 1 MONTH) "
+    # "AND ja.creation < DATE_SUB(CURDATE(), INTERVAL DAYOFMONTH(CURDATE()) - 1 DAY)"
+    "DATE(ja.creation) BETWEEN %(from_date)s AND %(to_date)s"
 )
 
 TIME_TO_HIRE_WHERE = (
     "ja.status IN ('Accepted', 'Offer Accepted', 'Joined') "
-    "AND MONTH(ja.modified) = MONTH(CURDATE()) AND YEAR(ja.modified) = YEAR(CURDATE())"
+    "AND DATE(ja.modified) BETWEEN %(from_date)s AND %(to_date)s"
+    # "AND MONTH(ja.modified) = MONTH(CURDATE()) AND YEAR(ja.modified) = YEAR(CURDATE())"
 )
 
 TIME_TO_FILL_WHERE = "IFNULL(jr.time_to_fill, '') != ''"
@@ -714,16 +734,27 @@ TIME_TO_FILL_WHERE = "IFNULL(jr.time_to_fill, '') != ''"
 
 def _rec_filters(filters):
     filters, _from, _to = _filters(filters)
-    return {k: filters.get(k) for k in ("company", "department")}
+    # return {k: filters.get(k) for k in ("company", "department")}
+    return {
+        "company": filters.get("company"),
+        "department": filters.get("department"),
+        "branch": filters.get("branch"),
+        "from_date": _from,
+        "to_date": _to,
+    }
 
 
 @frappe.whitelist()
 def get_recruitment(filters=None):
     f = _rec_filters(filters)
+    dates = {"from_date": f["from_date"], "to_date": f["to_date"]}
     jo_cond, jo_val = _where(f, "jo", branch="location")
     jr_cond, jr_val = _where(f, "jr", branch="custom_branch")
     of_cond, of_val = _where(f, "o", department="custom_department")
     ja_cond, ja_val = _where(f, "jo", branch="location")
+
+    for d in (jo_val, jr_val, of_val, ja_val):
+        d.update(dates)
 
     def one(sql, v):
         return frappe.db.sql(sql, v)[0][0] or 0
@@ -733,6 +764,7 @@ def get_recruitment(filters=None):
         select count(*)
         from `tabJob Requisition` jr
         where ifnull(jr.status, '') not in ('Cancelled', 'Rejected')
+        and jr.posting_date between %(from_date)s and %(to_date)s
           {jr_cond}
         """,
         jr_val,
@@ -748,18 +780,71 @@ def get_recruitment(filters=None):
     )
     # Time to Fill (Metabase): avg days from requisition Posting Date to Date of Joining of employees (same
     # designation) who joined this month, for Filled requisitions
-    time_to_fill = one(
-        f"select coalesce(sum(jr.no_of_positions), 0) from `tabJob Requisition` jr where {TIME_TO_FILL_WHERE} {jr_cond}",
+    # time_to_fill = one(
+    #     f"select coalesce(sum(jr.no_of_positions), 0) from `tabJob Requisition` jr where {TIME_TO_FILL_WHERE} {jr_cond}",
+    #     jr_val,
+    # )
+    time_to_fill_row = frappe.db.sql(
+        f"""
+        select
+            coalesce(sum(greatest(datediff(emp.date_of_joining, jr.posting_date), 0)), 0) as total_days,
+            count(*) as total_positions
+        from `tabJob Requisition` jr
+        inner join `tabEmployee` emp
+            on emp.designation = jr.designation
+            and emp.company = jr.company
+            and emp.date_of_joining is not null
+            and emp.date_of_joining >= jr.posting_date
+        where jr.status = 'Filled'
+        and jr.posting_date is not null
+        and emp.date_of_joining between %(from_date)s and %(to_date)s
+        {jr_cond}
+        """,
         jr_val,
-    )
+        as_dict=True,
+    )[0]
+
+    total_days = time_to_fill_row.total_days or 0
+    total_positions = time_to_fill_row.total_positions or 0
+    time_to_fill = round(total_days / total_positions, 2) if total_positions else 0
 
     # Time To Hire (Metabase): avg days from Job Applicant creation to last modified, for accepted/joined
     # applicants whose record was last modified this month. Company/Department come from the applicant's Job Opening.
-    time_to_hire = one(
-        f"select coalesce(round(avg(datediff(ja.modified, ja.creation)), 0), 0) from `tabJob Applicant` ja "
-        f"left join `tabJob Opening` jo on jo.name = ja.job_title where {TIME_TO_HIRE_WHERE} {ja_cond}",
-        ja_val,
-    )
+    # time_to_hire = one(
+    #     f"select coalesce(round(avg(datediff(ja.modified, ja.creation)), 0), 0) from `tabJob Applicant` ja "
+    #     f"left join `tabJob Opening` jo on jo.name = ja.job_title where {TIME_TO_HIRE_WHERE} {ja_cond}",
+    #     ja_val,
+    # )
+    time_to_hire_row = frappe.db.sql(
+        f"""
+        select
+            coalesce(sum(greatest(datediff(emp.date_of_joining, o.offer_date), 0)), 0) as total_days,
+            count(*) as total_positions
+        from `tabJob Offer` o
+        inner join `tabEmployee` emp
+            on (
+                (emp.job_applicant is not null and emp.job_applicant != '' and emp.job_applicant = o.job_applicant)
+                or (
+                    (emp.job_applicant is null or emp.job_applicant = '')
+                    and emp.designation = o.designation
+                    and emp.company = o.company
+                )
+            )
+            and emp.date_of_joining is not null
+            and emp.date_of_joining >= o.offer_date
+        where o.status = 'Accepted'
+        and o.offer_date is not null
+        and emp.date_of_joining between %(from_date)s and %(to_date)s
+        {of_cond}
+        """,
+        of_val,
+        as_dict=True,
+    )[0]
+
+    tth_days = time_to_hire_row.total_days or 0
+    tth_positions = time_to_hire_row.total_positions or 0
+    time_to_hire = round(tth_days / tth_positions, 2) if tth_positions else 0
+
     # Joining Ratio (Metabase): accepted Job Offers / all Job Offers made last month x 100
     offers = one(
         f"select count(*) from `tabJob Offer` o where {JOINING_RATIO_WHERE} {of_cond}",
@@ -815,10 +900,12 @@ def get_recruitment(filters=None):
 @frappe.whitelist()
 def get_recruitment_details(kind, value=None, filters=None):
     f = _rec_filters(filters)
+    dates = {"from_date": f["from_date"], "to_date": f["to_date"]}
     limit = 20000
 
     if kind == "total_requisition":
         cond, v = _where(f, "jr", branch="custom_branch")
+        v.update(dates)
         rows = frappe.db.sql(
             f"select jr.name, jr.company, jr.custom_branch as branch, jr.department, jr.designation, "
             f"jr.no_of_positions, jr.status, jr.posting_date from `tabJob Requisition` jr "
@@ -846,6 +933,7 @@ def get_recruitment_details(kind, value=None, filters=None):
 
     if kind == "open_positions":
         cond, v = _where(f, "jo", branch="location")
+        v.update(dates)
         rows = frappe.db.sql(
             f"select jo.name, jo.job_title, jo.company, jo.location as branch, jo.department, jo.designation, jo.vacancies, jo.status, "
             f"jo.posted_on from `tabJob Opening` jo where {OPEN_POSITIONS_WHERE} {cond} order by jo.posted_on desc limit {limit}",
@@ -866,6 +954,7 @@ def get_recruitment_details(kind, value=None, filters=None):
 
     elif kind == "position_filled":
         cond, v = _where(f, "jr", branch="custom_branch")
+        v.update(dates)
         rows = frappe.db.sql(
             f"select jr.name, jr.company, jr.custom_branch as branch, jr.department, jr.designation, "
             f"jr.no_of_positions, jr.posting_date, jr.completed_on from `tabJob Requisition` jr "
@@ -885,11 +974,31 @@ def get_recruitment_details(kind, value=None, filters=None):
         ]
     elif kind == "time_to_fill":
         cond, v = _where(f, "jr", branch="custom_branch")
+        v.update(dates)
         rows = frappe.db.sql(
-            f"select jr.name, jr.company, jr.custom_branch as branch, jr.department, jr.designation, "
-            f"jr.posting_date, jr.completed_on, jr.time_to_fill "
-            f"from `tabJob Requisition` jr where {TIME_TO_FILL_WHERE} {cond} "
-            f"order by jr.posting_date desc limit {limit}",
+            f"""
+            select
+                jr.name,
+                jr.company,
+                jr.custom_branch as branch,
+                jr.department,
+                jr.designation,
+                jr.posting_date as opening_date,
+                emp.date_of_joining as joining_date,
+                greatest(datediff(emp.date_of_joining, jr.posting_date), 0) as days_diff
+            from `tabJob Requisition` jr
+            inner join `tabEmployee` emp
+                on emp.designation = jr.designation
+                and emp.company = jr.company
+                and emp.date_of_joining is not null
+                and emp.date_of_joining >= jr.posting_date
+            where jr.status = 'Filled'
+            and jr.posting_date is not null
+            and emp.date_of_joining between %(from_date)s and %(to_date)s
+            {cond}
+            order by emp.date_of_joining desc
+            limit {limit}
+            """,
             v,
             as_dict=True,
         )
@@ -899,51 +1008,61 @@ def get_recruitment_details(kind, value=None, filters=None):
             ("branch", "Branch", "Data", None),
             ("department", "Department", "Data", None),
             ("designation", "Designation", "Data", None),
-            ("posting_date", "Posting Date", "Date", None),
-            ("completed_on", "Completed On", "Date", None),
-            ("time_to_fill", "Time to Fill", "Data", None),
+            ("opening_date", "Opening Date", "Date", None),
+            ("joining_date", "Joining Date", "Date", None),
+            ("days_diff", "Days Diff", "Int", None),
         ]
 
     elif kind == "time_to_hire":
-        cond, v = _where(f, "jo", branch="location")
-        rows = frappe.db.sql(
-            f"select ja.name, ja.applicant_name, ja.job_title, ja.designation, ja.status, date(ja.creation) applied_on, "
-            f"date(ja.modified) last_modified, datediff(ja.modified, ja.creation) days_to_hire from `tabJob Applicant` ja "
-            f"left join `tabJob Opening` jo on jo.name = ja.job_title where {TIME_TO_HIRE_WHERE} {cond} "
-            f"order by ja.modified desc limit {limit}",
-            v,
-            as_dict=True,
-        )
-        cols = [
-            ("name", "Job Applicant", "Link", "Job Applicant"),
-            ("applicant_name", "Applicant Name", "Data", None),
-            ("job_title", "Job Opening", "Data", None),
-            ("designation", "Designation", "Data", None),
-            ("status", "Status", "Data", None),
-            ("applied_on", "Applied On", "Date", None),
-            ("last_modified", "Last Modified", "Date", None),
-            ("days_to_hire", "Days to Hire", "Int", None),
-        ]
-    elif kind == "joining_ratio":
         cond, v = _where(f, "o", department="custom_department")
+        v.update(dates)
         rows = frappe.db.sql(
-            f"select o.name, o.applicant_name, o.company, o.custom_department department, o.designation, "
-            f"o.offer_date, o.status from `tabJob Offer` o where {JOINING_RATIO_WHERE} {cond} "
-            f"order by o.offer_date desc limit {limit}",
+            f"""
+            select
+                o.name,
+                o.applicant_name,
+                o.company,
+                o.custom_department as department,
+                o.designation,
+                o.offer_date,
+                emp.date_of_joining as joining_date,
+                greatest(datediff(emp.date_of_joining, o.offer_date), 0) as days_to_hire
+            from `tabJob Offer` o
+            inner join `tabEmployee` emp
+                on (
+                    (emp.job_applicant is not null and emp.job_applicant != '' and emp.job_applicant = o.job_applicant)
+                    or (
+                        (emp.job_applicant is null or emp.job_applicant = '')
+                        and emp.designation = o.designation
+                        and emp.company = o.company
+                    )
+                )
+                and emp.date_of_joining is not null
+                and emp.date_of_joining >= o.offer_date
+            where o.status = 'Accepted'
+            and o.offer_date is not null
+            and emp.date_of_joining between %(from_date)s and %(to_date)s
+            {cond}
+            order by emp.date_of_joining desc
+            limit {limit}
+            """,
             v,
             as_dict=True,
         )
         cols = [
             ("name", "Job Offer", "Link", "Job Offer"),
-            ("applicant_name", "Applicant", "Data", None),
+            ("applicant_name", "Applicant Name", "Data", None),
             ("company", "Company", "Data", None),
             ("department", "Department", "Data", None),
             ("designation", "Designation", "Data", None),
             ("offer_date", "Offer Date", "Date", None),
-            ("status", "Status", "Data", None),
+            ("joining_date", "Joining Date", "Date", None),
+            ("days_to_hire", "Days to Hire", "Int", None),
         ]
+
     elif kind == "offer_month":
         cond, v = _where(f, "o", department="custom_department")
+        v.update(dates)
         y, m = (int(x) for x in value.split("-"))
         v.update(y=y, m=m)
         rows = frappe.db.sql(
@@ -964,6 +1083,7 @@ def get_recruitment_details(kind, value=None, filters=None):
         ]
     elif kind == "source":
         cond, v = _where(f, "jo", branch="location")
+        v.update(dates)
         if value == "-":
             cond += " and ifnull(ja.source, '') = ''"
         else:
@@ -1001,7 +1121,8 @@ def get_recruitment_details(kind, value=None, filters=None):
 #   - Voluntary / Involuntary: resigned in the current year, split by reason
 # ---------------------------------------------------------------------------
 ATTR_BASE = "r.docstatus = 1 AND r.hr_manager_approval = 'Approved'"
-ATTR_MONTH = "MONTH(r.date_resignation) = MONTH(CURDATE()) AND YEAR(r.date_resignation) = YEAR(CURDATE())"
+# ATTR_MONTH = "MONTH(r.date_resignation) = MONTH(CURDATE()) AND YEAR(r.date_resignation) = YEAR(CURDATE())"
+ATTR_MONTH = "r.date_resignation BETWEEN %(from_date)s AND %(to_date)s"
 ATTR_YEAR = "YEAR(r.date_resignation) = YEAR(CURDATE())"
 INVOLUNTARY_REASONS = (
     "Termination",
@@ -1037,7 +1158,11 @@ ATTR_COLS = [
 
 # Critical Position Attrition (Metabase): Terminations of employees whose Designation grade is RL-1..RL-7
 # (no date / docstatus filter)
-CRITICAL_WHERE = "r.reason_for_resignation = 'Termination' AND d.custom_grade IN ('RL-7','RL-6','RL-5','RL-4','RL-3','RL-2','RL-1')"
+# CRITICAL_WHERE = "r.reason_for_resignation = 'Termination' AND d.custom_grade IN ('RL-1','RL-2','RL-3','RL-4','RL-5','RL-6','RL-7')"
+CRITICAL_WHERE = (
+    "d.custom_grade IN ('RL-1','RL-2','RL-3','RL-4','RL-5','RL-6','RL-7') AND "
+    + ATTR_MONTH
+)
 
 
 # Voluntary Attrition (Metabase): distinct employees, these reasons, current month, no docstatus filter.
@@ -1051,8 +1176,12 @@ VOL_METABASE_WHERE = (
 
 
 def _attr_cond(raw):
-    filters, _f, _t = _filters(raw)
-    return _where({k: filters.get(k) for k in ("company", "branch", "department")}, "r")
+    filters, _from, _to = _filters(raw)
+    cond, val = _where(
+        {k: filters.get(k) for k in ("company", "branch", "department")}, "r"
+    )
+    val.update({"from_date": _from, "to_date": _to})
+    return cond, val
 
 
 # Branch Attrition (Metabase): approved resignations grouped by the Employee's branch. Metabase hardcodes
@@ -1060,22 +1189,71 @@ def _attr_cond(raw):
 # the Employee's department. Branch / Department filters apply to the Employee's branch / department.
 BRANCH_ATTR_PERIOD = ATTR_MONTH  # current month - hardcoded Metabase dates are not used
 
+ALL_ATTR_WHERE = f"(({INVOL_METABASE_WHERE}) OR ({VOL_METABASE_WHERE}))"
+
 
 def _branch_attr_cond(raw):
-    filters, _f, _t = _filters(raw)
+    filters, _from, _to = _filters(raw)
     cond, val = _where({"company": filters.get("company")}, "r")
     for k in ("branch", "department"):
         if filters.get(k):
             cond += f" AND e.{k} = %({k})s"
             val[k] = filters[k]
+    val.update({"from_date": _from, "to_date": _to})
     return cond, val
+
+
+def _att_type_where(filters):
+    f = _filters(filters)[0]
+    att_type = f.get("att_type")
+    if att_type == "all":
+        return f"AND {ALL_ATTR_WHERE}", ""
+    if att_type == "critical":
+        return (
+            f"AND {CRITICAL_WHERE}",
+            "LEFT JOIN `tabDesignation` d ON d.name = r.designation",
+        )
+    if att_type == "involuntary":
+        return f"AND {INVOL_METABASE_WHERE}", ""
+    if att_type == "voluntary":
+        return f"AND {VOL_METABASE_WHERE}", ""
+    return f"AND {ATTR_BASE} AND {ATTR_MONTH}", ""
+
+
+TENURE_BUCKETS = (
+    "0 To 0.5 Month",
+    "0.6 To 0.11 Month",
+    "1 Year To 2 Year",
+    "2 Year To 3 Year",
+    "3 Year To 4 Year",
+    "4 Year To 5 Year",
+    "5 Year To 6 Year",
+    "6 Year To 20 Year",
+)
+
+TENURE_CASE_SQL = """
+CASE
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 6 THEN '0 To 0.5 Month'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 12 THEN '0.6 To 0.11 Month'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 24 THEN '1 Year To 2 Year'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 36 THEN '2 Year To 3 Year'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 48 THEN '3 Year To 4 Year'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 60 THEN '4 Year To 5 Year'
+    WHEN TIMESTAMPDIFF(MONTH, e.date_of_joining, COALESCE(r.last_working_day, r.date_resignation)) < 72 THEN '5 Year To 6 Year'
+    ELSE '6 Year To 20 Year'
+END
+"""
 
 
 @frappe.whitelist()
 def get_attrition(filters=None):
     cond, val = _attr_cond(filters)
     f, _from, _to = _filters(filters)
-    emp_cond, emp_val = _where(f, "e")
+    emp_cond, emp_val = _where(
+        {k: f.get(k) for k in ("company", "branch", "department")}, "e"
+    )
+    att_type = f.get("att_type")
+    type_where, desig_join = _att_type_where(filters)
 
     def count(extra):
         return (
@@ -1086,62 +1264,136 @@ def get_attrition(filters=None):
             or 0
         )
 
+        att_type = _filters(filters)[0].get("att_type")
+
+    type_where, desig_join = _att_type_where(filters)
+
     def group(field):
         if field in ("branch", "department"):
             bc, bv = _branch_attr_cond(filters)
-            return [
-                {"label": k, "value": c}
-                for k, c in frappe.db.sql(
-                    f"select ifnull(nullif(e.{field}, ''), 'Not Assigned') k, count(r.name) c "
-                    f"from `tabEmployee Resignation` r left join `tabEmployee` e on e.name = r.employee "
-                    f"where {ATTR_BASE} and {BRANCH_ATTR_PERIOD} {bc} group by 1 order by c desc, k",
-                    bv,
-                )
-            ]
+            if att_type == "all":
+                return [
+                    {"label": k, "value": c}
+                    for k, c in frappe.db.sql(
+                        f"""
+                        SELECT k, COUNT(*) c FROM (
+                            SELECT ifnull(nullif(e.{field}, ''), 'Not Assigned') k
+                            FROM `tabEmployee Resignation` r
+                            LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                            WHERE {INVOL_METABASE_WHERE} {bc}
+                            UNION ALL
+                            SELECT ifnull(nullif(e.{field}, ''), 'Not Assigned') k
+                            FROM `tabEmployee Resignation` r
+                            LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                            WHERE {VOL_METABASE_WHERE} {bc}
+                        ) t
+                        GROUP BY 1 ORDER BY c DESC, k
+                        """,
+                        bv,
+                    )
+                    if c > 0
+                ]
         return [
             {"label": k, "value": c}
             for k, c in frappe.db.sql(
-                f"select ifnull(nullif(r.{field}, ''), 'Not Assigned') k, count(*) c from `tabEmployee Resignation` r "
-                f"where {ATTR_BASE} and {ATTR_MONTH} {cond} group by 1 order by c desc, k",
-                val,
+                f"select ifnull(nullif(e.{field}, ''), 'Not Assigned') k, count(r.name) c "
+                f"from `tabEmployee Resignation` r "
+                f"left join `tabEmployee` e on e.name = r.employee "
+                f"{desig_join} "
+                f"where 1=1 {type_where} {bc} group by 1 order by c desc, k",
+                bv,
             )
+            if c > 0
         ]
 
-    counts = dict(
-        frappe.db.sql(
-            f"select r.reason_for_resignation, count(*) from `tabEmployee Resignation` r "
-            f"where {ATTR_BASE} and {ATTR_MONTH} {cond} group by 1",
-            val,
+    if att_type == "all":
+        counts = dict(
+            frappe.db.sql(
+                f"""
+            SELECT ifnull(nullif(reason, ''), 'Not Assigned'), COUNT(*) FROM (
+                SELECT r.reason_for_resignation reason
+                FROM `tabEmployee Resignation` r
+                WHERE {INVOL_METABASE_WHERE} {cond}
+                UNION ALL
+                SELECT r.reason_for_resignation reason
+                FROM `tabEmployee Resignation` r
+                WHERE {VOL_METABASE_WHERE} {cond}
+            ) t
+            GROUP BY 1
+            """,
+                val,
+            )
         )
-    )
+    else:
+        counts = dict(
+            frappe.db.sql(
+                f"select ifnull(nullif(r.reason_for_resignation, ''), 'Not Assigned'), count(r.name) "
+                f"from `tabEmployee Resignation` r {desig_join} "
+                f"where 1=1 {type_where} {cond} group by 1",
+                val,
+            )
+        )
+
     reasons = [
-        {"reason": o, "count": counts.get(o, 0)}
-        for o in sorted(
-            x
-            for x in frappe.get_meta("Employee Resignation")
-            .get_field("reason_for_resignation")
-            .options.split("\n")
-            if x
-        )
+        {"reason": k, "count": c}
+        for k, c in sorted(counts.items(), key=lambda x: (-x[1], x[0]))
+        if c > 0
     ]
+
+    if att_type == "all":
+        t_counts = dict(
+            frappe.db.sql(
+                f"""
+                SELECT bucket, COUNT(*) FROM (
+                    SELECT {TENURE_CASE_SQL} bucket
+                    FROM `tabEmployee Resignation` r
+                    LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                    WHERE {INVOL_METABASE_WHERE} {cond}
+                    UNION ALL
+                    SELECT {TENURE_CASE_SQL} bucket
+                    FROM `tabEmployee Resignation` r
+                    LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                    WHERE {VOL_METABASE_WHERE} {cond}
+                ) t
+                GROUP BY 1.
+                """,
+                val,
+            )
+        )
+    else:
+        t_counts = dict(
+            frappe.db.sql(
+                f"SELECT {TENURE_CASE_SQL}, COUNT(r.name) "
+                f"FROM `tabEmployee Resignation` r "
+                f"LEFT JOIN `tabEmployee` e ON e.name = r.employee "
+                f"{desig_join} "
+                f"WHERE 1=1 {type_where} {cond} GROUP BY 1",
+                val,
+            )
+        )
+
+    tenure = [
+        {"label": b, "count": int(t_counts.get(b, 0) or 0)} for b in TENURE_BUCKETS
+    ]
+
     critical = (
         frappe.db.sql(
-            f"select count(distinct r.employee) from `tabEmployee Resignation` r "
+            f"select count(r.name) from `tabEmployee Resignation` r "
             f"left join `tabDesignation` d on d.name = r.designation where {CRITICAL_WHERE} {cond}",
             val,
         )[0][0]
         or 0
     )
 
+    # separations = count(ATTR_MONTH)
+    # m_start = frappe.utils.get_first_day(_to or frappe.utils.today())
+    # m_end = frappe.utils.get_last_day(_to or frappe.utils.today())
     separations = count(ATTR_MONTH)
-    m_start = frappe.utils.get_first_day(_to or frappe.utils.today())
-    m_end = frappe.utils.get_last_day(_to or frappe.utils.today())
-
     opening_hc = (
         frappe.db.sql(
-            f"select count(*) from `tabEmployee` e where e.date_of_joining < %(s)s "
+            f"select count(*) from `tabEmployee` e where e.date_of_joining <= %(s)s "
             f"and (e.relieving_date is null or e.relieving_date >= %(s)s) {emp_cond}",
-            {**emp_val, "s": m_start},
+            {**emp_val, "s": _from},
         )[0][0]
         or 0
     )
@@ -1149,36 +1401,65 @@ def get_attrition(filters=None):
         frappe.db.sql(
             f"select count(*) from `tabEmployee` e where e.date_of_joining <= %(e)s "
             f"and (e.relieving_date is null or e.relieving_date > %(e)s) {emp_cond}",
-            {**emp_val, "e": m_end},
+            {**emp_val, "e": _to},
         )[0][0]
         or 0
     )
     avg_hc = (opening_hc + closing_hc) / 2.0
     monthly_attrition_pct = round((separations / avg_hc) * 100, 2) if avg_hc else 0.0
 
+    # Total number of months in the selected date filter (inclusive)
+    total_months = (
+        ((_to.year - _from.year) * 12 + (_to.month - _from.month) + 1)
+        if (_from and _to)
+        else 1
+    )
+    total_months = max(total_months, 1)
+
+    # Yearly Attrition = Monthly Attrition % / Total No. of Months
+    yearly_attrition_pct = round(monthly_attrition_pct / total_months, 2)
+    involuntary = (
+        frappe.db.sql(
+            f"select count(r.name) from `tabEmployee Resignation` r where {INVOL_METABASE_WHERE} {cond}",
+            val,
+        )[0][0]
+        or 0
+    )
+    voluntary = (
+        frappe.db.sql(
+            f"select count(r.name) from `tabEmployee Resignation` r where {VOL_METABASE_WHERE} {cond}",
+            val,
+        )[0][0]
+        or 0
+    )
+
     return {
+        "all": involuntary + voluntary,
         "critical": critical,
         "monthly_attrition": separations,
         "monthly_attrition_pct": monthly_attrition_pct,
+        "yearly_attrition_pct": yearly_attrition_pct,
         "involuntary": frappe.db.sql(
-            f"select count(distinct r.employee) from `tabEmployee Resignation` r where {INVOL_METABASE_WHERE} {cond}",
+            f"select count(r.name) from `tabEmployee Resignation` r where {INVOL_METABASE_WHERE} {cond}",
             val,
         )[0][0]
         or 0,
         "voluntary": frappe.db.sql(
-            f"select count(distinct r.employee) from `tabEmployee Resignation` r where {VOL_METABASE_WHERE} {cond}",
+            f"select count(r.name) from `tabEmployee Resignation` r where {VOL_METABASE_WHERE} {cond}",
             val,
         )[0][0]
         or 0,
         "branch": group("branch"),
         "department": group("department"),
         "reasons": reasons,
+        "tenure": tenure,
     }
 
 
 @frappe.whitelist()
 def get_attrition_details(kind, value=None, filters=None):
     cond, val = _attr_cond(filters)
+    att_type = _filters(filters)[0].get("att_type")
     if kind == "critical":
         rows = frappe.db.sql(
             f"select r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation, "
@@ -1192,7 +1473,7 @@ def get_attrition_details(kind, value=None, filters=None):
             "rows": rows,
             "columns": _cols(ATTR_COLS + [("grade", "Grade", "Data", None)]),
         }
-    if kind == "monthly_attrition":
+    if kind in ("monthly_attrition", "yearly_attrition"):
         extra = ATTR_MONTH
     elif kind == "involuntary":
         rows = frappe.db.sql(
@@ -1212,7 +1493,9 @@ def get_attrition_details(kind, value=None, filters=None):
             as_dict=True,
         )
         return {"rows": rows, "columns": _cols(ATTR_COLS)}
+
     elif kind in ("branch", "department"):
+        type_where, desig_join = _att_type_where(filters)
         bc, bv = _branch_attr_cond(filters)
         if value == "Not Assigned":
             bc += f" and ifnull(e.{kind}, '') = ''"
@@ -1220,19 +1503,99 @@ def get_attrition_details(kind, value=None, filters=None):
             bc += f" and e.{kind} = %(bv)s"
             bv["bv"] = value
         rows = frappe.db.sql(
-            f"select r.name, r.employee, r.employee_name, r.company, e.branch, e.department, r.designation, "
+            f"select distinct r.name, r.employee, r.employee_name, r.company, e.branch, e.department, r.designation, "
             f"r.date_resignation, r.last_working_day, r.reason_for_resignation from `tabEmployee Resignation` r "
-            f"left join `tabEmployee` e on e.name = r.employee "
-            f"where {ATTR_BASE} and {BRANCH_ATTR_PERIOD} {bc} order by r.date_resignation desc limit 20000",
+            f"left join `tabEmployee` e on e.name = r.employee {desig_join} "
+            f"where 1=1 {type_where} {bc} order by r.date_resignation desc limit 20000",
             bv,
             as_dict=True,
         )
         return {"rows": rows, "columns": _cols(ATTR_COLS)}
+
     elif kind == "reason":
-        extra = ATTR_MONTH + " and r.reason_for_resignation = %(v)s"
+        type_where, desig_join = _att_type_where(filters)
         val["v"] = value
-    else:
-        frappe.throw("Unknown figure")
+        rows = frappe.db.sql(
+            f"select distinct r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation, "
+            f"r.date_resignation, r.last_working_day, r.reason_for_resignation from `tabEmployee Resignation` r "
+            f"{desig_join} where 1=1 {type_where} and r.reason_for_resignation = %(v)s {cond} "
+            f"order by r.date_resignation desc limit 20000",
+            val,
+            as_dict=True,
+        )
+        return {"rows": rows, "columns": _cols(ATTR_COLS)}
+
+    elif kind == "all":
+        rows = frappe.db.sql(
+            f"""
+        SELECT * FROM (
+            SELECT r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation,
+                    r.date_resignation, r.last_working_day, r.reason_for_resignation
+            FROM `tabEmployee Resignation` r
+            WHERE {INVOL_METABASE_WHERE} {cond}
+            UNION ALL
+            SELECT r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation,
+                    r.date_resignation, r.last_working_day, r.reason_for_resignation
+            FROM `tabEmployee Resignation` r
+            WHERE {VOL_METABASE_WHERE} {cond}
+        ) combined
+        ORDER BY date_resignation DESC
+        LIMIT 20000
+        """,
+            val,
+            as_dict=True,
+        )
+        return {"rows": rows, "columns": _cols(ATTR_COLS)}
+
+    elif kind == "tenure":
+        val["v"] = value
+        if att_type == "all":
+            rows = frappe.db.sql(
+                f"""
+                SELECT * FROM (
+                    SELECT r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation,
+                           e.date_of_joining, r.date_resignation, r.last_working_day, r.reason_for_resignation
+                    FROM `tabEmployee Resignation` r
+                    LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                    WHERE {INVOL_METABASE_WHERE} AND ({TENURE_CASE_SQL}) = %(v)s {cond}
+                    UNION ALL
+                    SELECT r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation,
+                           e.date_of_joining, r.date_resignation, r.last_working_day, r.reason_for_resignation
+                    FROM `tabEmployee Resignation` r
+                    LEFT JOIN `tabEmployee` e ON e.name = r.employee
+                    WHERE {VOL_METABASE_WHERE} AND ({TENURE_CASE_SQL}) = %(v)s {cond}
+                ) combined
+                ORDER BY date_resignation DESC
+                LIMIT 20000
+                """,
+                val,
+                as_dict=True,
+            )
+            return {
+                "rows": rows,
+                "columns": _cols(
+                    ATTR_COLS + [("date_of_joining", "Date of Joining", "Date", None)]
+                ),
+            }
+
+        type_where, desig_join = _att_type_where(filters)
+        rows = frappe.db.sql(
+            f"SELECT DISTINCT r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation, "
+            f"e.date_of_joining, r.date_resignation, r.last_working_day, r.reason_for_resignation "
+            f"FROM `tabEmployee Resignation` r "
+            f"LEFT JOIN `tabEmployee` e ON e.name = r.employee "
+            f"{desig_join} WHERE 1=1 {type_where} AND ({TENURE_CASE_SQL}) = %(v)s {cond} "
+            f"ORDER BY r.date_resignation DESC LIMIT 20000",
+            val,
+            as_dict=True,
+        )
+        return {
+            "rows": rows,
+            "columns": _cols(
+                ATTR_COLS + [("date_of_joining", "Date of Joining", "Date", None)]
+            ),
+        }
+
     rows = frappe.db.sql(
         f"select r.name, r.employee, r.employee_name, r.company, r.branch, r.department, r.designation, "
         f"r.date_resignation, r.last_working_day, r.reason_for_resignation from `tabEmployee Resignation` r "
@@ -1643,14 +2006,33 @@ LV_APP_COLS = [
 ]
 
 
+# def _cd(raw):
+#     f = _filters(raw)[0]
+#     return {k: f.get(k) for k in ("company", "department")}
 def _cd(raw):
-    f = _filters(raw)[0]
-    return {k: f.get(k) for k in ("company", "department")}
+    f, from_date, to_date = _filters(raw)
+    return {
+        "company": f.get("company"),
+        "department": f.get("department"),
+        "from_date": from_date,
+        "to_date": to_date,
+    }
+
+
+def _lv_dates(raw):
+    f, from_date, to_date = _filters(raw)
+    from_date = from_date or f.get("from_date") or get_first_day(today())
+    to_date = to_date or f.get("to_date") or get_last_day(today())
+    return {"from_date": str(from_date), "to_date": str(to_date)}
 
 
 # Leave Balance (Metabase): SUM(leaves) of submitted Leave Ledger Entries starting in the current month.
 # Company filters the ledger entry; Department filters through the Employee (the ledger has no department).
-LV_LEDGER_WHERE = "l.docstatus = 1 AND YEAR(l.from_date) = YEAR(CURDATE()) AND MONTH(l.from_date) = MONTH(CURDATE()) AND l.leave_type != 'Leave Without Pay'"
+# LV_LEDGER_WHERE = "l.docstatus = 1 AND YEAR(l.from_date) = YEAR(CURDATE()) AND MONTH(l.from_date) = MONTH(CURDATE()) AND l.leave_type != 'Leave Without Pay'"
+LV_LEDGER_WHERE = (
+    "l.docstatus = 1 AND l.from_date BETWEEN %(from_date)s AND %(to_date)s "
+    "AND l.leave_type != 'Leave Without Pay'"
+)
 LV_LEDGER_FROM = (
     "`tabLeave Ledger Entry` l LEFT JOIN `tabEmployee` e ON e.name = l.employee"
 )
@@ -1663,6 +2045,7 @@ def _lv_ledger_cond(raw):
     if _cd(raw).get("department"):
         cond += " AND e.department = %(department)s"
         val["department"] = _cd(raw)["department"]
+    val.update(_lv_dates(raw))
     return cond, val
 
 
@@ -1670,27 +2053,42 @@ def _lv_ledger_cond(raw):
 # Encashments that still have an unpaid amount. Company / Department filters apply to the encashment.
 LV_ENCASH_WHERE = (
     "le.docstatus = 1 AND le.status != 'Cancelled' "
+    "AND le.encashment_date BETWEEN %(from_date)s AND %(to_date)s "
     "AND (COALESCE(le.encashment_amount, 0) - COALESCE(le.paid_amount, 0)) > 0"
 )
 
 
 # Leave Trend (Metabase): SUM(total_leave_days) of approved, submitted Leave Applications starting in the current month.
+# LV_TREND_WHERE = (
+#     "la.docstatus = 1 AND la.status = 'Approved' AND YEAR(la.from_date) = YEAR(CURDATE()) "
+#     "AND MONTH(la.from_date) = MONTH(CURDATE())"
+# )
 LV_TREND_WHERE = (
-    "la.docstatus = 1 AND la.status = 'Approved' AND YEAR(la.from_date) = YEAR(CURDATE()) "
-    "AND MONTH(la.from_date) = MONTH(CURDATE())"
+    "la.docstatus = 1 AND la.status = 'Approved' "
+    "AND la.from_date BETWEEN %(from_date)s AND %(to_date)s"
 )
 
 
 # Leave Utilization (Metabase): number of submitted Leave Applications (any status) per leave type, starting in the
 # current month. Company / Department filters apply to the application.
-LV_UTIL_WHERE = "la.docstatus = 1 AND YEAR(la.from_date) = YEAR(CURDATE()) AND MONTH(la.from_date) = MONTH(CURDATE())"
+# LV_UTIL_WHERE = "la.docstatus = 1 AND YEAR(la.from_date) = YEAR(CURDATE()) AND MONTH(la.from_date) = MONTH(CURDATE())"
+LV_UTIL_WHERE = (
+    "la.docstatus = 1 AND la.from_date BETWEEN %(from_date)s AND %(to_date)s"
+)
 
 
+# def _lv_cond(raw):
+#     filters, _f, _t = _filters(raw)
+#     return _where(
+#         {k: filters.get(k) for k in ("company", "department")}, "la", branch=None
+#     )
 def _lv_cond(raw):
-    filters, _f, _t = _filters(raw)
-    return _where(
+    filters, from_date, to_date = _filters(raw)
+    cond, val = _where(
         {k: filters.get(k) for k in ("company", "department")}, "la", branch=None
     )
+    val.update({"from_date": from_date, "to_date": to_date})
+    return cond, val
 
 
 def _lv_part(part, filters):
@@ -1705,7 +2103,11 @@ def _lv_part(part, filters):
             or 0
         )
     if part == "encashment":
-        ec, ev = _where(_cd(filters), "le", branch=None)
+        cd = _cd(filters)
+        ec, ev = _where(
+            {k: cd.get(k) for k in ("company", "department")}, "le", branch=None
+        )
+        ev.update(_lv_dates(filters))
         return float(
             frappe.db.sql(
                 f"select sum(COALESCE(le.encashment_amount, 0) - COALESCE(le.paid_amount, 0)) from `tabLeave Encashment` le "
@@ -1738,7 +2140,11 @@ def _lv_part(part, filters):
         # current month, the approved leave days used for the same leave types (applications starting this month) and the
         # difference. Metabase hardcodes month 8 / year 2026; the current month and year are used instead.
         # Company / Department filters apply to the Employee.
-        ec, ev = _where(_cd(filters), "e", branch=None)
+        cd = _cd(filters)
+        ec, ev = _where(
+            {k: cd.get(k) for k in ("company", "department")}, "e", branch=None
+        )
+        ev.update(_lv_dates(filters))
         return frappe.db.sql(
             f"select e.name employee, e.employee_name, sum(la.total_leaves_allocated) allocated_leave, "
             f"sum(coalesce((select sum(lev.total_leave_days) from `tabLeave Application` lev where lev.employee = e.name "
@@ -1828,7 +2234,11 @@ def get_leave_details(kind, value=None, filters=None):
         )
         return {"rows": rows, "columns": _cols(LV_APP_COLS)}
     if kind == "encashment":
-        ec, ev = _where(_cd(filters), "le", branch=None)
+        cd = _cd(filters)
+        ec, ev = _where(
+            {k: cd.get(k) for k in ("company", "department")}, "le", branch=None
+        )
+        ev.update(_lv_dates(filters))
         rows = frappe.db.sql(
             f"select le.name, le.employee, le.employee_name, le.department, le.leave_type, le.encashment_days, "
             f"le.encashment_amount, le.paid_amount, le.encashment_amount - ifnull(le.paid_amount, 0) liability "
@@ -1874,10 +2284,14 @@ def get_leave_details(kind, value=None, filters=None):
 #   Cost Per Employee          - per posting month: employees, total net pay, net pay per employee (employee filters)
 #   Cost Per Department        - per employee department: employees, total net pay, net pay per employee (employee filters)
 # ---------------------------------------------------------------------------
-PAY_MONTH = "s.docstatus = 1 AND YEAR(s.start_date) = YEAR(CURDATE()) AND MONTH(s.start_date) = MONTH(CURDATE())"
+# PAY_MONTH = "s.docstatus = 1 AND YEAR(s.start_date) = YEAR(CURDATE()) AND MONTH(s.start_date) = MONTH(CURDATE())"
+PAY_MONTH = "s.docstatus = 1 AND s.start_date BETWEEN %(from_date)s AND %(to_date)s"
 # Monthly Salary Cost (Metabase): SUM(gross_pay) of submitted Salary Slips by POSTING DATE. Metabase hardcodes July 2026;
 # the current month and year are used instead. Company / Branch / Department filters apply to the slip.
-PAY_MONTHLY_WHERE = "s.docstatus = 1 AND YEAR(s.posting_date) = YEAR(CURDATE()) AND MONTH(s.posting_date) = MONTH(CURDATE())"
+# PAY_MONTHLY_WHERE = "s.docstatus = 1 AND YEAR(s.posting_date) = YEAR(CURDATE()) AND MONTH(s.posting_date) = MONTH(CURDATE())"
+PAY_MONTHLY_WHERE = (
+    "s.docstatus = 1 AND s.posting_date BETWEEN %(from_date)s AND %(to_date)s"
+)
 PAY_COMPONENTS = {
     # OT Cost (Metabase): 'Variable Pay' component, slips by POSTING DATE (Metabase hardcodes July 2026; current month used)
     "ot": "sd.salary_component = 'Variable Pay'",
@@ -1913,21 +2327,27 @@ PAY_EMP_FILTER = (
 )  # components whose filters apply to the Employee instead of the Salary Slip
 
 
+def _pay_emp_cond(raw):
+    f, from_date, to_date = _filters(raw)
+    cond, val = _where({k: f.get(k) for k in ("company", "branch", "department")}, "e")
+    val.update({"from_date": from_date, "to_date": to_date})
+    return cond, val
+
+
 def _pay_comp_cond(kind, raw):
     """(extra join, filter condition, values) for a salary component figure."""
     if kind in PAY_EMP_FILTER:
-        f = _filters(raw)[0]
-        cond, val = _where(
-            {k: f.get(k) for k in ("company", "branch", "department")}, "e"
-        )
+        cond, val = _pay_emp_cond(raw)
         return "LEFT JOIN `tabEmployee` e ON e.name = s.employee", cond, val
     cond, val = _pay_cond(raw)
     return "", cond, val
 
 
 def _pay_cond(raw):
-    f = _filters(raw)[0]
-    return _where({k: f.get(k) for k in ("company", "branch", "department")}, "s")
+    f, from_date, to_date = _filters(raw)
+    cond, val = _where({k: f.get(k) for k in ("company", "branch", "department")}, "s")
+    val.update({"from_date": from_date, "to_date": to_date})
+    return cond, val
 
 
 def _pay_part(part, filters):
@@ -1949,21 +2369,14 @@ def _pay_part(part, filters):
             )[0][0]
         )
     if part == "incentive":
-        ec, ev = _where(
-            {
-                k: _filters(filters)[0].get(k)
-                for k in ("company", "branch", "department")
-            },
-            "e",
-        )
+        ec, ev = _pay_emp_cond(filters)
         return num(
             frappe.db.sql(
                 f"select COALESCE(SUM(a.amount), 0) "
                 f"from `tabAdditional Salary` a "
                 f"left join `tabEmployee` e on e.name = a.employee "
                 f"where a.docstatus != 1 "
-                f"and YEAR(a.payroll_date) = YEAR(CURDATE()) "
-                f"and MONTH(a.payroll_date) = MONTH(CURDATE()) "
+                f"and a.payroll_date BETWEEN %(from_date)s AND %(to_date)s "
                 f"and a.salary_component = 'Product Incentive' {ec}",
                 ev,
             )[0][0]
@@ -1993,32 +2406,20 @@ def _pay_part(part, filters):
     if part == "trend":
         # Salary Trend (Metabase): total NET pay of submitted slips per posting month of the year (hardcoded 2026 ->
         # current year). Company / Branch / Department filters apply to the EMPLOYEE record, as in Metabase.
-        ec, ev = _where(
-            {
-                k: _filters(filters)[0].get(k)
-                for k in ("company", "branch", "department")
-            },
-            "e",
-        )
+        ec, ev = _pay_emp_cond(filters)
         return [
             {"label": f"{y}-{m:02d}", "key": f"{y}-{m:02d}", "value": num(v)}
             for y, m, v in frappe.db.sql(
                 f"select year(ss.posting_date), month(ss.posting_date), COALESCE(SUM(ss.net_pay), 0) from `tabSalary Slip` ss "
                 f"left join `tabEmployee` e on e.name = ss.employee where ss.docstatus = 1 "
-                f"and year(ss.posting_date) = year(curdate()) {ec} group by 1, 2 order by 1, 2",
+                f"and ss.posting_date BETWEEN %(from_date)s AND %(to_date)s {ec} group by 1, 2 order by 1, 2",
                 ev,
             )
         ]
     if part == "cost_per_employee":
         # Cost Per Employee (Metabase): per posting month - distinct employees, total NET pay and net pay per employee
         # (submitted slips, all months; no date filter). Company / Branch / Department apply to the EMPLOYEE record.
-        ec, ev = _where(
-            {
-                k: _filters(filters)[0].get(k)
-                for k in ("company", "branch", "department")
-            },
-            "e",
-        )
+        ec, ev = _pay_emp_cond(filters)
         return [
             {
                 "month": f"{y}-{m:02d}",
@@ -2028,7 +2429,8 @@ def _pay_part(part, filters):
             }
             for y, m, n, t in frappe.db.sql(
                 f"select year(ss.posting_date), month(ss.posting_date), count(distinct ss.employee), COALESCE(SUM(ss.net_pay), 0) "
-                f"from `tabSalary Slip` ss left join `tabEmployee` e on e.name = ss.employee where ss.docstatus = 1 {ec} "
+                f"from `tabSalary Slip` ss left join `tabEmployee` e on e.name = ss.employee where ss.docstatus = 1 "
+                f"and ss.posting_date BETWEEN %(from_date)s AND %(to_date)s {ec} "
                 f"group by 1, 2 order by 1, 2",
                 ev,
             )
@@ -2036,13 +2438,7 @@ def _pay_part(part, filters):
     if part == "cost_per_department":
         # Cost Per Department (Metabase): per EMPLOYEE department - distinct employees, total NET pay and net pay per
         # employee (submitted slips, all months; no date filter). Company / Branch / Department apply to the Employee.
-        ec, ev = _where(
-            {
-                k: _filters(filters)[0].get(k)
-                for k in ("company", "branch", "department")
-            },
-            "e",
-        )
+        ec, ev = _pay_emp_cond(filters)
         return [
             {
                 "department": d or "",
@@ -2052,7 +2448,8 @@ def _pay_part(part, filters):
             }
             for d, n, t in frappe.db.sql(
                 f"select e.department, count(distinct ss.employee), COALESCE(SUM(ss.net_pay), 0) from `tabSalary Slip` ss "
-                f"left join `tabEmployee` e on e.name = ss.employee where ss.docstatus = 1 {ec} "
+                f"left join `tabEmployee` e on e.name = ss.employee where ss.docstatus = 1 "
+                f"and ss.posting_date BETWEEN %(from_date)s AND %(to_date)s {ec} "
                 f"group by e.department order by 3 desc",
                 ev,
             )
@@ -2111,8 +2508,7 @@ def get_payroll_details(kind, value=None, filters=None):
             f"from `tabAdditional Salary` a "
             f"left join `tabEmployee` e on e.name = a.employee "
             f"where a.docstatus != 1 "
-            f"and YEAR(a.payroll_date) = YEAR(CURDATE()) "
-            f"and MONTH(a.payroll_date) = MONTH(CURDATE()) "
+            f"and a.payroll_date BETWEEN %(from_date)s AND %(to_date)s "
             f"and a.salary_component = 'Product Incentive' {ec} "
             f"order by a.payroll_date desc, a.employee limit 20000",
             ev,
@@ -2278,8 +2674,9 @@ def get_compliance_details(kind, value=None, filters=None):
 # ---------------------------------------------------------------------------
 BRANCH_HR_PRESENT = (
     "e.name IN (SELECT c.employee FROM `tabEmployee Checkin` c WHERE c.log_type = 'IN' "
-    "AND c.time >= CURDATE() AND c.time < DATE_ADD(CURDATE(), INTERVAL 1 DAY))"
+    "AND c.time >= %(s)s AND c.time < DATE_ADD(%(e)s, INTERVAL 1 DAY))"
 )
+BRANCH_HR_HC_WHERE = "e.date_of_joining <= %(e)s AND (e.relieving_date IS NULL OR e.relieving_date >= %(s)s)"
 BRANCH_HR_COLS = [
     ("name", "Employee", "Link", "Employee"),
     ("employee_name", "Employee Name", "Data", None),
@@ -2311,15 +2708,19 @@ def get_branch_hr(filters=None):
 
     head = dict(
         frappe.db.sql(
-            f"select ifnull(e.branch, '') k, count(*) c from `tabEmployee` e where e.status = 'Active' {cond} group by 1",
-            val,
+            # f"select ifnull(e.branch, '') k, count(*) c from `tabEmployee` e where e.status = 'Active' {cond} group by 1",
+            # val,
+            f"select ifnull(e.branch, '') k, count(*) c from `tabEmployee` e "
+            f"where e.date_of_joining <= %(e)s "
+            f"and (e.relieving_date is null or e.relieving_date >= %(s)s) {cond} group by 1",
+            {**val, "s": m_start, "e": m_end},
         )
     )
     present = dict(
         frappe.db.sql(
             f"select ifnull(e.branch, '') k, count(*) c from `tabEmployee` e "
             f"where e.status = 'Active' and {BRANCH_HR_PRESENT} {cond} group by 1",
-            val,
+            {**val, "s": m_start, "e": m_end},
         )
     )
     sep = dict(
@@ -2406,7 +2807,7 @@ def get_branch_hr_details(kind, value=None, filters=None):
         f"select e.name, e.employee_name, e.company, b.branch_name, e.department, e.designation, e.date_of_joining "
         f"from `tabEmployee` e left join `tabBranch` b on b.name = e.branch "
         f"where e.status = 'Active' {extra} {cond} order by e.employee_name limit 20000",
-        val,
+        {**val, "s": m_start, "e": m_end},
         as_dict=True,
     )
     return {"rows": rows, "columns": _cols(BRANCH_HR_COLS)}
@@ -3045,6 +3446,7 @@ SEMI_SKILLED_CATEGORIES = [
         "Computer Aided Designer",
         "e.designation = 'Computer Aided Designer'",
     ),
+    ("trainee", "Trainee", "e.designation = 'Trainee'"),
 ]
 
 UNSKILLED_CATEGORIES = [
@@ -3087,9 +3489,21 @@ LEVEL_DESIGNATIONS = [
 ]
 
 
+# def _dia_cond(raw):
+#     filters, _, _ = _filters(raw)
+#     return _where({k: filters.get(k) for k in ("company", "branch", "department")}, "e")
 def _dia_cond(raw):
-    filters, _, _ = _filters(raw)
-    return _where({k: filters.get(k) for k in ("company", "branch", "department")}, "e")
+    filters, _from, _to = _filters(raw)
+    from_date = _from or filters.get("from_date")
+    to_date = _to or filters.get("to_date")
+    cond, val = _where(
+        {k: filters.get(k) for k in ("company", "branch", "department")}, "e"
+    )
+    if from_date and to_date:
+        cond += " AND e.date_of_joining BETWEEN %(from_date)s AND %(to_date)s"
+        val["from_date"] = str(from_date)
+        val["to_date"] = str(to_date)
+    return cond, val
 
 
 @frappe.whitelist()
@@ -3213,7 +3627,7 @@ def get_diamond_industry_details(kind, value=None, filters=None):
 
 
 # ---------------------------------------------------------------------------
-# Tab 12: HR Head Dashboard
+# Tab 12: HR Group Dashboard
 # ---------------------------------------------------------------------------
 @frappe.whitelist()
 def get_hr_head_dashboard(filters=None):
@@ -3293,6 +3707,15 @@ def get_hr_head_dashboard(filters=None):
     avg_hc = (opening_hc + closing_hc) / 2
     monthly_attrition_pct = round((resigned_count / avg_hc) * 100, 2) if avg_hc else 0.0
 
+    # Yearly Attrition = Monthly Attrition % / Total No. of Months in the selected date filter
+    total_months = (
+        ((to_date.year - from_date.year) * 12 + (to_date.month - from_date.month) + 1)
+        if (from_date and to_date)
+        else 1
+    )
+    total_months = max(total_months, 1)
+    yearly_attrition_pct = round(monthly_attrition_pct / total_months, 2)
+
     # 5. Attendance Percentage
     att_cond, att_val = _where(
         {k: filters.get(k) for k in ("company", "branch", "department")}, "a"
@@ -3367,6 +3790,7 @@ def get_hr_head_dashboard(filters=None):
         "total_employees": total_employees,
         "current_vacancies": current_vacancies,
         "monthly_attrition_pct": monthly_attrition_pct,
+        "yearly_attrition_pct": yearly_attrition_pct,
         "new_joiners": new_joiners,
         "attendance_pct": attendance_pct,
         "total_monthly_ctc": total_monthly_ctc,
@@ -3401,7 +3825,7 @@ def get_hr_head_details(kind, value=None, filters=None):
         )
         return {"rows": rows, "columns": _cols(EMP_COLS)}
 
-    elif kind == "monthly_attrition_pct":
+    elif kind in ("monthly_attrition_pct", "yearly_attrition_pct"):
         join_val = dict(emp_val, from_date=from_date, to_date=to_date)
         rows = frappe.db.sql(
             f"select r.employee, r.employee_name, r.department, r.designation, "
