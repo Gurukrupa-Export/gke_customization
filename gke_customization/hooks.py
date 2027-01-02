@@ -1,3 +1,4 @@
+# ruff: noqa: F401
 from . import __version__
 
 app_name = "gke_customization"
@@ -170,21 +171,21 @@ scheduler_events = {
         "0 6 * * *": [
             "gurukrupa_biometric.gurukrupa_biometric.doc_events.employee_checkin.set_skip_attendance_check"
         ],
-        "0 9 * * *": [
+        "10 9 * * *": [
             "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
         ],
-        "0 15 * * *": [
-            "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
-        ],
-        "0 23 * * *": [
-            "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
-        ],
+        # "0 15 * * *": [
+        #     "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
+        # ],
+        # "0 23 * * *": [
+        #     "gke_customization.gke_price_list.doctype.gold_rates.gold_rates.run_gold_rate_scheduler"
+        # ],
         "30 10 * * *": [
             "gke_customization.gke_hrms.report.department_wise_daily_present_report.department_wise_daily_present_report.send_morning_present_report"
         ],
         "30 8 * * *": [
             "gke_customization.gke_hrms.report.department_wise_daily_attendance.department_wise_daily_attendance.send_daily_attendance_report"
-        ]
+        ],
     },
 }
 
@@ -286,8 +287,14 @@ doc_events = {
         "on_submit": "gke_customization.gke_hrms.doc_events.attendance_request.on_submit",
     },
     "Attendance": {
-        "on_submit": "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
-        "on_cancel": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+        "on_submit": [
+            "gke_customization.gke_hrms.attendance_flags.flag_attendance_punch_errors",
+            "gke_customization.gke_hrms.ot_log_auto.create_ot_log_on_submit",
+        ],
+        "on_cancel": [
+            "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
+            "gke_customization.gke_hrms.ot_log_auto.cancel_auto_ot_logs",
+        ],
         "on_trash": "gke_customization.gke_hrms.attendance_flags.close_todos_on_attendance_cancel",
     },
     "Leave Application": {
@@ -321,14 +328,19 @@ doc_events = {
         "on_cancel": "gke_customization.gke_hrms.doc_events.journal_entry.update_withholding_release_status",
         "on_trash": "gke_customization.gke_hrms.doc_events.journal_entry.cancel_withholding_releases_on_trash",
     },
+    # "Item": {
+    #     "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_item_kggk"
+    # },
+    # "BOM": {
+    #     "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
+    # },
+    # Items and BOMs the Gurukrupa sync pushes here: credit the GK editor, not the API user.
+    # `on_change`, because it runs after Frappe has written the save's Version row.
     "Item": {
-        "before_validate": [
-            "gke_customization.gke_order_forms.doc_events.item.set_numeric_attribute_values",
-            "gke_customization.gke_order_forms.doc_events.item.create_item_kggk",
-        ]
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
     },
     "BOM": {
-        "before_validate": "gke_customization.gke_order_forms.doc_events.item.create_bom_kggk"
+        "on_change": "gke_customization.gke_order_forms.doc_events.kggk_editor.credit_gk_editor"
     },
     # "Department IR": {
     #     "autoname": "gke_customization.gke_order_forms.doc_events.department_ir.autoname"
@@ -363,6 +375,10 @@ doc_events = {
 # app_include_js = [
 #     '/assets/gke_customization/js/solitaire_calculator.js'
 # ]
+
+app_include_js = [
+    '/assets/gke_customization/js/report_column_chooser.js'
+]
 
 fixtures = [
     {

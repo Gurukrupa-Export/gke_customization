@@ -140,8 +140,27 @@ class ProductReturnOrderForm(Document):
 			)
 		return response.json()
 		
+	def set_sold_bom_for_repair(self):
+		"""Repair returns work from the BOM the piece was sold with.
+
+		The Sales Order's own BOM carries the selling rates and amounts; the serial's FG BOM
+		carries none, so a Product Return Order built from it (and the credit note) came out at
+		zero. The Sales Invoice Item row holds the sold BOM.
+		"""
+		if self.credit_note_type != "Repair":
+			return
+		for row in self.items:
+			if not row.sales_invoice_item:
+				continue
+			sold_bom = frappe.db.get_value(
+				"Sales Invoice Item", row.sales_invoice_item, "bom"
+			)
+			if sold_bom and sold_bom != row.bom:
+				row.bom = sold_bom
+
 	def before_validate(self):
-		
+		self.set_sold_bom_for_repair()
+
 		gold_gst_rate = frappe.db.get_single_value("Jewellery Settings", "gold_gst_rate")
 		# for row in self.items:
 		# 	if flt(row.physical_gross_weight) >flt(row.gross_weight):
@@ -486,6 +505,10 @@ class ProductReturnOrderForm(Document):
 	# def calculate_taxes_and_totals(self):
 	# 	self.calculate_sales_taxes_and_charges()
 	def validate(self):
+		# The "Product Return Order Form" Server Script (Before Validate) resets every row's
+		# BOM to the serial's FG BOM. It runs after before_validate, so the sold BOM has to
+		# be set again here, before the pricing below reads row.bom.
+		self.set_sold_bom_for_repair()
 		# frappe.throw("hiii")
 		# self.calculate_taxes_and_totals()
 		gold_gst_rate = frappe.db.get_single_value(
