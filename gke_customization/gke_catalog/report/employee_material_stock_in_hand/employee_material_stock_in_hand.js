@@ -5,15 +5,8 @@ frappe.query_reports["Employee Material Stock In Hand"] = {
 
     filters: [
         {
-            fieldname: "from_date",
-            label: __("From Date"),
-            fieldtype: "Date",
-            default: frappe.datetime.month_start(),
-            reqd: 1,
-        },
-        {
             fieldname: "to_date",
-            label: __("To Date"),
+            label: __("As On Date"),
             fieldtype: "Date",
             default: frappe.datetime.get_today(),
             reqd: 1,
@@ -31,13 +24,27 @@ frappe.query_reports["Employee Material Stock In Hand"] = {
             options: "Department",
         },
         {
-            fieldname: "status",
-            label: __("Status"),
+            fieldname: "material",
+            label: __("Material"),
             fieldtype: "Select",
-            options: "\nDraft\nSubmitted",
-            default: "",
+            options: "\nGold\nSilver\nOther Metal\nDiamond\nGemstone\nFinding\nOther",
+        },
+        {
+            fieldname: "only_pending",
+            label: __("Only rows with Pending"),
+            fieldtype: "Check",
+            default: 0,
         },
     ],
+
+    // Total row at the bottom of the table. It is calculated in the browser from the rows that
+    // are currently visible, so it changes when column filters are used. Keep "Add Total Row" OFF
+    // on the Report (otherwise Frappe adds a second, fixed Total row from the server).
+    // (Frappe itself writes the word "Total" in the first column.)
+    get_datatable_options: function (options) {
+        options.showTotalRow = true;
+        return options;
+    },
 
     onload: function (report) {
         // Remove any previously attached handler to avoid duplicates on refresh
@@ -46,91 +53,84 @@ frappe.query_reports["Employee Material Stock In Hand"] = {
         setup_prepared_report_loader(report);
         // Use document-level delegation — survives DataTable re-renders
         $(document).on("click.ir_detail_btn", ".ir-detail-btn", function () {
-            const employee = $(this).data("employee");
-            const empname  = $(this).data("empname");
-            frappe_show_ir_detail_dialog(employee, empname);
+            const f = report.get_values ? report.get_values() : {};
+            frappe_show_ir_detail_dialog(
+                $(this).data("employee"),
+                $(this).data("empname"),
+                $(this).data("material"),
+                f.to_date
+            );
         });
     },
 };
 
 
-// Global so it can also be triggered via inline onclick as a fallback
-window.frappe_show_ir_detail_dialog = function (employee, empname) {
-    if (!employee) {
-        frappe.msgprint(__("Employee not found on button."));
+function _link(route, name) {
+    if (!name) return "";
+    const e = frappe.utils.escape_html(name);
+    return `<a href="/app/${route}/${encodeURIComponent(name)}" target="_blank">${e}</a>`;
+}
+
+function _n(v) { return flt(v, 3).toFixed(3); }
+
+window.frappe_show_ir_detail_dialog = function (employee, empname, material, to_date) {
+    if (!employee || !material) {
+        frappe.msgprint(__("Employee / Material not found on button."));
         return;
     }
 
     frappe.call({
-        method: "gke_customization.gke_catalog.report.employee_material_stock_in_hand.employee_material_stock_in_hand.get_employee_ir_details",
-        args: { employee: employee },
+        method: "gke_customization.gke_catalog.report.employee_material_stock_in_hand.employee_material_stock_in_hand.get_employee_details",
+        args: { employee, material, to_date: to_date || null },
         freeze: true,
         freeze_message: __("Loading details…"),
         callback: function (r) {
-            if (r.exc) {
+            if (r.exc || !r.message) {
                 frappe.msgprint(__("Error fetching details. Check console for more info."));
                 return;
             }
+            const { rows, totals } = r.message;
+            const esc = frappe.utils.escape_html;
+            const th = (l, right) => `<th ${right ? 'style="text-align:right"' : ""}>${l}</th>`;
+            const head = "position:sticky; top:0; background:var(--subtle-fg); color:var(--text-color); z-index:1;";
+            const tbl = "margin:0; font-size:12px; color:var(--text-color); background:transparent;";
+            const num = (v, color) => `<td style="text-align:right;white-space:nowrap${color ? ";color:" + color : ""}">${flt(v) ? _n(v) : "-"}</td>`;
 
-            if (!r.message || !r.message.length) {
-                frappe.msgprint(__("No records found for {0}.", [empname || employee]));
-                return;
-            }
-
-            // Map docstatus integer to label
-            const status_label = { 0: "Draft", 1: "Submitted" };
-
-            // Totals
-            let totals = { dia_pcs: 0, dia_wt: 0, stone_wt: 0, gold_wt: 0 };
-            r.message.forEach(row => {
-                totals.dia_pcs  += flt(row.dia_pcs);
-                totals.dia_wt   += flt(row.dia_wt);
-                totals.stone_wt += flt(row.stone_wt);
-                totals.gold_wt  += flt(row.gold_wt);
-            });
-
-            const detail_rows = r.message.map(row => `
+            const ids = (list) => (list || []).map(x =>
+                `${_link(String(x.id).startsWith("EMP-IR") ? "employee-ir" : "stock-entry", x.id)} <small>(${_n(x.qty)})</small>`).join("<br>");
+            const body = rows.map(t => `
                 <tr>
-                    <td><a href="/app/employee-ir/${row.ir_name}" target="_blank">${row.ir_name}</a></td>
-                    <td>${row.posting_date || ""}</td>
-                    <td>${status_label[row.status] || row.status}</td>
-                    <td>${row.Mfg_Work_Order || ""}</td>
-                    <td style="text-align:right">${flt(row.dia_pcs,  2)}</td>
-                    <td style="text-align:right">${flt(row.dia_wt,   3)}</td>
-                    <td style="text-align:right">${flt(row.stone_wt, 3)}</td>
-                    <td style="text-align:right">${flt(row.gold_wt,  3)}</td>
+                    <td>${t.pmo ? _link("parent-manufacturing-order", t.pmo) : "-"}${t.pmo_item ? "<br><small>" + esc(t.pmo_item) + "</small>" : ""}</td>
+                    <td>${esc(t.mwo || "-")}${t.mop ? "<br><small>" + esc(t.mop) + "</small>" : ""}</td>
+                    <td>${t.issue_id ? _link(t.is_ir ? "employee-ir" : "stock-entry", t.issue_id) + "<br><small>" + esc(t.date || "") + "</small>" : "<small>" + __("No matching issue") + "</small>"}</td>
+                    ${num(t.issued, "#2da44e")}
+                    <td>${ids(t.recv_ids)}</td>
+                    ${num(t.received, "#4493f8")}
+                    <td>${ids(t.loss_ids)}</td>
+                    ${num(t.loss, "#f85149")}
+                    <td style="text-align:right;font-weight:bold;white-space:nowrap">${_n(t.pending)} ${esc(t.uom || "")}</td>
                 </tr>`).join("");
 
             const html = `
+                <div style="margin-bottom:10px;font-size:13px;color:var(--text-color)">
+                    ${__("Issued")} <b>${_n(totals.issued)}</b> &minus;
+                    ${__("Received")} <b>${_n(totals.received)}</b> &minus;
+                    ${__("Loss")} <b>${_n(totals.loss)}</b> =
+                    ${__("Pending")} <b>${_n(totals.pending)}</b>
+                </div>
                 <div style="overflow:auto; max-height:65vh;">
-                    <table class="table table-bordered table-condensed" style="margin:0; font-size:12px;">
-                        <thead style="position:sticky; top:0; background:#fff; z-index:1;">
-                            <tr style="background:#f0f4f8;">
-                                <th>IR ID</th>
-                                <th>Date / Time</th>
-                                <th>Status</th>
-                                <th>Work Order</th>
-                                <th style="text-align:right">Dia Pcs</th>
-                                <th style="text-align:right">Dia Wt</th>
-                                <th style="text-align:right">Stone Wt</th>
-                                <th style="text-align:right">Net Wt</th>
-                            </tr>
-                        </thead>
-                        <tbody>${detail_rows}</tbody>
-                        <tfoot>
-                            <tr style="font-weight:bold; background:#f5f5f5;">
-                                <td colspan="4">Total &nbsp;(${r.message.length} record${r.message.length !== 1 ? "s" : ""})</td>
-                                <td style="text-align:right">${flt(totals.dia_pcs,  2)}</td>
-                                <td style="text-align:right">${flt(totals.dia_wt,   3)}</td>
-                                <td style="text-align:right">${flt(totals.stone_wt, 3)}</td>
-                                <td style="text-align:right">${flt(totals.gold_wt,  3)}</td>
-                            </tr>
-                        </tfoot>
+                    <table class="table table-bordered table-condensed" style="${tbl}">
+                        <thead style="${head}"><tr>
+                            ${th(__("PMO / Item"))}${th(__("MWO / MOP"))}${th(__("Issue ID"))}${th(__("Issued"), 1)}
+                            ${th(__("Receive ID"))}${th(__("Received"), 1)}
+                            ${th(__("Loss ID"))}${th(__("Loss"), 1)}${th(__("Pending"), 1)}
+                        </tr></thead>
+                        <tbody>${body}</tbody>
                     </table>
                 </div>`;
 
             const d = new frappe.ui.Dialog({
-                title: __("IR Details — {0} ({1})", [empname || "", employee]),
+                title: __("{0} — {1} ({2})", [material, empname || "", employee]),
                 fields: [{ fieldtype: "HTML", fieldname: "detail_html" }],
                 size: "extra-large",
             });
