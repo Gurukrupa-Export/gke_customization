@@ -30,9 +30,15 @@ frappe.query_reports["Production Report"] = {
         {
             "fieldname": "order_type",
             "label": __("Order Type"),
-            "fieldtype": "Select",
-            "options": "\nSales\nStock Order\nRepair"
-        },
+            "fieldtype": "MultiSelectList",
+            "get_data": function(txt) {
+                return [
+                    { value: "Sales", description: __("Sales") },
+                    { value: "Stock Order", description: __("Stock Order") },
+                    { value: "Repair", description: __("Repair") }
+                ];
+            }
+        }
     ],
 
     "onload": function(report) {

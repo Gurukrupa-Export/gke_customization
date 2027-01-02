@@ -217,7 +217,7 @@ def get_data(filters, departments=None, department_name_map=None):
         sn.custom_bom_no,
         COALESCE(snc.manufacturer, '') as manufacturer,
         COALESCE(
-            pmo.order_type, ord.order_type, snc.order_type,
+            pmo.order_type, ord.order_type, sn.order_type,snc.order_type,
             pmo2.order_type, ord2.order_type, snc2.order_type,
             pmo3.order_type, ord3.order_type,
             CASE WHEN EXISTS (
@@ -265,7 +265,7 @@ def get_data(filters, departments=None, department_name_map=None):
         if filters.get("to_date"):
             base_params.append(filters["to_date"])
         if filters.get("order_type"):
-            base_params.append(filters["order_type"])
+            base_params.append(tuple(filters["order_type"]))
 
     final_query = base_query + " ORDER BY sn.creation DESC LIMIT 10000"
 
@@ -431,8 +431,13 @@ def get_wip_mwo_rows(filters, departments=None, department_name_map=None):
 
     order_type_conditions = []
     if filters.get("order_type"):
-        order_type_conditions.append("COALESCE(pmo.order_type, ord.order_type, '') = %s")
-        params.append(filters["order_type"])
+        order_types = filters["order_type"]
+        if isinstance(order_types, str):
+            order_types = [order_types]
+        order_type_conditions.append(
+            "COALESCE(pmo.order_type, ord.order_type, '') IN %s"
+        )
+        params.append(tuple(order_types))
 
     query = """
         SELECT
@@ -1185,7 +1190,7 @@ def get_conditions(filters):
 
     if filters.get("order_type"):
         conditions.append("""COALESCE(
-            pmo.order_type, ord.order_type, snc.order_type,
+            pmo.order_type, ord.order_type, sn.order_type,snc.order_type,
             pmo2.order_type, ord2.order_type, snc2.order_type,
             pmo3.order_type, ord3.order_type,
             CASE WHEN EXISTS (
@@ -1202,6 +1207,6 @@ def get_conditions(filters):
                       )
             ) THEN 'Sales' END,
             ''
-        ) = %s""")
+        ) IN %s""")
 
     return " AND ".join(conditions) if conditions else ""
